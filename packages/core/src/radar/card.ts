@@ -1,0 +1,110 @@
+import { analyzeDealText } from "./index";
+
+/*
+ * "Ficha" corta de una oferta para el aviso: nombre del producto y precio (antes → ahora).
+ * Sale del propio mensaje: título de la vista previa del link, la primera línea con sentido o el link de la tienda.
+ * No se inventa nada: si no hay precio claro, no se muestra.
+ */
+
+export interface DealCard {
+  title?: string;
+  now?: number;
+  before?: number;
+  pct?: number;
+}
+
+const URL_RE = /https?:\/\/\S+/gi;
+// Líneas que no son el nombre del producto (formato de los bots de ofertas).
+const JUNK = /^(vendedor|producto|precio|historial|ver producto|vis[ií]tanos|oferta|link|comprar|cup[oó]n|c[oó]digo|env[ií]o|stock|disponible|aprovecha|corre|r[aá]pido)\b/i;
+
+function cleanLine(line: string, store?: string): string {
+  let s = line
+    .replace(URL_RE, " ")
+    .replace(/\b[A-D]\s?Rank\b/gi, " ")
+    .replace(/#[\wÁÉÍÓÚáéíóúñÑ]+/g, " ")
+    .replace(/\b(dscto|dcto|desc|descuento)\.?\s*\d{1,2}(?:[.,]\d+)?\s?%/gi, " ")
+    .replace(/\(?\d{1,2}(?:[.,]\d+)?\s?%\)?\s*(off|dcto|real)?/gi, " ")
+    .replace(/\$\s?\d[\d.]*/g, " ")
+    .replace(/(->|→|➡)/g, " ")
+    .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|️|‍|⃣/gu, " ")
+    .replace(/[|•·]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (store) {
+    const re = new RegExp(`^${store.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[\\s:-]*`, "i");
+    s = s.replace(re, "");
+  }
+  return s.replace(/^[\s:,.\-–—]+|[\s:,.\-–—]+$/g, "").trim();
+}
+
+function isTitle(s: string): boolean {
+  if (s.length < 8 || JUNK.test(s)) return false;
+  return (s.match(/[A-Za-zÁÉÍÓÚáéíóúñÑ]{2,}/g) ?? []).length >= 2;
+}
+
+/** Nombre desde el link de la tienda: ".../product/123/Sony-Control-DualSense-White-PS5/456" → "Sony Control DualSense White PS5". */
+export function titleFromUrl(url: string): string | undefined {
+  let path: string;
+  try {
+    path = new URL(url).pathname;
+  } catch {
+    return undefined;
+  }
+  const best = path
+    .split("/")
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg);
+      } catch {
+        return seg;
+      }
+    })
+    .map((seg) =>
+      seg
+        .replace(/\.(html?|aspx?|php)$/i, "")
+        .replace(/^MLC-?\d+-?/i, "")
+        .replace(/-_?JM$/i, "")
+        .replace(/[-_+]+/g, " ")
+        .replace(/[™®©]/g, "")
+        .replace(/\s+\d{5,}$/, "")
+        .trim(),
+    )
+    .filter((seg) => seg.split(" ").length >= 3 && /[a-z]{3,}/i.test(seg) && !/^\d+$/.test(seg))
+    .sort((a, b) => b.length - a.length)[0];
+  return best ? best.replace(/^./, (c) => c.toUpperCase()).slice(0, 120) : undefined;
+}
+
+export function dealCard(input: { text: string; previewTitle?: string | null; links?: string[]; store?: string }): DealCard {
+  const card: DealCard = {};
+
+  // Nombre: vista previa del link > primera línea con sentido > link de la tienda.
+  const preview = input.previewTitle?.split(/\s[|–—]\s|\s-\s(?=[^-]*$)/)[0]?.trim();
+  const fromText = input.text
+    .split("\n")
+    .map((l) => cleanLine(l, input.store))
+    .find(isTitle);
+  const fromUrl = (input.links ?? []).map(titleFromUrl).find(Boolean);
+  const title = (preview && isTitle(preview) ? preview : undefined) ?? fromText ?? fromUrl;
+  if (title) card.title = title.length > 110 ? `${title.slice(0, 107)}…` : title;
+
+  // Precio: "$16.490 -> $6.440" (antes → ahora); si no, un solo precio es el actual; dos, antes y ahora.
+  const lines = input.text.replace(URL_RE, " ").split("\n");
+  const chain = lines.find((l) => /(->|→|➡)/.test(l) && analyzeDealText(l).prices.length >= 2);
+  if (chain) {
+    const ps = analyzeDealText(chain).prices;
+    card.before = ps[0];
+    card.now = ps[ps.length - 1];
+  } else {
+    const ps = analyzeDealText(input.text).prices;
+    if (ps.length === 1) card.now = ps[0];
+    else if (ps.length === 2) {
+      card.before = Math.max(...ps);
+      card.now = Math.min(...ps);
+    }
+  }
+  if (card.before != null && card.now != null) {
+    if (card.before > card.now) card.pct = Math.round((1 - card.now / card.before) * 100);
+    else delete card.before;
+  }
+  return card;
+}

@@ -6,7 +6,7 @@ import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { Api } from "telegram";
 import { env } from "./env";
 import { alertVerification } from "./reader-health";
-import { listChats, readChats, readerClient, toRawPosts, type ChatInfo } from "./telegram-reader";
+import { listChats, photoDownloader, readChats, readerClient, toRawPosts, type ChatInfo } from "./telegram-reader";
 
 /** Cada cuánto se pregunta por mensajes nuevos (Telegram no "empuja" los de grupos grandes a esta cuenta). */
 const POLL_MS = 60_000;
@@ -35,6 +35,7 @@ async function main() {
   const client = readerClient({ apiId, apiHash, session });
   await client.connect();
   if (!(await client.checkAuthorization())) throw new Error("La sesión TG_SESSION_LIVE ya no es válida: vuelve a correr pnpm telegram:login --live");
+  const photoFor = photoDownloader(client);
 
   let chats = new Map<number, { info: ChatInfo; entity: Api.TypeEntityLike }>();
   const refreshChats = async () => {
@@ -54,7 +55,7 @@ async function main() {
       busy = true;
       try {
         const hot = await scoreHotPosts(db);
-        const sent = await notifyDealMatches(db, env.appUrl, transport);
+        const sent = await notifyDealMatches(db, env.appUrl, transport, { photoFor });
         if (hot || sent) log(`destacadas: ${hot} · avisos enviados: ${sent}`);
       } catch (err) {
         log("Error al avisar:", (err as Error).message);

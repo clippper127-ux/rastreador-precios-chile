@@ -20,6 +20,10 @@ export interface RawPost {
   replies?: number;
   /** Id del mensaje al que responde, si es una respuesta. */
   replyTo?: number;
+  /** Foto del mensaje o de la vista previa del link: URL https, o "tg" si se descarga con la cuenta dedicada. */
+  photo?: string;
+  /** Título de la vista previa del link (suele ser el nombre del producto en la tienda). */
+  previewTitle?: string;
 }
 
 // ─── Vista web pública de canales: https://t.me/s/<canal> ───────────────────
@@ -59,11 +63,16 @@ export function parseChannelPage(html: string, handle: string): { title?: string
     const links = [...b.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"/g)]
       .map((m) => m[1]!.replace(/&amp;/g, "&"))
       .filter((u) => !/^https?:\/\/(t\.me|telegram\.org|telesco\.pe)\//.test(u));
+    // Foto del mensaje, o si no, la imagen de la vista previa del link (CDN de Telegram).
+    const photo = b.match(/(?:tgme_widget_message_photo_wrap|link_preview_(?:right_)?image)[^>]*background-image:url\('(https:\/\/[^']+)'\)/)?.[1];
+    const previewTitle = htmlToText(b.match(/class="link_preview_title"[^>]*>([\s\S]*?)<\/div>/)?.[1] ?? "") || undefined;
     posts.push({
       id: Number(post[2]),
       postedAt: time ? new Date(time) : new Date(),
       text: htmlToText(textHtml).slice(0, 4000),
       links: [...new Set(links)].slice(0, 10),
+      ...(photo && { photo }),
+      ...(previewTitle && { previewTitle: previewTitle.slice(0, 200) }),
     });
   }
   return { title, posts };
@@ -89,13 +98,18 @@ export interface DealAnalysis {
   flags: DealFlag[];
 }
 
-export function analyzeDealText(text: string): DealAnalysis {
+export function analyzeDealText(fullText: string): DealAnalysis {
+  // Los links no se leen: "%E2%84%A2" (™ codificado) no es un 84 % ni "/123990/" un precio.
+  const text = fullText.replace(/https?:\/\/\S+/gi, " ");
   const prices = [...text.matchAll(/\$\s?(\d{1,3}(?:\.\d{3})+|\d{3,})(?!\d)|(\d{1,3}(?:\.\d{3})+)\s*(?:clp|pesos)/gi)]
     .map((m) => toCLP(m[1] ?? m[2]))
     .filter((p): p is CLP => p != null && p >= 100 && p < 100_000_000);
-  const real = text.match(/(\d{1,2})\s?%\s*real/i);
-  const realPct = real ? Number(real[1]) : undefined;
-  const pcts = [...text.matchAll(/(\d{1,2})\s?%/g)].map((m) => Number(m[1])).filter((n) => n > 0 && n < 100);
+  // "60.95%" o "74,92%" es 61 % y 75 % (antes se leía el 95 y el 92 de los decimales).
+  const PCT = /(?<![\d.,])(\d{1,2}(?:[.,]\d{1,2})?)\s?%/g;
+  const num = (s: string) => Math.round(Number(s.replace(",", ".")));
+  const real = text.match(/(?<![\d.,])(\d{1,2}(?:[.,]\d{1,2})?)\s?%\s*real/i);
+  const realPct = real ? num(real[1]!) : undefined;
+  const pcts = [...text.matchAll(PCT)].map((m) => num(m[1]!)).filter((n) => n > 0 && n < 100);
   return {
     prices: [...new Set(prices)],
     // "80% OFF (67% Real)": algunos canales calculan el descuento real contra el precio habitual; manda ese.
@@ -176,3 +190,4 @@ export * from "./hot";
 export * from "./categories";
 export * from "./coupons";
 export * from "./topics";
+export * from "./card";

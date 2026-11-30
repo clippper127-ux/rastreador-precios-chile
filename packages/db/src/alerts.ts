@@ -106,6 +106,8 @@ export async function queueAlertsForSnapshot(
 
 export interface Transport {
   telegram(chatId: number, text: string): Promise<void>;
+  /** Mensaje con formato HTML de Telegram y, si hay, foto (bytes o URL https). Si la foto falla, va sin foto. */
+  telegramRich?(chatId: number, html: string, photo?: Buffer | string): Promise<void>;
   email(to: string, subject: string, text: string): Promise<void>;
 }
 
@@ -125,6 +127,28 @@ export function httpTransport(cfg: DeliveryConfig): Transport {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    },
+    async telegramRich(chatId, html, photo) {
+      if (!cfg.telegramToken) throw new Error("Falta TELEGRAM_BOT_TOKEN");
+      const api = `https://api.telegram.org/bot${cfg.telegramToken}`;
+      // Con foto, el texto va como leyenda (máx. 1024 caracteres visibles; los links no cuentan).
+      if (photo && html.replace(/<[^>]+>/g, "").length <= 1000) {
+        const form = new FormData();
+        form.set("chat_id", String(chatId));
+        form.set("caption", html);
+        form.set("parse_mode", "HTML");
+        if (typeof photo === "string") form.set("photo", photo);
+        else form.set("photo", new Blob([new Uint8Array(photo)], { type: "image/jpeg" }), "oferta.jpg");
+        const res = await fetch(`${api}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
+        if (res?.ok) return;
+      }
+      const res = await fetch(`${api}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true }),
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`);

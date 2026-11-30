@@ -53,16 +53,51 @@ export function toRawPost(m: Api.Message): RawPost | undefined {
   if (!text.trim() && !links.size) return undefined;
   const reactions = (m.reactions?.results ?? []).reduce((n, r) => n + (r.count ?? 0), 0);
   const replyTo = m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId : undefined;
-  return { id: m.id, postedAt: new Date(m.date * 1000), text, links: [...links], reactions, replies: m.replies?.replies ?? 0, replyTo };
+  // Foto del mensaje o de la vista previa del link: no se descarga aquí, solo al mandar un aviso ("tg").
+  const page = m.media instanceof Api.MessageMediaWebPage && m.media.webpage instanceof Api.WebPage ? m.media.webpage : undefined;
+  const photo = m.media instanceof Api.MessageMediaPhoto || page?.photo instanceof Api.Photo ? "tg" : undefined;
+  const previewTitle = page?.title?.trim().slice(0, 200) || undefined;
+  return {
+    id: m.id,
+    postedAt: new Date(m.date * 1000),
+    text,
+    links: [...links],
+    reactions,
+    replies: m.replies?.replies ?? 0,
+    replyTo,
+    ...(photo && { photo }),
+    ...(previewTitle && { previewTitle }),
+  };
+}
+
+/** Descarga la foto de un mensaje (para el aviso). Máx. 5 MB y 20 s; si falla, el aviso va sin foto. */
+export function photoDownloader(client: TelegramClient) {
+  return async (chatId: number, messageId: number): Promise<Buffer | undefined> => {
+    const work = (async () => {
+      const [m] = await client.getMessages(chatId, { ids: [messageId] });
+      if (!(m instanceof Api.Message) || !m.media) return undefined;
+      const out = await client.downloadMedia(m, {});
+      return Buffer.isBuffer(out) && out.length > 0 && out.length <= 5_000_000 ? out : undefined;
+    })();
+    const timeout = new Promise<undefined>((r) => setTimeout(() => r(undefined), 20_000));
+    return Promise.race([work.catch(() => undefined), timeout]);
+  };
 }
 
 /** Lee mensajes nuevos de todos los grupos y canales de la cuenta dedicada. */
-export async function pollReaderAccount(db: Database, cfg: ReaderConfig): Promise<{ chats: number; newPosts: number; errors: number }> {
+export async function pollReaderAccount(
+  db: Database,
+  cfg: ReaderConfig,
+  /** Se corre con la cuenta aún conectada (p. ej. avisar con las fotos de los mensajes). */
+  after?: (client: TelegramClient) => Promise<void>,
+): Promise<{ chats: number; newPosts: number; errors: number }> {
   const client = readerClient(cfg);
   await client.connect();
   try {
     if (!(await client.checkAuthorization())) throw new Error("La sesión de Telegram ya no es válida: vuelve a correr pnpm telegram:login");
-    return await readChats(db, client);
+    const r = await readChats(db, client);
+    if (after) await after(client);
+    return r;
   } finally {
     await client.disconnect();
     await client.destroy().catch(() => {});

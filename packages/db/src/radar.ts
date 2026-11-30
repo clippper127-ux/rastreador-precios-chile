@@ -8,6 +8,7 @@ import {
   chatBuzz,
   linkAsksByPost,
   suspiciousDiscount,
+  dealCard,
   dealFingerprint,
   HOT_LEVELS,
   hotScore,
@@ -89,13 +90,36 @@ export function buyLinks(resolved: string[], raw: string[]): string[] {
       const h = new URL(u);
       const host = h.hostname.toLowerCase();
       if (/^(www\.)?(t\.me|telegram\.me)$|(^|\.)google\.[a-z.]+$/.test(host)) continue;
-      if (/\.(jpe?g|png|gif|webp|avif|svg|mp4)$/i.test(h.pathname) || /(^|\.)(cdn|img|images|static|assets)\b|vtexassets|cdn\.shopify|cloudfront|mlstatic/.test(host) || /\/(files|arquivos)\//.test(h.pathname)) continue;
+      if (isImageUrl(h) || /\/(files|arquivos)\//.test(h.pathname)) continue;
     } catch {
       continue;
     }
     if (!out.includes(u)) out.push(u);
   }
   return out.slice(0, 5);
+}
+
+/** Imagen (no ficha para comprar): extensión de imagen, CDN o redimensionador ("img2.…/rs:fit:800:800/f:jpg/…"). */
+function isImageUrl(h: URL): boolean {
+  const host = h.hostname.toLowerCase();
+  return (
+    /\.(jpe?g|png|gif|webp|avif|svg|mp4)$/i.test(h.pathname) ||
+    /(^|\.)(cdn\d*|img\d*|images?\d*|static|assets)\b|vtexassets|cdn\.shopify|cloudfront|mlstatic/.test(host) ||
+    /\/(rs|resize):[a-z]+:\d+/i.test(h.pathname)
+  );
+}
+
+/** Primera imagen https entre los links del mensaje (sirve de foto para el aviso). */
+export function imageLink(urls: string[]): string | undefined {
+  for (const u of urls) {
+    try {
+      const h = new URL(u);
+      if (h.protocol === "https:" && isImageUrl(h) && !/\.(svg|mp4)$/i.test(h.pathname)) return u;
+    } catch {
+      /* link inválido */
+    }
+  }
+  return undefined;
 }
 
 export async function storePosts(db: Database, channelId: string, posts: RawPost[]): Promise<number[]> {
@@ -130,6 +154,8 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
         links: buyLinks(resolved, p.links),
         fingerprint: dealFingerprint(p.text, links.map((l) => l.url)),
         replyTo: p.replyTo ?? null,
+        photo: p.photo ?? imageLink(p.links) ?? null,
+        previewTitle: p.previewTitle ?? null,
       })
       .onConflictDoNothing()
       .returning({ id: schema.dealPosts.id });
@@ -245,8 +271,85 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
   return matched;
 }
 
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+/** Link al mensaje original: canal con @nombre, o t.me/c/... (supergrupos privados: lo abre quien es miembro). */
+export function originalMessageUrl(channel: { handle: string | null; chatId: number | null }, externalId: number): string | undefined {
+  if (channel.handle) return `https://t.me/${channel.handle}/${externalId}`;
+  const id = String(channel.chatId ?? "");
+  return id.startsWith("-100") ? `https://t.me/c/${id.slice(4)}/${externalId}` : undefined;
+}
+
+export interface DealAlertInput {
+  reasons: string[];
+  hot: boolean;
+  channelTitle: string | null;
+  text: string;
+  previewTitle?: string | null;
+  links: string[];
+  storeLinks: { url: string; storeName: string }[];
+  prices: number[];
+  discountPct: number | null;
+  originalUrl?: string;
+}
+
+/** Aviso corto: qué producto, a qué precio, dónde comprarlo y por qué te aviso. Devuelve HTML de Telegram y texto plano (correo). */
+export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
+  const store = o.storeLinks[0]?.storeName ?? detectStore(o.text, o.links);
+  const buy = o.storeLinks[0]?.url ?? buyLinks(o.links, [])[0];
+  const card = dealCard({ text: o.text, previewTitle: o.previewTitle, links: [...o.storeLinks.map((l) => l.url), ...o.links], store });
+  const coupons = extractCoupons(o.text);
+
+  // Por qué te aviso: sin repetir el % que ya va en el precio.
+  const [first = "", ...rest] = o.reasons;
+  const why = (o.hot ? first.replace(/^🔥\s*Oferta destacada:\s*/, "").split(" · ") : rest)
+    .map((r) => {
+      if (/^−\d+%/.test(r) && /error/.test(r)) return "posible error de precio";
+      // El descuento ya va en la línea del precio (y si no se ve en el mensaje, no se repite).
+      return /^(−\d+%|baja de precio)/.test(r) ? "" : r;
+    })
+    .filter(Boolean);
+
+  const price = card.now
+    ? `💰 <b>${formatCLP(card.now)}</b>${card.before ? `  (antes <s>${formatCLP(card.before)}</s>, −${card.pct}%)` : ""}`
+    : o.discountPct
+      ? `💰 −${o.discountPct}%`
+      : "";
+  const lines = [
+    o.hot ? "🔥 <b>Oferta destacada</b>" : `🔔 <b>${esc(first)}</b>`,
+    "",
+    card.title ? `<b>${esc(card.title)}</b>` : esc(o.text.replace(/https?:\/\/\S+/g, "").trim().slice(0, 300)),
+    price,
+    [store && `🏬 ${esc(store)}`, o.channelTitle && `📣 ${esc(o.channelTitle)}`].filter(Boolean).join("  ·  "),
+    suspiciousDiscount(o.text, o.prices, o.discountPct ?? 0) ? "⚠️ Descuento dudoso: el precio anterior parece inflado." : "",
+    coupons.length ? `🎟️ Cupón: ${coupons.map((c) => `<code>${esc(c.code)}</code>`).join(", ")}` : "",
+    why.length ? `<i>Por qué: ${esc([...new Set(why)].join(", "))}</i>` : "",
+    "",
+    [buy && `<a href="${esc(buy)}">🛒 Comprar${store ? ` en ${esc(store)}` : ""}</a>`, o.originalUrl && `<a href="${esc(o.originalUrl)}">💬 Ver mensaje</a>`]
+      .filter(Boolean)
+      .join("   "),
+  ];
+  const html = lines
+    .filter((l, i, arr) => l !== "" || (i > 0 && arr[i - 1] !== ""))
+    .join("\n")
+    .trim();
+  const plain = html
+    .replace(/<a href="([^"]+)">([^<]+)<\/a>/g, "$2: $1\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+  return { html, plain };
+}
+
+export interface NotifyOptions {
+  /** Descarga la foto de un mensaje leído con la cuenta dedicada (photo = "tg"). */
+  photoFor?: (chatId: number, messageId: number) => Promise<Buffer | undefined>;
+}
+
 /** Avisa las coincidencias pendientes (Telegram si está vinculado; si no, correo si está activo). */
-export async function notifyDealMatches(db: Database, appUrl: string, transport: Transport): Promise<number> {
+export async function notifyDealMatches(db: Database, appUrl: string, transport: Transport, opts: NotifyOptions = {}): Promise<number> {
   const rows = await db
     .select({ match: schema.dealMatches, post: schema.dealPosts, channel: schema.dealChannels, profile: schema.profiles })
     .from(schema.dealMatches)
@@ -265,39 +368,33 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       .where(and(eq(schema.dealMatches.userId, match.userId), eq(schema.dealMatches.postId, match.postId), isNull(schema.dealMatches.notifiedAt)))
       .returning({ postId: schema.dealMatches.postId });
     if (!claimed.length) continue;
-    const store = (post.storeLinks as { url: string; storeName: string }[]).map((l) => `🛒 ${l.storeName}: ${l.url}`);
-    // Si no reconocemos la tienda, igual va el link del mensaje para comprar.
-    const links = store.length ? store : buyLinks(post.links, []).slice(0, 2).map((u) => `🛒 Comprar: ${u}`);
-    const original = channel.handle
-      ? `💬 Mensaje original: https://t.me/${channel.handle}/${post.externalId}`
-      : `💬 Mensaje original: en el grupo "${channel.title ?? ""}" (privado: ábrelo con la cuenta dedicada)`;
-    // Tienda: de los links reconocidos o del texto; si el mensaje no la dice, se avisa (no se inventa).
-    const storeName = (post.storeLinks as { storeName: string }[])[0]?.storeName ?? detectStore(post.text, post.links);
-    const coupons = extractCoupons(post.text);
-    const app = appUrl.replace(/\/+$/, "");
-    const text = [
-      `📣 ${channel.title ?? "Radar"}`,
-      ...match.reasons.map((r) => `• ${r}`),
-      `🏬 Tienda: ${storeName ?? "el mensaje no la dice (revisa el mensaje original)"}`,
-      suspiciousDiscount(post.text, post.prices, post.discountPct ?? 0)
-        ? "⚠️ Descuento dudoso: el precio anterior parece inflado; compara antes de comprar."
-        : "",
-      coupons.length ? `🎟️ Cupones: ${coupons.map((c) => c.code).join(", ")} → ${app}/cupones` : "",
-      post.prices.length ? `Precios: ${post.prices.map((p) => formatCLP(p)).join(" · ")}` : "",
-      "",
-      post.text.slice(0, 600),
-      ...(links.length ? ["", ...links] : []),
-      original,
-      "",
-      `Radar: ${app}/radar`,
-    ]
-      .filter((l, i, arr) => l !== "" || arr[i - 1] !== "")
-      .join("\n");
+    const { html, plain } = dealAlert({
+      reasons: match.reasons,
+      hot: match.hot,
+      channelTitle: channel.title,
+      text: post.text,
+      previewTitle: post.previewTitle,
+      links: post.links,
+      storeLinks: post.storeLinks as { url: string; storeName: string }[],
+      prices: post.prices,
+      discountPct: post.discountPct,
+      originalUrl: originalMessageUrl(channel, post.externalId),
+    });
     try {
-      if (profile?.telegramChatId) await transport.telegram(profile.telegramChatId, text);
-      else if (profile?.emailAlerts) {
+      if (profile?.telegramChatId) {
+        if (transport.telegramRich) {
+          // Foto: URL (canal público o imagen del mensaje) o la que descarga la cuenta dedicada ("tg").
+          const photo =
+            post.photo === "tg"
+              ? channel.chatId != null && opts.photoFor
+                ? await opts.photoFor(channel.chatId, post.externalId)
+                : undefined
+              : (post.photo ?? imageLink(post.links));
+          await transport.telegramRich(profile.telegramChatId, html, photo);
+        } else await transport.telegram(profile.telegramChatId, plain);
+      } else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${match.userId}`);
-        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, text);
+        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, `${plain}\n\nRadar: ${appUrl.replace(/\/+$/, "")}/radar`);
       }
       sent++;
     } catch {
@@ -411,6 +508,8 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
       replies: schema.dealPosts.replies,
       links: schema.dealPosts.links,
       replyTo: schema.dealPosts.replyTo,
+      photo: schema.dealPosts.photo,
+      previewTitle: schema.dealPosts.previewTitle,
     })
     .from(schema.dealPosts)
     .where(and(eq(schema.dealPosts.channelId, channelId), inArray(schema.dealPosts.externalId, recent.map((p) => p.id))));
@@ -421,10 +520,20 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
     // Solo completa links si el mensaje no tenía (no pisa los ya resueltos al guardarlo).
     const bl = cur.links.length ? [] : buyLinks(p.links, p.links);
     const fillReply = cur.replyTo == null && p.replyTo != null;
-    if (cur.reactions === (p.reactions ?? 0) && cur.replies === (p.replies ?? 0) && !bl.length && !fillReply) continue;
+    // La vista previa del link (foto y nombre) Telegram la arma unos segundos después del mensaje.
+    const fillPhoto = cur.photo == null && !!p.photo;
+    const fillTitle = cur.previewTitle == null && !!p.previewTitle;
+    if (cur.reactions === (p.reactions ?? 0) && cur.replies === (p.replies ?? 0) && !bl.length && !fillReply && !fillPhoto && !fillTitle) continue;
     await db
       .update(schema.dealPosts)
-      .set({ reactions: p.reactions ?? 0, replies: p.replies ?? 0, ...(bl.length > 0 && { links: bl }), ...(fillReply && { replyTo: p.replyTo }) })
+      .set({
+        reactions: p.reactions ?? 0,
+        replies: p.replies ?? 0,
+        ...(bl.length > 0 && { links: bl }),
+        ...(fillReply && { replyTo: p.replyTo }),
+        ...(fillPhoto && { photo: p.photo }),
+        ...(fillTitle && { previewTitle: p.previewTitle }),
+      })
       .where(and(eq(schema.dealPosts.channelId, channelId), eq(schema.dealPosts.externalId, p.id)));
   }
 }

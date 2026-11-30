@@ -4,7 +4,7 @@ import { notifyDealMatches, pollPublicChannels, scoreHotPosts } from "@rastreado
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { env } from "./env";
-import { pollReaderAccount, readerConfig } from "./telegram-reader";
+import { photoDownloader, pollReaderAccount, readerConfig } from "./telegram-reader";
 
 /**
  * Pasada liviana del radar de ofertas (`pnpm radar:once`): solo Telegram, sin revisar tiendas.
@@ -18,26 +18,30 @@ async function main() {
     if (env.telegramToken) bot = await processTelegramUpdates(db, { token: env.telegramToken, appUrl: env.appUrl });
     const polled = await pollPublicChannels(db);
     const cfg = readerConfig();
+    const transport = httpTransport({ appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom });
     let reader = { chats: 0, newPosts: 0, errors: 0 };
+    let hot = 0;
+    let notified: number | undefined;
     if (cfg) {
       try {
-        reader = await pollReaderAccount(db, cfg);
+        // Se avisa con la cuenta aún conectada, para poder mandar la foto de cada oferta.
+        reader = await pollReaderAccount(db, cfg, async (client) => {
+          hot = await scoreHotPosts(db);
+          notified = await notifyDealMatches(db, env.appUrl, transport, { photoFor: photoDownloader(client) });
+        });
       } catch (err) {
         console.error("Cuenta dedicada de Telegram:", (err as Error).message);
         reader.errors++;
       }
     }
-    const hot = await scoreHotPosts(db);
-    const transport = httpTransport({ appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom });
     const talks = await summarizeHotTopics(db, env.appUrl, transport).catch((err: Error) => {
       console.error("Resúmenes:", err.message);
       return { summarized: 0, sent: 0 };
     });
-    const notified = await notifyDealMatches(
-      db,
-      env.appUrl,
-      httpTransport({ appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom }),
-    );
+    if (notified === undefined) {
+      hot = await scoreHotPosts(db);
+      notified = await notifyDealMatches(db, env.appUrl, transport);
+    }
     console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);
   } finally {
     await db.$client.end();

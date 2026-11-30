@@ -409,6 +409,10 @@ export const dealPosts = pgTable(
     fingerprint: text("fingerprint"),
     /** Mensaje al que responde (id de Telegram), para saber a qué oferta le piden el link. */
     replyTo: bigint("reply_to", { mode: "number" }),
+    /** Foto para el aviso: URL https (canales públicos) o "tg" (se descarga con la cuenta dedicada al avisar). */
+    photo: text("photo"),
+    /** Título de la vista previa del link (nombre del producto en la tienda). */
+    previewTitle: text("preview_title"),
     createdAt: createdAt(),
   },
   (t) => [

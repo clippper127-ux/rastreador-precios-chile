@@ -49,7 +49,7 @@ const STORES: [string, string[]][] = [
 ];
 
 /** Dominios que no son la tienda (agregadores, acortadores, afiliados). */
-const NOT_STORE_HOSTS = /(^|\.)(ofertitas|bunnymoney|soicos|knasta|solotodo|stilo|bit|t|telegram|google|cutt|tinyurl|linktr|shorturl|tidd|clk|awin1|go)\./i;
+const NOT_STORE_HOSTS = /(^|\.)(ofertitas|ofertasshark|bunnymoney|soicos|knasta|solotodo|stilo|bit|t|telegram|google|cutt|tinyurl|linktr|shorturl|tidd|clk|awin1|go)\./i;
 
 /** Acortadores propios de una tienda. */
 const HOST_STORE: [RegExp, string][] = [
