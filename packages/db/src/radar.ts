@@ -291,6 +291,8 @@ export interface DealAlertInput {
   prices: number[];
   discountPct: number | null;
   originalUrl?: string;
+  /** Página del Radar en la app. */
+  radarUrl?: string;
 }
 
 /** Aviso corto: qué producto, a qué precio, dónde comprarlo y por qué te aviso. Devuelve HTML de Telegram y texto plano (correo). */
@@ -325,7 +327,7 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
     coupons.length ? `🎟️ Cupón: ${coupons.map((c) => `<code>${esc(c.code)}</code>`).join(", ")}` : "",
     why.length ? `<i>Por qué: ${esc([...new Set(why)].join(", "))}</i>` : "",
     "",
-    [buy && `<a href="${esc(buy)}">🛒 Comprar${store ? ` en ${esc(store)}` : ""}</a>`, o.originalUrl && `<a href="${esc(o.originalUrl)}">💬 Ver mensaje</a>`]
+    [buy && `<a href="${esc(buy)}">🛒 Comprar${store ? ` en ${esc(store)}` : ""}</a>`, o.originalUrl && `<a href="${esc(o.originalUrl)}">💬 Ver mensaje</a>`, o.radarUrl && `<a href="${esc(o.radarUrl)}">📊 Rastreador</a>`]
       .filter(Boolean)
       .join("   "),
   ];
@@ -379,6 +381,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       prices: post.prices,
       discountPct: post.discountPct,
       originalUrl: originalMessageUrl(channel, post.externalId),
+      radarUrl: `${appUrl.replace(/\/+$/, "")}/radar`,
     });
     try {
       if (profile?.telegramChatId) {
@@ -394,7 +397,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
         } else await transport.telegram(profile.telegramChatId, plain);
       } else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${match.userId}`);
-        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, `${plain}\n\nRadar: ${appUrl.replace(/\/+$/, "")}/radar`);
+        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
       }
       sent++;
     } catch {

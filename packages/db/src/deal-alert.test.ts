@@ -13,7 +13,9 @@ describe("dealAlert", () => {
       prices: [16490, 6440],
       discountPct: 61,
       originalUrl: "https://t.me/ofertasshark_70_free/1",
+      radarUrl: "https://rastreador.example/radar",
     });
+    expect(html).toContain('<a href="https://rastreador.example/radar">📊 Rastreador</a>');
     expect(html).toContain("🔥 <b>Oferta destacada</b>");
     expect(html).toContain("<b>Organizador De Cubiertos &lt;Extensible&gt;</b>");
     expect(html).toContain("💰 <b>$6.440</b>  (antes <s>$16.490</s>, −61%)");
