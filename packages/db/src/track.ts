@@ -1,4 +1,4 @@
-import { hasPriceStateChanged, type CapturedProduct, type PriceSource } from "@rastreador/core";
+import { hasPriceStateChanged, titleFromUrl, type CapturedProduct, type PriceSource } from "@rastreador/core";
 import { queueAlertsForSnapshot } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -16,6 +16,9 @@ export interface ListingRef {
 }
 
 function slugTitle(url: string, fallback: string) {
+  // El tramo del link con más palabras ("…/zapatilla-unisex-brooklyn-ls-vans/p" → no "p").
+  const best = titleFromUrl(url);
+  if (best) return best;
   const last = new URL(url).pathname.split("/").filter(Boolean);
   const slug = decodeURIComponent(
     // Falabella: /product/{id}/{slug}/{sku} → el slug es el penúltimo.
