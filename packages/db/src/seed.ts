@@ -28,6 +28,19 @@ const seed: Store[] = [
     notes: "SFCC. Ficha y búsqueda con JSON-LD. Normal/oferta en bloque .prices.",
   },
   {
+    id: "vans",
+    name: "Vans",
+    domain: "vans.cl",
+    sourceChain: ["server", "manual"],
+    searchMode: "server",
+    searchUrlTemplate: "https://www.vans.cl/search?q={query}&type=product",
+    minCheckIntervalMin: 360,
+    // Shopify responde 429 si se le pregunta seguido: más suave que el resto.
+    maxRequestsPerMin: 4,
+    enabled: true,
+    notes: "Shopify. Ficha en /products/<handle>.js y búsqueda en /search/suggest.json (API pública de tienda).",
+  },
+  {
     id: "lapolar",
     name: "La Polar",
     domain: "lapolar.cl",

@@ -53,4 +53,6 @@ export interface SearchResult extends PriceFields {
   solotodoEntityId?: number;
   /** Producto de SoloTodo: publicaciones con el mismo id son el mismo producto (y distinto id = distinta versión). */
   solotodoProductId?: number;
+  /** Palabras extra para buscar que no van en el título (p. ej. "Hombre", "Unisex" de las etiquetas de la tienda). */
+  keywords?: string[];
 }

@@ -122,7 +122,28 @@ const SYNONYMS: Record<string, string> = {
   console: "consola",
   headphone: "audifono",
   celular: "smartphone",
+  // Género ("hombres" queda "hombr" al pasar a singular).
+  hombr: "hombre",
+  caballero: "hombre",
+  varon: "hombre",
+  dama: "mujer",
+  nina: "nino",
+  infantil: "nino",
+  junior: "nino",
+  kid: "nino",
 };
+
+/** Para quién es: si lo buscas para hombre, no se muestra lo de mujer o niño (sí lo unisex o de adulto). */
+const GENDERS = new Set(["hombre", "mujer", "nino"]);
+const FOR_ADULTS = new Set(["unisex", "adulto"]);
+
+function genderOk(want: string | undefined, words: string[]): boolean {
+  if (!want) return true;
+  const g = words.filter((w) => GENDERS.has(w) || FOR_ADULTS.has(w));
+  // Si el título no dice para quién es, no se descarta.
+  if (!g.length || g.includes(want)) return true;
+  return want !== "nino" && g.some((w) => FOR_ADULTS.has(w));
+}
 
 /** Tokens con dígitos: modelos, capacidades y tallas (lo que distingue productos parecidos). */
 export function modelTokens(tokens: string[]): string[] {
@@ -133,18 +154,26 @@ export interface ParsedQuery {
   raw: string;
   tokens: string[];
   models: string[];
+  /** "hombre", "mujer" o "nino" si la búsqueda lo dice (no se exige como palabra del título). */
+  gender?: string;
 }
 
 export function parseQuery(q: string): ParsedQuery {
   const raw = q.trim().replace(/\s+/g, " ").slice(0, 120);
-  const tokens = tokenize(raw);
-  return { raw, tokens, models: modelTokens(tokens) };
+  const all = tokenize(raw);
+  const gender = all.find((t) => GENDERS.has(t));
+  const rest = all.filter((t) => !GENDERS.has(t));
+  // Si solo escribiste "hombre", se busca la palabra tal cual.
+  const tokens = rest.length ? rest : all;
+  return { raw, tokens, models: modelTokens(tokens), ...(gender && rest.length && { gender }) };
 }
 
 /** 0..1: cuánto del texto buscado aparece en el título. Los modelos (con números) son obligatorios. */
 export function relevance(query: ParsedQuery, title: string): number {
   if (!query.tokens.length) return 0;
-  const t = new Set(tokenize(title));
+  const words = tokenize(title);
+  if (!genderOk(query.gender, words)) return 0;
+  const t = new Set(words);
   const joined = [...t].join(" ");
   if (query.models.some((m) => !t.has(m) && (isMeasureToken(m) || !joined.includes(m)))) return 0;
   const hits = query.tokens.filter((q) => t.has(q) || [...t].some((x) => x.startsWith(q) || q.startsWith(x))).length;
@@ -167,10 +196,11 @@ const ACCESSORY = new Set(
  * - Con 1 a 3 palabras se exigen todas; con más, se tolera que falte una palabra genérica (nunca un modelo).
  * - Se descartan accesorios y juegos ("Bolso para PS5") salvo que los hayas buscado.
  */
-export function matchesQuery(query: ParsedQuery, title: string, brand?: string): boolean {
+export function matchesQuery(query: ParsedQuery, title: string, brand?: string, keywords: string[] = []): boolean {
   if (!query.tokens.length) return false;
   // La marca va al final: así "Funda Sony…" sigue teniendo el accesorio antes de lo buscado.
   const words = tokenize(`${title} ${brand ?? ""}`);
+  if (!genderOk(query.gender, [...words, ...tokenize(keywords.join(" "))])) return false;
   const set = new Set(words);
   const joined = words.join(" ");
   if (query.models.some((m) => !set.has(m) && (isMeasureToken(m) || !joined.includes(m)))) return false;
@@ -252,11 +282,11 @@ export function groupResults(results: SearchResult[], query?: ParsedQuery, opts:
   // Búsqueda por código de barras: la tienda ya filtró por EAN; se descartan solo los que traen OTRO EAN.
   const ean = query ? eanFromQuery(query) : undefined;
   for (const r of results) {
-    const text = `${r.brand ?? ""} ${r.title}`;
+    const text = `${r.brand ?? ""} ${r.title} ${(r.keywords ?? []).join(" ")}`;
     const rel = ean ? (r.ean && r.ean !== ean ? 0 : 1) : query ? relevance(query, text) : 1;
     if (query && rel < 0.5) continue;
     // Por defecto, solo coincidencias exactas (sin accesorios ni juegos); `loose` muestra también las parecidas.
-    if (query && !ean && !opts.loose && !matchesQuery(query, r.title, r.brand)) continue;
+    if (query && !ean && !opts.loose && !matchesQuery(query, r.title, r.brand, r.keywords)) continue;
     const item = { ...r, bestNoCard: bestPriceNoCard(r), bestWithCard: bestPriceWithCard(r) };
     const g = groups.find(
       (g) =>
