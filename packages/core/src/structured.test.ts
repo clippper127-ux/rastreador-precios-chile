@@ -12,7 +12,7 @@ const PRODUCT_HTML = `
 <html><head>
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[
   {"@type":"BreadcrumbList","itemListElement":[]},
-  {"@type":"Product","name":"Audífonos X &amp; Y","sku":"123","gtin13":"7801234567890",
+  {"@type":"Product","name":"Audífonos X &amp; Y","sku":"123","gtin13":"7801234567894",
    "brand":{"@type":"Brand","name":"Sony"},"image":["https://img/1.jpg"],
    "offers":{"@type":"AggregateOffer","offers":[
      {"@type":"Offer","price":"49990","priceCurrency":"CLP","availability":"https://schema.org/InStock",
@@ -36,7 +36,7 @@ describe("JSON-LD", () => {
       title: "Audífonos X & Y",
       brand: "Sony",
       sku: "123",
-      ean: "7801234567890",
+      ean: "7801234567894",
       imageUrl: "https://img/1.jpg",
       price: 49990,
       listPrice: 69990,

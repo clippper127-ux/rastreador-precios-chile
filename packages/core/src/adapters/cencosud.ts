@@ -43,7 +43,9 @@ export function parseCencosudProduct(html: string, url: string, storeId: string)
 
   // El tachado de la ficha aparece después del <h1>; así no se toma el de recomendados de arriba.
   const afterTitle = html.slice(Math.max(0, html.search(/<h1[\s>]/)));
-  const strike = strikePriceAfter(afterTitle, ld.price);
+  // Si no hay tachado en el HTML, el "precio de lista" del estado de la página VTEX IO (zapatos.cl y otras).
+  const stateList = toCLP(html.match(/priceRange\.listPrice":\{"highPrice":(\d+)/)?.[1]);
+  const strike = strikePriceAfter(afterTitle, ld.price) ?? (stateList != null && stateList > ld.price ? stateList : undefined);
   return {
     url,
     title: ld.title,
@@ -113,3 +115,5 @@ export function createCencosudAdapter(cfg: CencosudConfig): StoreAdapter {
 
 export const jumbo = createCencosudAdapter({ id: "jumbo", name: "Jumbo", domain: "jumbo.cl" });
 export const santaisabel = createCencosudAdapter({ id: "santaisabel", name: "Santa Isabel", domain: "santaisabel.cl" });
+/** Zapatos.cl (VTEX IO): misma ficha con JSON-LD. Su robots.txt prohíbe /busca: la búsqueda va por link. */
+export const zapatos = createCencosudAdapter({ id: "zapatos", name: "Zapatos.cl", domain: "zapatos.cl" });

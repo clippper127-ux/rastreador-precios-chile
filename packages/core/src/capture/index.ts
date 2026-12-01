@@ -84,6 +84,16 @@ export const EXTENSION_STORES: ExtensionStore[] = [
     ownSellers: /tienda oficial|mercado ?libre/i,
   },
   {
+    // App Angular: el precio aparece al cargar la página (JSON-LD + precio tachado), por eso va con la extensión.
+    id: "belsport",
+    name: "Belsport",
+    domain: "belsport.cl",
+    // ".../Zapatillas-Urbanas-Vans-Hombre-Brooklyn-Negro/p/VN000D7QBA2420" (el final incluye la talla).
+    productPath: /\/p\/[A-Z0-9]{6,}$/i,
+    cardName: "tarjeta",
+    ownSellers: /belsport/i,
+  },
+  {
     id: "lider",
     name: "Lider",
     domain: "lider.cl",

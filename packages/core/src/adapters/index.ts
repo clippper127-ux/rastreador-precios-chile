@@ -1,7 +1,7 @@
 import type { StoreAdapter } from "../adapter";
 import { EXTENSION_STORES } from "../capture";
 import { normalizeListingUrl } from "../url";
-import { jumbo, santaisabel } from "./cencosud";
+import { jumbo, santaisabel, zapatos } from "./cencosud";
 import { abcdin, hites, lapolar } from "./sfcc";
 import { vans } from "./shopify";
 
@@ -10,7 +10,7 @@ import { vans } from "./shopify";
  * + su fila en packages/db/src/seed.ts + fixtures y tests.
  * Los adaptadores no hacen requests por su cuenta: reciben `fetch` del worker (rate limit, robots, UA).
  */
-export const adapters: StoreAdapter[] = [hites, lapolar, abcdin, jumbo, santaisabel, vans];
+export const adapters: StoreAdapter[] = [hites, lapolar, abcdin, jumbo, santaisabel, vans, zapatos];
 
 export function adapterById(id: string): StoreAdapter | undefined {
   return adapters.find((a) => a.id === id);

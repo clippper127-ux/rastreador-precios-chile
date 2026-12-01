@@ -1,4 +1,5 @@
 import { toCLP } from "./price";
+import { isValidEan } from "./search";
 import type { CLP, StockStatus } from "./types";
 
 /*
@@ -149,12 +150,17 @@ export function parseJsonLdProduct(node: Json): JsonLdProduct {
     title: str(node.name),
     brand: str(node.brand),
     sku: str(node.sku) ?? str(node.mpn),
-    ean: str(node.gtin13) ?? str(node.gtin) ?? str(node.gtin14) ?? str(node.gtin12),
+    // Solo códigos de barras reales (dígito verificador): algunas tiendas ponen su código interno en "gtin".
+    ean: [node.gtin13, node.gtin, node.gtin14, node.gtin12].map(str).find((g) => g != null && isValidEan(g)),
     imageUrl,
     url: str(node.url),
     price: prices.length ? Math.min(...prices) : undefined,
     listPrice: listPrices.length ? Math.max(...listPrices) : undefined,
-    stockStatus: availabilityToStock(first(clp.map((o) => o.availability))),
+    // Una oferta por talla o variante: hay stock si alguna lo tiene.
+    stockStatus: (() => {
+      const all = clp.map((o) => availabilityToStock(o.availability));
+      return all.includes("in_stock") ? "in_stock" : all.includes("preorder") ? "preorder" : (all[0] ?? availabilityToStock(undefined));
+    })(),
     seller: str(first(clp.map((o) => o.seller))),
   };
 }
