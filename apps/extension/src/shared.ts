@@ -16,7 +16,19 @@ export async function getSettings(): Promise<Settings> {
 export type Msg =
   | { type: "capture"; capture: CapturedProduct; follow: boolean }
   | { type: "searchCapture"; pageUrl: string; query?: string; results: CapturedProduct[] }
-  | { type: "ping" };
+  | { type: "ping" }
+  /** La búsqueda abierta desde la app no encontró productos (o la tienda pidió verificación). */
+  | { type: "searchEmpty"; pageUrl: string };
+
+/** Búsqueda en varias tiendas pedida desde la app (puente → background, por un "port"). */
+export const SEARCH_ALL_PORT = "searchAll";
+export interface SearchAllRequest {
+  query: string;
+  stores: { id: string; name: string; url: string }[];
+}
+export type SearchAllProgress =
+  | { type: "store"; id: string; status: "searching" | "done" | "empty" | "timeout" | "error"; count?: number }
+  | { type: "finished" };
 
 export interface IngestResponse {
   tracked?: boolean;

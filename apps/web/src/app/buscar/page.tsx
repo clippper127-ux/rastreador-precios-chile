@@ -74,7 +74,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         <p className="mt-1 mb-3 text-sm text-muted-foreground">
           Estas tiendas no permiten búsquedas automáticas. Ábrelas: con la extensión instalada, sus resultados se suman aquí.
         </p>
-        <StoreSearchLinks links={links} />
+        <StoreSearchLinks links={links} query={q.raw} />
       </section>
 
       <Suspense fallback={<ResultsSkeleton />}>

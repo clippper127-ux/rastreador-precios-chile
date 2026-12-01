@@ -1,6 +1,6 @@
 "use client";
 
-import { ExternalLink, Loader2 } from "lucide-react";
+import { Check, ExternalLink, Loader2, Minus, Store, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,18 +14,50 @@ export interface StoreLink {
   captured: boolean;
 }
 
+type Status = "pending" | "searching" | "done" | "empty" | "timeout" | "error";
+type Progress = { type: "store"; id: string; status: Exclude<Status, "pending">; count?: number } | { type: "finished" };
+
 /**
- * Botones "Buscar en <tienda>". Al abrir una tienda con extensión, la página se refresca sola
- * durante 2 minutos para mostrar los resultados que la extensión envíe.
+ * Botones "Buscar en <tienda>" y "Buscar en todo el retail". El segundo le pide a la extensión
+ * (instalada en tu Chrome) que abra la búsqueda de cada tienda en una pestaña de fondo, lea los resultados
+ * que la tienda muestra y la cierre; la página se refresca con lo que llega.
  */
-export function StoreSearchLinks({ links }: { links: StoreLink[] }) {
+export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: string }) {
   const router = useRouter();
   const [watching, setWatching] = useState(false);
+  const [ext, setExt] = useState<string | null>(null);
+  const [status, setStatus] = useState<Record<string, { s: Status; count?: number }>>({});
+  const [running, setRunning] = useState(false);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const retail = links.filter((l) => l.viaExtension);
 
   useEffect(() => () => {
     if (timer.current) clearInterval(timer.current);
   }, []);
+
+  // ¿Está la extensión (v0.3+)? El puente marca <html data-rastreador-ext> y responde "ready".
+  useEffect(() => {
+    setExt(document.documentElement.dataset.rastreadorExt ?? null);
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== window || e.origin !== location.origin) return;
+      const d = e.data as { source?: string; type?: string; version?: string; progress?: Progress } | null;
+      if (d?.source !== "rastreador-ext") return;
+      if (d.type === "ready") setExt(d.version ?? "?");
+      if (d.type === "progress" && d.progress) {
+        const p = d.progress;
+        if (p.type === "finished") {
+          setRunning(false);
+          router.refresh();
+        } else {
+          setStatus((prev) => ({ ...prev, [p.id]: { s: p.status, count: p.count } }));
+          if (p.status === "done") router.refresh();
+        }
+      }
+    };
+    window.addEventListener("message", onMsg);
+    window.postMessage({ source: "rastreador-app", type: "hello" }, location.origin);
+    return () => window.removeEventListener("message", onMsg);
+  }, [router]);
 
   function startWatching() {
     if (timer.current) clearInterval(timer.current);
@@ -41,8 +73,66 @@ export function StoreSearchLinks({ links }: { links: StoreLink[] }) {
     }, 4000);
   }
 
+  function searchAll() {
+    setRunning(true);
+    setStatus(Object.fromEntries(retail.map((l) => [l.id, { s: "pending" as Status }])));
+    window.postMessage(
+      { source: "rastreador-app", type: "searchAll", query, stores: retail.map((l) => ({ id: l.id, name: l.name, url: l.url })) },
+      location.origin,
+    );
+  }
+
+  const ran = Object.keys(status).length > 0;
+  const label: Record<Status, string> = {
+    pending: "en espera",
+    searching: "buscando…",
+    done: "listo",
+    empty: "sin resultados",
+    timeout: "no respondió",
+    error: "no se pudo",
+  };
+
   return (
     <div className="flex flex-col gap-3">
+      {retail.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl bg-muted/60 p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" onClick={searchAll} disabled={!ext || running}>
+              {running ? <Loader2 aria-hidden className="animate-spin" /> : <Store aria-hidden />}
+              {running ? "Buscando en el retail…" : `Buscar en todo el retail (${retail.length})`}
+            </Button>
+            <p className="text-sm text-muted-foreground">
+              {ext
+                ? "La extensión abre cada búsqueda en una pestaña de fondo, lee los resultados y la cierra (máx. 3 a la vez)."
+                : "Necesita la extensión 0.3 o más nueva en este navegador (Ajustes → Extensión). Si ya la tienes, recárgala en chrome://extensions."}
+            </p>
+          </div>
+          {ran && (
+            <ul aria-live="polite" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+              {retail.map((l) => {
+                const st = status[l.id]?.s ?? "pending";
+                return (
+                  <li key={l.id} className="flex items-center gap-1.5">
+                    {st === "searching" ? (
+                      <Loader2 aria-hidden className="size-3.5 animate-spin text-muted-foreground" />
+                    ) : st === "done" ? (
+                      <Check aria-hidden className="size-3.5 text-deal" />
+                    ) : st === "pending" ? (
+                      <Minus aria-hidden className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <X aria-hidden className="size-3.5 text-caution" />
+                    )}
+                    <span className="font-medium">{l.name}</span>
+                    <span className="text-muted-foreground">
+                      {st === "done" && status[l.id]?.count != null ? `${status[l.id]!.count} productos` : label[st]}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {links.map((l) => (
           <Button key={l.id} asChild variant={l.captured ? "secondary" : "outline"} size="sm">

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Rastreador de precios",
   "description": "Sigue y actualiza precios de Falabella, Sodimac, Tottus, Paris, Ripley, Lider, PC Factory, Mercado Libre y Belsport mientras navegas. Solo lee fichas y búsquedas de esas tiendas.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "icons": {
     "16": "icon-16.png",
     "48": "icon-48.png",
@@ -45,6 +45,16 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://rastreador-precios-chile.vercel.app/*",
+        "http://localhost:3000/*"
+      ],
+      "js": [
+        "bridge.js"
+      ],
+      "run_at": "document_start"
     }
   ]
 }

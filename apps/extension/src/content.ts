@@ -88,11 +88,13 @@ async function runSearch(store: ExtensionStore) {
     await new Promise((r) => setTimeout(r, 1000));
     results = captureSearchResults(store);
   }
+  const fromApp = !!queryFromApp();
   if (!results.length) {
     renderPanel(null);
+    // Pedida desde la app: avisa que no hubo productos (o que la tienda pidió verificación) para cerrar la pestaña.
+    if (fromApp) chrome.runtime.sendMessage({ type: "searchEmpty", pageUrl: location.href } satisfies Msg).catch(() => {});
     return;
   }
-  const fromApp = !!queryFromApp();
   const render = (state: IngestResponse, busy = false) =>
     renderSearchPanel({
       store,

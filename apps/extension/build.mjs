@@ -88,7 +88,7 @@ const options = {
 
 // El content script no puede ser un módulo ES: se empaqueta aparte como IIFE.
 const modules = { ...options, entryPoints: { background: "src/background.ts", popup: "src/popup.ts" } };
-const content = { ...options, entryPoints: { content: "src/content.ts" }, format: "iife" };
+const content = { ...options, entryPoints: { content: "src/content.ts", bridge: "src/bridge.ts" }, format: "iife" };
 
 if (watch) {
   for (const o of [modules, content]) await (await context(o)).watch();
