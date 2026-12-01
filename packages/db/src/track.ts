@@ -1,4 +1,12 @@
-import { hasPriceStateChanged, titleFromUrl, type CapturedProduct, type PriceSource } from "@rastreador/core";
+import {
+  duplicatePairs,
+  findTwin,
+  hasPriceStateChanged,
+  titleFromUrl,
+  type CapturedProduct,
+  type OwnedProduct,
+  type PriceSource,
+} from "@rastreador/core";
 import { queueAlertsForSnapshot } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -60,8 +68,20 @@ export async function ensureTracked(
     }
     if (!listing) {
       const name = hint?.title ?? `Pendiente: ${slugTitle(ref.url, ref.storeName)}`;
-      const [product] = intoProductId
-        ? [{ id: intoProductId }]
+      // ¿Ya sigue este mismo modelo en otra tienda? Entonces se suma a esa tarjeta en vez de crear otra.
+      const twin = intoProductId
+        ? undefined
+        : findTwin(
+            {
+              productId: "",
+              brand: hint?.brand,
+              ean: hint?.ean,
+              links: [{ storeId: ref.storeId, url: ref.url, title: hint?.title ?? slugTitle(ref.url, "") }],
+            },
+            await ownedProducts(tx, userId),
+          );
+      const [product] = intoProductId || twin
+        ? [{ id: (intoProductId ?? twin)! }]
         : await tx
             .insert(schema.products)
             .values({ canonicalName: name, brand: hint?.brand ?? null, imageUrl: hint?.imageUrl ?? null })
@@ -182,6 +202,91 @@ export async function recordCapture(
     });
   }
   return { changed, snapshotId };
+}
+
+type Exec = Pick<Database, "execute">;
+
+/** Productos que el usuario sigue, con sus links (para reconocer el mismo modelo en otra tienda). */
+export async function ownedProducts(db: Exec, userId: string): Promise<OwnedProduct[]> {
+  const rows = (await db.execute(sql`
+    select p.id, p.brand, p.ean, l.store_id, l.url, l.title
+    from watches w
+    join products p on p.id = w.product_id
+    join listings l on l.product_id = p.id and l.status <> 'archived'
+    where w.user_id = ${userId} and w.active
+  `)) as unknown as { id: string; brand: string | null; ean: string | null; store_id: string; url: string; title: string }[];
+  const byId = new Map<string, OwnedProduct>();
+  for (const r of rows) {
+    const p = byId.get(r.id) ?? { productId: r.id, brand: r.brand, ean: r.ean, links: [] };
+    p.links.push({ storeId: r.store_id, url: r.url, title: r.title });
+    byId.set(r.id, p);
+  }
+  return [...byId.values()];
+}
+
+/**
+ * Une `dropId` dentro de `keepId` para este usuario: mueve links, tiendas seguidas, alertas y listas.
+ * Solo si nadie más sigue `dropId` (no se le cambia la lista a otra persona). Devuelve si unió.
+ */
+export async function mergeProducts(db: Database, userId: string, keepId: string, dropId: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [c] = (await tx.execute(sql`
+      select (select count(*) from watches where product_id = ${dropId} and user_id <> ${userId})::int as others
+    `)) as unknown as { others: number }[];
+    if (!c || c.others > 0) return false;
+    const [keep] = await tx
+      .insert(schema.watches)
+      .values({ userId, productId: keepId })
+      .onConflictDoUpdate({ target: [schema.watches.userId, schema.watches.productId], set: { active: true } })
+      .returning();
+    const drop = await tx.query.watches.findFirst({ where: and(eq(schema.watches.userId, userId), eq(schema.watches.productId, dropId)) });
+    await tx.update(schema.listings).set({ productId: keepId }).where(eq(schema.listings.productId, dropId));
+    if (drop) {
+      await tx.execute(sql`
+        insert into watch_listings (watch_id, listing_id, enabled, target_armed)
+        select ${keep!.id}, listing_id, enabled, target_armed from watch_listings where watch_id = ${drop.id}
+        on conflict do nothing
+      `);
+      await tx.execute(sql`update alerts set watch_id = ${keep!.id} where watch_id = ${drop.id}`);
+      await tx.execute(sql`
+        insert into collection_items (collection_id, watch_id)
+        select collection_id, ${keep!.id} from collection_items where watch_id = ${drop.id}
+        on conflict do nothing
+      `);
+      // Objetivo de precio: si solo el que se une tenía uno, se conserva.
+      if (keep!.targetPrice == null && drop.targetPrice != null) {
+        await tx.update(schema.watches).set({ targetPrice: drop.targetPrice }).where(eq(schema.watches.id, keep!.id));
+      }
+    }
+    await tx.execute(sql`
+      update products k set
+        brand = coalesce(k.brand, d.brand),
+        ean = coalesce(k.ean, d.ean),
+        image_url = coalesce(k.image_url, d.image_url),
+        canonical_name = case when k.canonical_name like 'Pendiente:%' then d.canonical_name else k.canonical_name end
+      from products d where k.id = ${keepId} and d.id = ${dropId}
+    `);
+    await tx.delete(schema.products).where(eq(schema.products.id, dropId));
+    return true;
+  });
+}
+
+/** Junta en una sola tarjeta los productos repetidos de la lista del usuario. Devuelve cuántos unió. */
+export async function joinDuplicates(db: Database, userId: string): Promise<number> {
+  let merged = 0;
+  for (let pass = 0; pass < 5; pass++) {
+    const pairs = duplicatePairs(await ownedProducts(db, userId));
+    if (!pairs.length) break;
+    let any = false;
+    for (const [keep, drop] of pairs) {
+      if (await mergeProducts(db, userId, keep, drop)) {
+        merged++;
+        any = true;
+      }
+    }
+    if (!any) break;
+  }
+  return merged;
 }
 
 /** ¿El usuario sigue este listing? */

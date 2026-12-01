@@ -7,12 +7,20 @@ import { foldText, isMeasureToken, measureLabel, normalizeMeasures, parseQuery, 
 
 /** Palabras que no describen el tipo de producto. */
 const NOISE = new Set(
-  "de del la el los las con para y en por sin nuevo nueva original oficial pack set kit color negro negra blanco blanca gris azul rojo roja rosado verde plateado dorado"
+  "de del la el los las con para y en por sin nuevo nueva original oficial pack set kit color negro negra blanco blanca gris azul rojo roja rosado verde plateado dorado hombre mujer unisex adulto nino nina dama"
     .split(" "),
 );
 
 /**
+ * Productos donde "otro más barato del mismo tipo" no es equivalente: en ropa y calzado se elige el modelo
+ * (unas Vans Brooklyn no se reemplazan por "cualquier zapatilla de hombre") y una consola o un juego es uno solo.
+ */
+const NOT_INTERCHANGEABLE =
+  /^(zapatilla|zapato|bota|botin|sandalia|chala|pantufla|polera|polo|camisa|blusa|poleron|chaqueta|parka|cortaviento|abrigo|chaleco|sweater|pantalon|jean|buzo|short|falda|vestido|calza|traje|bikini|calcetin|gorro|jockey|consola|videojuego)/;
+
+/**
  * Consulta genérica desde el nombre: tipo de producto (primeras palabras sin marca ni modelo) + medidas.
+ * Devuelve undefined si el tipo no tiene alternativas equivalentes (ropa, calzado, consolas, juegos).
  * "Audífonos Sony WH-1000XM5 Bluetooth" → "audifonos bluetooth"; 'Smart TV Samsung 55" Crystal UHD 4K' → 'smart tv 4k 55"'.
  */
 export function alternativeQuery(name: string, brand?: string | null): string | undefined {
@@ -35,7 +43,7 @@ export function alternativeQuery(name: string, brand?: string | null): string | 
     // Dos palabras bastan para el tipo ("smart tv", "audifonos bluetooth"); más suelen ser la línea de la marca.
     if (kind.filter((k) => !/^[48]k$/.test(k)).length < 2 && !kind.includes(w)) kind.push(w);
   }
-  if (!kind.length) return undefined;
+  if (!kind.length || NOT_INTERCHANGEABLE.test(kind[0]!)) return undefined;
   // Medidas escritas como las escribe la gente ("55\"", "3 L"): la consulta también va a SoloTodo.
   return [...kind, ...measures.map(measureLabel)].join(" ");
 }

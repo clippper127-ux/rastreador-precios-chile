@@ -11,6 +11,12 @@ describe("alternativeQuery", () => {
   it("sin tipo reconocible", () => {
     expect(alternativeQuery("XM5 1000", null)).toBeUndefined();
   });
+  it("ropa, calzado y consolas no tienen alternativas equivalentes", () => {
+    expect(alternativeQuery("Zapatilla Hombre Brooklyn Ls Negro/blanco Vans", "Vans")).toBeUndefined();
+    expect(alternativeQuery("Zapatillas Urbanas Vans Hombre Brooklyn Negro", "Vans")).toBeUndefined();
+    expect(alternativeQuery("Consola PS5 Slim Digital 825GB con Astro Bot y Gran Turismo 7", "PlayStation")).toBeUndefined();
+    expect(alternativeQuery("Juego de Sábanas 2 Plazas Cannon", "Cannon")).toBe("juego sabanas");
+  });
 });
 
 const g = (title: string, price: number, url: string): ResultGroup => ({
