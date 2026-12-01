@@ -27,7 +27,9 @@ export interface SearchAllRequest {
   stores: { id: string; name: string; url: string }[];
 }
 export type SearchAllProgress =
+  | { type: "started"; count: number }
   | { type: "store"; id: string; status: "searching" | "done" | "empty" | "timeout" | "error"; count?: number }
+  | { type: "error"; message: string }
   | { type: "finished" };
 
 export interface IngestResponse {

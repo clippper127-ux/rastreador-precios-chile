@@ -72,6 +72,8 @@ chrome.runtime.onConnect.addListener((port) => {
   let open = true;
   port.onDisconnect.addListener(() => (open = false));
   port.onMessage.addListener(async (req: SearchAllRequest) => {
+    // Confirmación inmediata: la app sabe que la extensión recibió el pedido.
+    port.postMessage({ type: "started", count: req.stores.length } satisfies SearchAllProgress);
     const queue = [...req.stores];
     const worker = async () => {
       for (let s = queue.shift(); s && open; s = queue.shift()) await searchOne(s, port, () => open);

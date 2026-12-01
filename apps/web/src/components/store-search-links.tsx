@@ -15,7 +15,14 @@ export interface StoreLink {
 }
 
 type Status = "pending" | "searching" | "done" | "empty" | "timeout" | "error";
-type Progress = { type: "store"; id: string; status: Exclude<Status, "pending">; count?: number } | { type: "finished" };
+type Progress =
+  | { type: "started"; count: number }
+  | { type: "store"; id: string; status: Exclude<Status, "pending">; count?: number }
+  | { type: "error"; message: string }
+  | { type: "finished" };
+
+const NO_REPLY =
+  "La extensión no respondió. Recarga esta página (F5) y vuelve a intentar; si sigue igual, recarga la extensión en chrome://extensions y después esta página.";
 
 /**
  * Botones "Buscar en <tienda>" y "Buscar en todo el retail". El segundo le pide a la extensión
@@ -28,11 +35,14 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
   const [ext, setExt] = useState<string | null>(null);
   const [status, setStatus] = useState<Record<string, { s: Status; count?: number }>>({});
   const [running, setRunning] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const watchdog = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retail = links.filter((l) => l.viaExtension);
 
   useEffect(() => () => {
     if (timer.current) clearInterval(timer.current);
+    if (watchdog.current) clearTimeout(watchdog.current);
   }, []);
 
   // ¿Está la extensión (v0.3+)? El puente marca <html data-rastreador-ext> y responde "ready".
@@ -45,6 +55,12 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
       if (d.type === "ready") setExt(d.version ?? "?");
       if (d.type === "progress" && d.progress) {
         const p = d.progress;
+        if (watchdog.current) clearTimeout(watchdog.current);
+        if (p.type === "started") return;
+        if (p.type === "error") {
+          setProblem(/invalidated/i.test(p.message) ? NO_REPLY : `La extensión dio un error: ${p.message}`);
+          return;
+        }
         if (p.type === "finished") {
           setRunning(false);
           router.refresh();
@@ -75,6 +91,13 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
 
   function searchAll() {
     setRunning(true);
+    setProblem(null);
+    if (watchdog.current) clearTimeout(watchdog.current);
+    // Si la extensión no confirma en 5 s, no se queda "buscando" para siempre.
+    watchdog.current = setTimeout(() => {
+      setRunning(false);
+      setProblem(NO_REPLY);
+    }, 5000);
     setStatus(Object.fromEntries(retail.map((l) => [l.id, { s: "pending" as Status }])));
     window.postMessage(
       { source: "rastreador-app", type: "searchAll", query, stores: retail.map((l) => ({ id: l.id, name: l.name, url: l.url })) },
@@ -107,7 +130,12 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
                 : "Necesita la extensión 0.3 o más nueva en este navegador (Ajustes → Extensión). Si ya la tienes, recárgala en chrome://extensions."}
             </p>
           </div>
-          {ran && (
+          {problem && (
+            <p role="alert" className="text-sm text-danger">
+              {problem}
+            </p>
+          )}
+          {ran && !problem && (
             <ul aria-live="polite" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
               {retail.map((l) => {
                 const st = status[l.id]?.s ?? "pending";

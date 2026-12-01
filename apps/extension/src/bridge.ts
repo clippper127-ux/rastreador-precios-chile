@@ -26,8 +26,18 @@ window.addEventListener("message", (e: MessageEvent) => {
       .slice(0, 15)
       .map((s) => ({ id: String(s.id), name: String(s.name ?? s.id), url: String(s.url) })),
   };
-  const port = chrome.runtime.connect({ name: SEARCH_ALL_PORT });
-  port.onMessage.addListener((p: SearchAllProgress) => post({ type: "progress", progress: p }));
-  port.onDisconnect.addListener(() => post({ type: "progress", progress: { type: "finished" } }));
-  port.postMessage(req);
+  try {
+    const port = chrome.runtime.connect({ name: SEARCH_ALL_PORT });
+    port.onMessage.addListener((p: SearchAllProgress) => post({ type: "progress", progress: p }));
+    port.onDisconnect.addListener(() => {
+      const err = chrome.runtime.lastError?.message;
+      if (err) post({ type: "progress", progress: { type: "error", message: err } });
+      post({ type: "progress", progress: { type: "finished" } });
+    });
+    port.postMessage(req);
+  } catch (err) {
+    // Típico: la extensión se recargó y esta pestaña quedó con la versión anterior ("Extension context invalidated").
+    post({ type: "progress", progress: { type: "error", message: (err as Error).message } });
+    post({ type: "progress", progress: { type: "finished" } });
+  }
 });
