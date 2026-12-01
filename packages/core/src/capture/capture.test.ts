@@ -7,6 +7,7 @@ import {
   falabellaFromNextData,
   falabellaFromSearchItem,
   genericCapture,
+  isInstallment,
   sanitizeCapture,
   type PriceCandidate,
 } from "./index";
@@ -49,6 +50,22 @@ describe("Falabella (__NEXT_DATA__ real)", () => {
 
   it("sin productData devuelve null", () => {
     expect(falabellaFromNextData({}, "https://www.falabella.com/falabella-cl/product/1/x/2")).toBeNull();
+  });
+});
+
+describe("cuotas no son precios", () => {
+  it("Mercado Libre: '10 cuotas de $6.998' no se toma como oferta", () => {
+    expect(
+      classifyPriceCandidates([c(59990, "$59.990", true), c(49990, "$49.990 16% OFF"), c(6998, "en 10 cuotas de $6.998")]),
+    ).toEqual({ priceNormal: 59990, priceOffer: 49990, priceCard: undefined });
+  });
+
+  it("el precio real en el mismo bloque que la cuota se mantiene", () => {
+    expect(isInstallment({ value: 59990, label: "$59.990 en 10 cuotas de $5.999" })).toBe(false);
+    expect(isInstallment({ value: 5999, label: "$59.990 en 10 cuotas de $5.999" })).toBe(true);
+    expect(isInstallment({ value: 8331, label: "6x $8.331 sin interés" })).toBe(true);
+    expect(isInstallment({ value: 9990, label: "$9.990 mensual" })).toBe(true);
+    expect(isInstallment({ value: 49990, label: "Hasta 6 cuotas sin interés $49.990" })).toBe(false);
   });
 });
 

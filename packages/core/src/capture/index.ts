@@ -150,8 +150,21 @@ const OFFER_RE = /internet|oferta|evento|online|precio|ahora|todo medio/i;
  * Reglas, en orden: tarjeta por etiqueta o logo; normal por tachado o etiqueta; oferta = el menor del resto.
  * Si solo hay un precio, es el normal (lo que paga cualquiera).
  */
+/**
+ * ¿Este monto es el valor de una cuota y no el precio? Mira el texto pegado al monto en su etiqueta:
+ * "en 10 cuotas de $6.998", "6x $8.331", "$9.990 mensual". El precio real del mismo bloque no se descarta.
+ */
+export function isInstallment(c: Pick<PriceCandidate, "value" | "label">): boolean {
+  const amount = c.value.toLocaleString("es-CL").replace(/,/g, ".");
+  const at = c.label.search(new RegExp(`\\$\\s?${amount.replace(/\./g, "\\.")}(?![\\d.])`));
+  if (at < 0) return false;
+  const before = c.label.slice(Math.max(0, at - 30), at);
+  const after = c.label.slice(at, at + 30);
+  return /(cuotas?\s+(sin\s+inter[eé]s\s+)?de|\b\d{1,2}\s*x)\s*$/i.test(before) || /^\$\s?[\d.]+\s*(mensual|al\s+mes|\/\s*mes)/i.test(after);
+}
+
 export function classifyPriceCandidates(cands: PriceCandidate[]): Pick<CapturedProduct, "priceNormal" | "priceOffer" | "priceCard"> {
-  const valid = cands.filter((c) => Number.isInteger(c.value) && c.value >= 100 && c.value < 100_000_000);
+  const valid = cands.filter((c) => Number.isInteger(c.value) && c.value >= 100 && c.value < 100_000_000 && !isInstallment(c));
   if (!valid.length) return {};
 
   const card = valid.filter((c) => c.cardHint || CARD_RE.test(c.label));

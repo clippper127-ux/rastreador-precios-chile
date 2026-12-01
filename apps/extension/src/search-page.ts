@@ -3,6 +3,7 @@ import {
   falabellaFromSearchItem,
   normalizeListingUrl,
   queryFromSearchUrl,
+  toCLP,
   type CapturedProduct,
   type ExtensionStore,
 } from "@rastreador/core";
@@ -78,6 +79,24 @@ function titleIn(tile: HTMLElement, a: HTMLAnchorElement): string {
   return ok?.replace(/\s+/g, " ").trim() ?? "";
 }
 
+/**
+ * Precios de una tarjeta de Mercado Libre con sus propias clases: "--previous" es el precio anterior y
+ * "poly-price__current" (o la 2ª línea en el diseño antiguo) el actual. Nunca las cuotas.
+ */
+function mlPrices(card: HTMLElement): Pick<CapturedProduct, "priceNormal" | "priceOffer" | "priceCard"> | undefined {
+  const num = (el: Element | null) => (el ? toCLP(el.textContent?.trim() ?? "") : undefined);
+  const prev = num(card.querySelector(".andes-money-amount--previous .andes-money-amount__fraction, s .andes-money-amount__fraction"));
+  const current =
+    num(card.querySelector(".poly-price__current .andes-money-amount__fraction, .ui-search-price__second-line .andes-money-amount__fraction")) ??
+    num(
+      [...card.querySelectorAll(".andes-money-amount__fraction")].find(
+        (e) => !e.closest(".andes-money-amount--previous, s, [class*=installments i]"),
+      ) ?? null,
+    );
+  if (current == null) return undefined;
+  return prev != null && prev > current ? { priceNormal: prev, priceOffer: current } : { priceNormal: current };
+}
+
 function genericResults(store: ExtensionStore): CapturedProduct[] {
   const seen = new Set<string>();
   const out: CapturedProduct[] = [];
@@ -94,8 +113,14 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
     if (seen.has(url)) continue;
     const tile = tileFor(a);
     if (!tile) continue;
+    // Mercado Libre: la tarjeta completa (foto + datos) dice si es compra internacional; esas no se toman.
+    const card = store.id === "mercadolibre" ? (a.closest<HTMLElement>("li, .poly-card, .ui-search-result") ?? tile) : tile;
+    if (store.id === "mercadolibre" && /internacional/i.test(card.innerText ?? "")) {
+      seen.add(url);
+      continue;
+    }
     const title = titleIn(tile, a);
-    const prices = classifyPriceCandidates(collectCandidates(tile));
+    const prices = (store.id === "mercadolibre" ? mlPrices(card) : undefined) ?? classifyPriceCandidates(collectCandidates(tile));
     if (!title || (prices.priceNormal ?? prices.priceOffer) == null) continue;
     seen.add(url);
     const seller = tile.innerText.match(/vendido por\s*:?\s*([^\n]{2,40})/i)?.[1]?.trim();
