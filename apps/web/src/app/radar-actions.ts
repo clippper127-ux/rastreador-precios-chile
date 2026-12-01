@@ -79,6 +79,8 @@ export async function saveRadarPrefs(_prev: RadarMsg, form: FormData): Promise<R
 export async function checkRadarNow(): Promise<RadarMsg> {
   const uid = await userId();
   const d = db();
+  const p = await d.query.profiles.findFirst({ where: eq(schema.profiles.id, uid), columns: { pauseRadar: true } });
+  if (p?.pauseRadar) return { error: "El radar está en pausa. Reanúdalo en Ajustes → Pausas." };
   if (!(await takeRateLimit(d, `radar-check:${uid}`, 1, 60))) return { error: "Ya revisamos hace menos de un minuto." };
   const r = await pollPublicChannels(d);
   await scoreHotPosts(d);

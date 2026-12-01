@@ -1,6 +1,8 @@
 "use server";
 
 import { isValidEan } from "@rastreador/core";
+import { schema } from "@rastreador/db";
+import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { getUser } from "@/lib/supabase/server";
@@ -16,6 +18,8 @@ export async function identifyPhoto(form: FormData): Promise<PhotoResult> {
   const user = await getUser();
   if (!user) redirect("/login?next=/");
   if (!visionEnabled()) return { error: "El reconocimiento de fotos no está activado (falta LLM_API_KEY)." };
+  const profile = await db().query.profiles.findFirst({ where: eq(schema.profiles.id, user.id), columns: { pauseAi: true } });
+  if (profile?.pauseAi) return { error: "La IA está en pausa. Puedes reanudarla en Ajustes → Pausas, o escribir el producto." };
   if (!(await takeRateLimit(db(), `photo:${user.id}`, 10, 3600))) return { error: "Llegaste al máximo de 10 fotos por hora." };
 
   const file = form.get("photo");

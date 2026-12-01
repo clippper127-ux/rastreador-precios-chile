@@ -75,6 +75,22 @@ export async function setEmailAlerts(enabled: boolean): Promise<void> {
   revalidatePath("/configuracion");
 }
 
+export type PauseKind = "alerts" | "radar" | "ai";
+const PAUSE_COLUMN = { alerts: "pauseAlerts", radar: "pauseRadar", ai: "pauseAi" } as const;
+
+/** Pausa o reanuda alertas, radar o IA (Ajustes → Pausas). */
+export async function setPause(kind: PauseKind, paused: boolean): Promise<void> {
+  const user = await userOrLogin();
+  const col = PAUSE_COLUMN[kind];
+  if (!col) return;
+  await db()
+    .insert(schema.profiles)
+    .values({ id: user.id, [col]: paused })
+    .onConflictDoUpdate({ target: schema.profiles.id, set: { [col]: paused } });
+  revalidatePath("/configuracion");
+  revalidatePath("/radar");
+}
+
 export async function testEmail(): Promise<ActionMsg> {
   const user = await userOrLogin();
   const cfg = deliveryConfig();

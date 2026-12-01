@@ -1,6 +1,6 @@
 import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { notifyDealMatches, pollPublicChannels, scoreHotPosts } from "@rastreador/db/radar";
+import { notifyDealMatches, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { env } from "./env";
@@ -16,8 +16,11 @@ async function main() {
   try {
     let bot = { processed: 0 };
     if (env.telegramToken) bot = await processTelegramUpdates(db, { token: env.telegramToken, appUrl: env.appUrl });
-    const polled = await pollPublicChannels(db);
-    const cfg = readerConfig();
+    // Radar en pausa para todos (Ajustes): no se leen canales ni grupos.
+    const wanted = await radarWanted(db);
+    const polled = wanted ? await pollPublicChannels(db) : { channels: 0, newPosts: 0, errors: 0 };
+    const cfg = wanted ? readerConfig() : undefined;
+    if (!wanted) console.log("Radar en pausa (Ajustes): no se leen canales ni grupos.");
     const transport = httpTransport({ appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom });
     let reader = { chats: 0, newPosts: 0, errors: 0 };
     let hot = 0;

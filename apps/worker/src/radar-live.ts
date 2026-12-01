@@ -1,6 +1,6 @@
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { ingestReaderChat, notifyDealMatches, pollPublicChannels, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
+import { ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { Api } from "telegram";
@@ -72,7 +72,16 @@ async function main() {
   }, 3_600_000);
 
   // Cada minuto: solo los mensajes posteriores al último guardado de cada grupo (una consulta liviana por grupo).
+  // Radar en pausa (Ajustes): no se lee nada hasta que alguien lo reanude. Se revisa cada minuto.
+  let wanted = true;
   const poll = async () => {
+    const now = await radarWanted(db).catch(() => wanted);
+    if (now !== wanted) log(now ? "Radar reanudado." : "Radar en pausa (Ajustes): no se leen los grupos.");
+    wanted = now;
+    if (!wanted) {
+      setTimeout(poll, POLL_MS);
+      return;
+    }
     for (const { info, entity } of chats.values()) {
       try {
         const state = await readerChatState(db, info.chatId);
@@ -115,6 +124,7 @@ async function main() {
     }
   }, 60_000);
   setInterval(async () => {
+    if (!wanted) return;
     try {
       await refreshChats();
       const r = await readChats(db, client);

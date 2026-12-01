@@ -81,7 +81,16 @@ export async function summarizeHotTopics(
     .selectDistinct({ id: schema.dealChannels.id, title: schema.dealChannels.title, handle: schema.dealChannels.handle })
     .from(schema.dealChannels)
     .innerJoin(schema.dealSubscriptions, eq(schema.dealSubscriptions.channelId, schema.dealChannels.id))
-    .where(and(eq(schema.dealChannels.kind, "group"), eq(schema.dealSubscriptions.enabled, true)));
+    .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
+    // Solo chats de alguien con la IA y el radar activos (pausas en Ajustes): si no, Gemini no se usa.
+    .where(
+      and(
+        eq(schema.dealChannels.kind, "group"),
+        eq(schema.dealSubscriptions.enabled, true),
+        eq(schema.profiles.pauseAi, false),
+        eq(schema.profiles.pauseRadar, false),
+      ),
+    );
 
   let calls = 0;
   let summarized = 0;
@@ -147,7 +156,16 @@ async function notifySummary(
     .select({ chat: schema.profiles.telegramChatId })
     .from(schema.dealSubscriptions)
     .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
-    .where(and(eq(schema.dealSubscriptions.channelId, chat.id), eq(schema.dealSubscriptions.enabled, true), isNotNull(schema.profiles.telegramChatId)));
+    .where(
+      and(
+        eq(schema.dealSubscriptions.channelId, chat.id),
+        eq(schema.dealSubscriptions.enabled, true),
+        isNotNull(schema.profiles.telegramChatId),
+        eq(schema.profiles.pauseAi, false),
+        eq(schema.profiles.pauseAlerts, false),
+        eq(schema.profiles.pauseRadar, false),
+      ),
+    );
   if (!users.length) return 0;
   const link = chat.handle && row.firstExternalId ? `https://t.me/${chat.handle}/${row.firstExternalId}` : "";
   const text = [

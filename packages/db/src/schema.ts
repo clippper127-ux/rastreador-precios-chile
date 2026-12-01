@@ -60,7 +60,8 @@ export const strategyOriginEnum = pgEnum("strategy_origin", ["builtin", "human",
 export const listingStatusEnum = pgEnum("listing_status", ["active", "archived"]);
 export const priceBasisEnum = pgEnum("price_basis", ["no_card", "with_card", "both"]);
 export const alertKindEnum = pgEnum("alert_kind", ["target", "drop_pct", "all_time_low", "restock"]);
-export const alertStatusEnum = pgEnum("alert_status", ["pending", "sent", "failed"]);
+/** "paused": no se envió porque el usuario tenía las alertas en pausa (queda en el historial). */
+export const alertStatusEnum = pgEnum("alert_status", ["pending", "sent", "failed", "paused"]);
 export const runnerEnum = pgEnum("runner", ["gha", "local"]);
 
 // ─── Usuarios ────────────────────────────────────────────────────────────────
@@ -88,6 +89,10 @@ export const profiles = pgTable("profiles", {
   radarBlockWords: text("radar_block_words").array().notNull().default(sql`'{}'::text[]`),
   emailAlerts: boolean("email_alerts").notNull().default(true),
   weeklyDigest: boolean("weekly_digest").notNull().default(false),
+  /** Pausas (Ajustes): no enviar avisos, no leer el radar para este usuario, no usar la IA (Gemini). */
+  pauseAlerts: boolean("pause_alerts").notNull().default(false),
+  pauseRadar: boolean("pause_radar").notNull().default(false),
+  pauseAi: boolean("pause_ai").notNull().default(false),
   /** Hash SHA-256 del token de la extensión; el token en claro solo se muestra una vez. */
   extensionTokenHash: text("extension_token_hash"),
   isAdmin: boolean("is_admin").notNull().default(false),

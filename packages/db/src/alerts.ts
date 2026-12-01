@@ -194,11 +194,12 @@ export async function deliverPendingAlerts(
     card_name: string | null;
     chat_id: number | null;
     email: string | null;
+    paused: boolean | null;
   }>(sql`
     select a.id, a.user_id, a.listing_id, a.snapshot_id, a.channel, a.payload,
            p.id as product_id, p.canonical_name as product_name, s.name as store_name, l.url,
            l.price_normal, l.price_offer, l.price_card, l.card_name,
-           pr.telegram_chat_id as chat_id, u.email
+           pr.telegram_chat_id as chat_id, u.email, pr.pause_alerts as paused
     from alerts a
     join listings l on l.id = a.listing_id
     join products p on p.id = l.product_id
@@ -222,7 +223,12 @@ export async function deliverPendingAlerts(
   for (const group of groups.values()) {
     const g = group[0]!;
     const ids = group.map((r) => r.id);
-    const prices = { priceNormal: g.price_normal ?? undefined, priceOffer: g.price_offer ?? undefined, priceCard: g.price_card ?? undefined };
+    // Alertas en pausa: no se envían (ni después); quedan en el historial como "en pausa".
+    if (g.paused) {
+      await db.execute(sql`update alerts set status = 'paused' where id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`);
+      continue;
+    }
+    const prices ={ priceNormal: g.price_normal ?? undefined, priceOffer: g.price_offer ?? undefined, priceCard: g.price_card ?? undefined };
     const noCard = bestPriceNoCard(prices);
     const withCard = bestPriceWithCard(prices);
     const msg = formatAlertText({

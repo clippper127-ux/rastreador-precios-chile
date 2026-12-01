@@ -173,7 +173,15 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
     .selectDistinct({ channel: schema.dealChannels })
     .from(schema.dealChannels)
     .innerJoin(schema.dealSubscriptions, eq(schema.dealSubscriptions.channelId, schema.dealChannels.id))
-    .where(and(eq(schema.dealChannels.kind, "channel"), sql`${schema.dealChannels.id} like 'c:%'`, eq(schema.dealSubscriptions.enabled, true)));
+    .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
+    .where(
+      and(
+        eq(schema.dealChannels.kind, "channel"),
+        sql`${schema.dealChannels.id} like 'c:%'`,
+        eq(schema.dealSubscriptions.enabled, true),
+        eq(schema.profiles.pauseRadar, false),
+      ),
+    );
 
   let newPosts = 0;
   let errors = 0;
@@ -237,7 +245,7 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
       .leftJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
       .where(and(eq(schema.dealSubscriptions.channelId, post.channelId), eq(schema.dealSubscriptions.enabled, true)));
     for (const { sub, profile } of subs) {
-      if (post.postedAt < sub.createdAt) continue;
+      if (post.postedAt < sub.createdAt || profile?.pauseRadar) continue;
       let ctx = cache.get(sub.userId);
       if (!ctx) {
         ctx = {
@@ -370,6 +378,8 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       .where(and(eq(schema.dealMatches.userId, match.userId), eq(schema.dealMatches.postId, match.postId), isNull(schema.dealMatches.notifiedAt)))
       .returning({ postId: schema.dealMatches.postId });
     if (!claimed.length) continue;
+    // Alertas o radar en pausa: queda marcado como avisado, sin enviar.
+    if (profile?.pauseAlerts || profile?.pauseRadar) continue;
     const { html, plain } = dealAlert({
       reasons: match.reasons,
       hot: match.hot,
@@ -450,6 +460,19 @@ export async function ingestGroupMessage(db: Database, chatId: number, post: Raw
 }
 
 // ─── Grupos leídos con una cuenta de Telegram dedicada (MTProto) ──────────────
+
+/**
+ * ¿Hay alguien con Telegram vinculado y el radar activo? Si todos lo pausaron, la cuenta dedicada no lee
+ * los grupos (ni el PC ni GitHub).
+ */
+export async function radarWanted(db: Database): Promise<boolean> {
+  const [row] = await db
+    .select({ id: schema.profiles.id })
+    .from(schema.profiles)
+    .where(and(isNotNull(schema.profiles.telegramChatId), eq(schema.profiles.pauseRadar, false)))
+    .limit(1);
+  return !!row;
+}
 
 /** Estado de un grupo leído por la cuenta dedicada (id "u:<chat_id>"); `undefined` si es la primera vez. */
 export async function readerChatState(db: Database, chatId: number) {
@@ -580,7 +603,7 @@ export async function scoreHotPosts(db: Database): Promise<number> {
     .select({ sub: schema.dealSubscriptions, profile: schema.profiles })
     .from(schema.dealSubscriptions)
     .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
-    .where(and(eq(schema.dealSubscriptions.enabled, true), gt(schema.profiles.radarHotLevel, 0)));
+    .where(and(eq(schema.dealSubscriptions.enabled, true), gt(schema.profiles.radarHotLevel, 0), eq(schema.profiles.pauseRadar, false)));
   if (!subs.length) return 0;
 
   // Mínimo histórico de las publicaciones enlazadas que ya conocemos.

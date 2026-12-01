@@ -8,6 +8,7 @@ import { ExtensionTokenCard } from "@/components/extension-token-card";
 import { NotificationSettings } from "@/components/notification-settings";
 import { PageHeader } from "@/components/page-header";
 import { PasswordForm } from "@/components/password-form";
+import { PauseSettings } from "@/components/pause-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +33,9 @@ export default async function ConfiguracionPage() {
           emailEnabled={profile?.emailAlerts ?? true}
           emailConfigured={!!process.env.RESEND_API_KEY}
           email={user.email}
+        />
+        <PauseSettings
+          paused={{ alerts: profile?.pauseAlerts ?? false, radar: profile?.pauseRadar ?? false, ai: profile?.pauseAi ?? false }}
         />
         <ExtensionTokenCard hasToken={!!profile?.extensionTokenHash} apiUrl={apiUrl} />
         <Card>

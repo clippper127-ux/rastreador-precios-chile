@@ -83,7 +83,10 @@ export async function checkCollectionBudgets(db: Database, appUrl: string, trans
       `Ver lista: ${appUrl.replace(/\/+$/, "")}/listas/${c.id}`,
     ].join("\n");
     try {
-      if (profile?.telegramChatId) await transport.telegram(profile.telegramChatId, text);
+      // En pausa: se marca como avisado sin enviar (no llega todo junto al reanudar).
+      if (profile?.pauseAlerts) {
+        /* nada */
+      } else if (profile?.telegramChatId) await transport.telegram(profile.telegramChatId, text);
       else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${c.userId}`);
         if (u?.email) await transport.email(u.email, `Tu lista "${c.name}" quedó bajo el presupuesto`, text);

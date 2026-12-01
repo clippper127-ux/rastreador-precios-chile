@@ -101,5 +101,7 @@ export async function getRadar(userId: string) {
       url: handle && x.firstExternalId ? `https://t.me/${handle}/${x.firstExternalId}` : null,
     })),
     aiEnabled: !!process.env.LLM_API_KEY?.trim(),
+    aiPaused: profile?.pauseAi ?? false,
+    radarPaused: profile?.pauseRadar ?? false,
   };
 }

@@ -322,7 +322,7 @@ export interface AlertRow {
   id: string;
   kind: "target" | "drop_pct" | "all_time_low" | "restock";
   channel: string;
-  status: "pending" | "sent" | "failed";
+  status: "pending" | "sent" | "failed" | "paused";
   reason: string;
   price: number | null;
   createdAt: Date;

@@ -1,5 +1,5 @@
 import { formatCLP } from "@rastreador/core";
-import { AlertTriangle, ExternalLink, MessagesSquare, Radio, Tag, Trash2, Users } from "lucide-react";
+import { AlertTriangle, ExternalLink, MessagesSquare, PauseCircle, Radio, Tag, Trash2, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { removeSource, toggleSource } from "@/app/radar-actions";
@@ -38,6 +38,16 @@ export default async function RadarPage() {
         actions={r.sources.length ? <CheckNowButton /> : undefined}
       />
 
+      {r.radarPaused && (
+        <p role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-caution/40 bg-caution-soft p-3 text-sm">
+          <PauseCircle aria-hidden className="size-4 shrink-0" />
+          El radar está en pausa: no se leen tus canales ni grupos y no te llegan avisos de ofertas.
+          <Link href="/configuracion#pausas" className="font-medium text-brand underline-offset-4 hover:underline">
+            Reanudar en Ajustes
+          </Link>
+        </p>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* Mensajes */}
         <section aria-labelledby="mensajes" className="order-2 flex flex-col gap-3 lg:order-1">
@@ -48,6 +58,13 @@ export default async function RadarPage() {
           {!r.aiEnabled ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
               Los resúmenes de conversación usan IA (Gemini, gratis). Se activan al poner la clave en <code>LLM_API_KEY</code>.
+            </p>
+          ) : r.aiPaused ? (
+            <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
+              La IA está en pausa: no se hacen resúmenes nuevos.{" "}
+              <Link href="/configuracion#pausas" className="text-brand underline-offset-4 hover:underline">
+                Reanudar en Ajustes
+              </Link>
             </p>
           ) : !r.summaries.length ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">

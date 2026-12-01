@@ -66,6 +66,7 @@ export default async function AlertasPage() {
                         <ch.icon aria-hidden className="size-3.5" /> {ch.label}
                       </span>
                       {a.status === "pending" && <Badge variant="caution">Enviando…</Badge>}
+                      {a.status === "paused" && <Badge variant="outline">No enviada (en pausa)</Badge>}
                       {a.status === "failed" && (
                         <Badge variant="danger" title={a.error}>
                           No se pudo enviar
