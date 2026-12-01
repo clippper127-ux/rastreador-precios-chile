@@ -37,6 +37,16 @@ describe("Falabella (__NEXT_DATA__ real)", () => {
     expect(p).toMatchObject({ priceNormal: 499990, priceOffer: 279990, priceCard: 269990, cardName: "CMR" });
   });
 
+  it("resultado de búsqueda con foto (mediaUrls)", () => {
+    const p = falabellaFromSearchItem({
+      url: "https://www.falabella.com/falabella-cl/product/80769796/zapatilla/80769796",
+      displayName: "Zapatilla Vans Brooklyn",
+      mediaUrls: ["https://media.falabella.com/falabellaCL/80769796_1/public", "https://media.falabella.com/falabellaCL/80769796_2/public"],
+      prices: [],
+    });
+    expect(p.imageUrl).toBe("https://media.falabella.com/falabellaCL/80769796_1/public");
+  });
+
   it("sin productData devuelve null", () => {
     expect(falabellaFromNextData({}, "https://www.falabella.com/falabella-cl/product/1/x/2")).toBeNull();
   });

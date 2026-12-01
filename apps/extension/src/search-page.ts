@@ -102,7 +102,7 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
     out.push({
       url,
       title,
-      imageUrl: imageIn(tile),
+      imageUrl: imageIn(tile) ?? imageNear(tile, a, store),
       ...prices,
       cardName: prices.priceCard != null ? store.cardName : undefined,
       stockStatus: /agotado|sin stock/i.test(tile.innerText) ? "out_of_stock" : "in_stock",
@@ -138,6 +138,30 @@ function imageIn(tile: HTMLElement): string | undefined {
         /* sigue con el siguiente */
       }
     }
+  }
+  return undefined;
+}
+
+/**
+ * Foto en la tarjeta completa: en Mercado Libre la foto está en una columna y el título/precio en otra.
+ * Sube desde el bloque del precio mientras el contenedor siga siendo de UN solo producto (links a una sola ficha).
+ */
+function imageNear(tile: HTMLElement, a: HTMLAnchorElement, store: ExtensionStore): string | undefined {
+  const own = a.href.split(/[?#]/)[0];
+  let el: HTMLElement | null = tile.parentElement;
+  for (let i = 0; i < 4 && el; i++) {
+    const others = [...el.querySelectorAll<HTMLAnchorElement>("a[href]")].some((x) => {
+      const h = x.href.split(/[?#]/)[0];
+      try {
+        return h !== own && store.productPath.test(new URL(h!).pathname);
+      } catch {
+        return false;
+      }
+    });
+    if (others) return undefined; // ya abarca otro producto: la foto podría no ser la suya
+    const img = imageIn(el);
+    if (img) return img;
+    el = el.parentElement;
   }
   return undefined;
 }

@@ -251,14 +251,18 @@ export function falabellaFromSearchItem(
     skuId?: string;
     sellerName?: string;
     prices?: FalabellaPrice[];
+    /** Fotos del producto en los resultados de búsqueda (Falabella, Sodimac, Tottus). */
+    mediaUrls?: string[];
   },
   store: ExtensionStore = EXTENSION_STORES[0]!,
 ): CapturedProduct {
+  const img = item.mediaUrls?.find((u) => typeof u === "string" && /^https:\/\//.test(u));
   return {
     url: item.url,
     title: item.displayName,
     brand: item.brand,
     sku: item.skuId,
+    imageUrl: img,
     ...falabellaPrices(item.prices),
     cardName: item.prices?.some((p) => p.type === "cmrPrice") ? store.cardName : undefined,
     stockStatus: "unknown",
