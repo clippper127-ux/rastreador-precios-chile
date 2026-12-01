@@ -100,7 +100,12 @@ export async function getRadar(userId: string) {
       createdAt: x.createdAt,
       url: handle && x.firstExternalId ? `https://t.me/${handle}/${x.firstExternalId}` : null,
     })),
-    aiEnabled: !!process.env.LLM_API_KEY?.trim(),
+    // La clave puede estar solo en el worker (PC/GitHub): el worker deja la marca "ai_ready" al usarla.
+    aiEnabled:
+      !!process.env.LLM_API_KEY?.trim() ||
+      !!(await d.query.botState.findFirst({
+        where: and(eq(schema.botState.id, "ai_ready"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))),
+      })),
     aiPaused: profile?.pauseAi ?? false,
     radarPaused: profile?.pauseRadar ?? false,
   };

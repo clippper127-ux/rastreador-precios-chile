@@ -55,16 +55,16 @@ export default async function RadarPage() {
           <h2 id="conversaciones" className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
             De qué se está hablando
           </h2>
-          {!r.aiEnabled ? (
-            <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
-              Los resúmenes de conversación usan IA (Gemini, gratis). Se activan al poner la clave en <code>LLM_API_KEY</code>.
-            </p>
-          ) : r.aiPaused ? (
+          {r.aiPaused ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
               La IA está en pausa: no se hacen resúmenes nuevos.{" "}
               <Link href="/configuracion#pausas" className="text-brand underline-offset-4 hover:underline">
                 Reanudar en Ajustes
               </Link>
+            </p>
+          ) : !r.aiEnabled ? (
+            <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
+              Los resúmenes de conversación usan IA (Gemini, gratis). Se activan al poner la clave en <code>LLM_API_KEY</code>.
             </p>
           ) : !r.summaries.length ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">

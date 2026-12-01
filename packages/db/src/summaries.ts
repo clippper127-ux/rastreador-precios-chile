@@ -76,6 +76,12 @@ export async function summarizeHotTopics(
   summarize: typeof summarizeWithLlm = summarizeWithLlm,
 ): Promise<{ summarized: number; sent: number }> {
   if (!llmEnabled() && summarize === summarizeWithLlm) return { summarized: 0, sent: 0 };
+  // Marca para la web: la clave puede estar solo en el worker (PC/GitHub), no en Vercel.
+  await db
+    .insert(schema.botState)
+    .values({ id: "ai_ready", lastUpdateId: 0, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: schema.botState.id, set: { updatedAt: new Date() } })
+    .catch(() => {});
   const since = new Date(Date.now() - WINDOW_MS);
   const chats = await db
     .selectDistinct({ id: schema.dealChannels.id, title: schema.dealChannels.title, handle: schema.dealChannels.handle })
