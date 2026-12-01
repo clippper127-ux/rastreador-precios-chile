@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, eanFromQuery, groupResults, parseListingUrl, variantChoices, type SearchResult } from "@rastreador/core";
+import { EXTENSION_STORES, eanFromQuery, groupResults, parseListingUrl, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { Barcode, SearchX } from "lucide-react";
 import type { Metadata } from "next";
@@ -11,7 +11,7 @@ import { ResultGroupCard } from "@/components/result-group-card";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { Skeleton } from "@/components/ui/skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchServerStores, searchSoloTodo } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchServerStores, searchSoloTodo } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Resultados" };
@@ -97,9 +97,13 @@ async function Results({
 }) {
   const [stores, solotodo] = await Promise.all([searchServerStores(q), searchSoloTodo(q)]);
   const server = [...stores, solotodo];
-  // Misma ficha desde varias fuentes: manda la tienda directa, luego la extensión y al final SoloTodo.
+  // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
+  // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
+  const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results];
+  const known = await knownListings(q, [...new Set(live.flatMap((r) => styleCodes(r)))]).catch(() => []);
+  // Misma ficha desde varias fuentes: manda la tienda directa, luego la extensión, SoloTodo y al final lo ya conocido.
   const seen = new Set<string>();
-  const all = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results].filter((r) => {
+  const all = [...live, ...known].filter((r) => {
     const p = parseListingUrl(r.url);
     const key = p.ok ? p.url : r.url;
     return !seen.has(key) && !!seen.add(key);

@@ -10,7 +10,7 @@ import {
   type SearchResult,
 } from "@rastreador/core";
 import { schema } from "@rastreador/db";
-import { and, desc, eq, gte, or } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
 import { db } from "./db";
 import { takeRateLimit } from "./track";
 
@@ -127,6 +127,50 @@ export async function capturedResults(userId: string, q: ParsedQuery): Promise<{
 }
 
 export { parseQuery };
+
+// ─── Precios ya conocidos (fichas que alguien sigue) ─────────────────────────
+
+/**
+ * Fichas que ya seguimos (de cualquier tienda, también las que no se pueden buscar: Belsport, Zapatos.cl...)
+ * que calzan con la búsqueda por nombre o por código de modelo. Van con su último precio y cuándo se revisó.
+ */
+export async function knownListings(q: ParsedQuery, codes: string[]): Promise<SearchResult[]> {
+  const words = [...q.tokens].sort((a, b) => b.length - a.length).slice(0, 3).filter((t) => t.length >= 3);
+  const byName = words.length ? and(...words.map((w) => ilike(schema.listings.title, `%${w.replace(/[%_\\]/g, "")}%`))) : undefined;
+  const byCode = codes.slice(0, 10).map((c) => ilike(schema.listings.url, `%${c.replace(/[%_\\]/g, "")}%`));
+  const match = or(...[byName, ...byCode].filter((x) => x != null));
+  if (!match) return [];
+  const rows = await db()
+    .select({ listing: schema.listings, product: schema.products })
+    .from(schema.listings)
+    .innerJoin(schema.products, eq(schema.products.id, schema.listings.productId))
+    .where(
+      and(
+        eq(schema.listings.status, "active"),
+        or(isNotNull(schema.listings.priceNormal), isNotNull(schema.listings.priceOffer), isNotNull(schema.listings.priceCard)),
+        gte(schema.listings.lastCheckedAt, new Date(Date.now() - 14 * 86_400_000)),
+        match,
+      ),
+    )
+    .limit(40);
+  return rows.map(({ listing: l, product: p }) => ({
+    storeId: l.storeId,
+    url: l.url,
+    title: l.title,
+    brand: p.brand ?? undefined,
+    sku: l.externalId ?? undefined,
+    ean: l.ean ?? undefined,
+    imageUrl: l.imageUrl ?? p.imageUrl ?? undefined,
+    priceNormal: l.priceNormal ?? undefined,
+    priceOffer: l.priceOffer ?? undefined,
+    priceCard: l.priceCard ?? undefined,
+    cardName: l.cardName ?? undefined,
+    stockStatus: l.stockStatus,
+    seller: l.seller ?? undefined,
+    sellerType: l.sellerType ?? undefined,
+    checkedAt: l.lastCheckedAt ?? undefined,
+  }));
+}
 
 // ─── Búsqueda por código de barras (EAN) ─────────────────────────────────────
 

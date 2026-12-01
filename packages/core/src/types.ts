@@ -55,4 +55,6 @@ export interface SearchResult extends PriceFields {
   solotodoProductId?: number;
   /** Palabras extra para buscar que no van en el título (p. ej. "Hombre", "Unisex" de las etiquetas de la tienda). */
   keywords?: string[];
+  /** Precio ya conocido (de un seguimiento), no de una búsqueda en vivo: cuándo se revisó. */
+  checkedAt?: Date;
 }

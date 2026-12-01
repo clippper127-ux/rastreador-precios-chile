@@ -1,4 +1,5 @@
-const TRACKING_PARAMS = /^(utm_|fbclid$|gclid$|gbraid$|wbraid$|mc_|_ga$|ref$|srsltid$)/i;
+// Tracking de campañas y anuncios (Google Ads: gad_*, hsa_*; Meta, Mailchimp, Google Analytics...).
+const TRACKING_PARAMS = /^(utm_|gad_|hsa_|fbclid$|gclid$|gbraid$|wbraid$|dclid$|msclkid$|mc_|_ga$|_gl$|ref$|srsltid$)/i;
 
 /**
  * Normaliza la URL de un listing para que la misma ficha no se guarde dos veces:

@@ -7,6 +7,7 @@ import { followGroup } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; storeNames: Record<string, string> }) {
@@ -125,6 +126,11 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
                   {i.sellerType === "third_party" && <Badge variant="outline">Vendedor tercero{i.seller ? `: ${i.seller}` : ""}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}
+                  {i.checkedAt && (
+                    <span suppressHydrationWarning className="text-xs text-muted-foreground">
+                      precio de {timeAgo(new Date(i.checkedAt))}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="text-right">

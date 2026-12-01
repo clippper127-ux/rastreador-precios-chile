@@ -232,13 +232,41 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return union ? inter / union : 0;
 }
 
-/** ¿Son el mismo producto? EAN manda; si no, marca compatible + modelos iguales + títulos parecidos. */
+/**
+ * Códigos de modelo del fabricante en el link o el SKU ("vn000d7qba2" en vans.cl, zapatos.cl y Belsport).
+ * Letras y números juntos, 8 a 16 caracteres (no ids solo numéricos ni hashes largos).
+ */
+export function styleCodes(r: Pick<SearchResult, "url" | "sku">): string[] {
+  let path = "";
+  try {
+    path = decodeURIComponent(new URL(r.url).pathname);
+  } catch {
+    /* link inválido */
+  }
+  return [...new Set(`${path} ${r.sku ?? ""}`.toLowerCase().split(/[^a-z0-9]+/))].filter(
+    (t) => t.length >= 8 && t.length <= 16 && /[a-z]/.test(t) && /\d/.test(t) && !/^[a-f0-9]{12,}$/.test(t),
+  );
+}
+
+/** Mismo código, o uno es el otro + talla al final ("vn000d7qba2420" = "vn000d7qba2" + talla 42). */
+function sameStyle(a: string[], b: string[]): boolean {
+  return a.some((x) =>
+    b.some((y) => {
+      if (x === y) return true;
+      const [s, l] = x.length < y.length ? [x, y] : [y, x];
+      return l.startsWith(s) && l.length - s.length <= 4 && /^\d+$/.test(l.slice(s.length));
+    }),
+  );
+}
+
+/** ¿Son el mismo producto? EAN manda; si no, código de modelo; si no, marca compatible + modelos iguales + títulos parecidos. */
 export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   if (a.ean && b.ean) return a.ean === b.ean;
   if (a.solotodoProductId && b.solotodoProductId) return a.solotodoProductId === b.solotodoProductId;
   const brandA = a.brand ? foldText(a.brand) : undefined;
   const brandB = b.brand ? foldText(b.brand) : undefined;
   if (brandA && brandB && brandA !== brandB && !brandA.includes(brandB) && !brandB.includes(brandA)) return false;
+  if (sameStyle(styleCodes(a), styleCodes(b))) return true;
 
   const ta = new Set(tokenize(`${a.brand ?? ""} ${a.title}`));
   const tb = new Set(tokenize(`${b.brand ?? ""} ${b.title}`));

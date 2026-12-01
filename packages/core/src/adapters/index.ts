@@ -3,7 +3,7 @@ import { EXTENSION_STORES } from "../capture";
 import { normalizeListingUrl } from "../url";
 import { jumbo, santaisabel, zapatos } from "./cencosud";
 import { abcdin, hites, lapolar } from "./sfcc";
-import { vans } from "./shopify";
+import { shopifyHandle, vans } from "./shopify";
 import { createSiteAdapter, isSiteStore } from "./generic";
 
 /**
@@ -51,7 +51,10 @@ export function parseListingUrl(input: string): ParsedListingUrl {
   const server = adapters.find((a) => hostIs(host, a.domain));
   if (server) {
     if (!server.matchesUrl(url)) return { ok: false, reason: "not_product", storeName: server.name };
-    return { ok: true, url, storeId: server.id, storeName: server.name, mode: "server" };
+    // Shopify: la ficha es /products/<handle>; el query (?variant=, ?country=) no cambia el producto.
+    const handle = shopifyHandle(url);
+    const clean = handle ? `${u.origin}/products/${handle}` : url;
+    return { ok: true, url: clean, storeId: server.id, storeName: server.name, mode: "server" };
   }
 
   const ext = EXTENSION_STORES.find((s) => hostIs(host, s.domain));
