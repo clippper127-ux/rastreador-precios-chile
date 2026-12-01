@@ -11,6 +11,31 @@ export interface DealCard {
   now?: number;
   before?: number;
   pct?: number;
+  /** Historial de precios que trae el mensaje del bot ("Precio histórico 📉 26/11/2026 $15.195"), del más nuevo al más viejo. */
+  history?: { date: string; price: number }[];
+}
+
+/**
+ * Historial que publican los bots de ofertas debajo de "Precio histórico" o "Historial":
+ * "26/11/2026 $15.195" o "$20.008 - 23/11/2026". Máx. 5 entradas; fecha como "26/11" (o "26/11/25" si es de otro año).
+ */
+export function priceHistory(text: string, now = new Date()): { date: string; price: number }[] {
+  const start = text.search(/precio\s+hist[oó]rico|historial/i);
+  if (start < 0) return [];
+  const out: { date: string; price: number }[] = [];
+  for (const line of text.slice(start).split("\n").slice(1)) {
+    const date = line.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+    const price = analyzeDealText(line).prices[0];
+    if (!date || price == null) {
+      if (out.length && line.trim()) break; // terminó el bloque del historial
+      continue;
+    }
+    const year = date[3]!.length === 2 ? 2000 + Number(date[3]) : Number(date[3]);
+    const dm = `${date[1]!.padStart(2, "0")}/${date[2]!.padStart(2, "0")}`;
+    out.push({ date: year === now.getFullYear() ? dm : `${dm}/${String(year).slice(2)}`, price });
+    if (out.length >= 5) break;
+  }
+  return out;
 }
 
 const URL_RE = /https?:\/\/\S+/gi;
@@ -87,15 +112,21 @@ export function dealCard(input: { text: string; previewTitle?: string | null; li
   const title = (preview && isTitle(preview) ? preview : undefined) ?? fromText ?? fromUrl;
   if (title) card.title = title.length > 110 ? `${title.slice(0, 107)}…` : title;
 
+  const history = priceHistory(input.text);
+  if (history.length) card.history = history;
+
   // Precio: "$16.490 -> $6.440" (antes → ahora); si no, un solo precio es el actual; dos, antes y ahora.
-  const lines = input.text.replace(URL_RE, " ").split("\n");
+  // El bloque del historial no cuenta como precios del producto.
+  const histStart = input.text.search(/precio\s+hist[oó]rico|historial/i);
+  const body = histStart > 0 ? input.text.slice(0, histStart) : input.text;
+  const lines = body.replace(URL_RE, " ").split("\n");
   const chain = lines.find((l) => /(->|→|➡)/.test(l) && analyzeDealText(l).prices.length >= 2);
   if (chain) {
     const ps = analyzeDealText(chain).prices;
     card.before = ps[0];
     card.now = ps[ps.length - 1];
   } else {
-    const ps = analyzeDealText(input.text).prices;
+    const ps = analyzeDealText(body).prices;
     if (ps.length === 1) card.now = ps[0];
     else if (ps.length === 2) {
       card.before = Math.max(...ps);

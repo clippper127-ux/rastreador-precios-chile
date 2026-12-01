@@ -44,6 +44,34 @@ describe("dealAlert", () => {
     expect(html).not.toContain("%E2%84%A2</");
   });
 
+  it("incluye el historial del bot y marca si hoy es el más bajo", () => {
+    const { html } = dealAlert({
+      reasons: ['🔥 Oferta destacada: −62% · dice "precio historico"'],
+      hot: true,
+      channelTitle: "Ofertas 🦈",
+      text: "✅ CRank 💥 Mercado Libre Molde De Silicona Para Muffin. 🔎 | 🦈\n\n$2.990 -> $1.139 (61.91%)\n\nPrecio histórico 📉\n26/11/2026 $1.196\n10/09/2026 $2.990",
+      links: [],
+      storeLinks: [],
+      prices: [2990, 1139, 1196],
+      discountPct: 62,
+    });
+    expect(html).toMatch(/📉 Historial: \$1\.196 \(26\/11(\/26)?\) · \$2\.990 \(10\/09(\/26)?\)/);
+    expect(html).toContain("🏆 <b>Más bajo que todo su historial</b>");
+    expect(html).not.toContain("Por qué");
+
+    const pricier = dealAlert({
+      reasons: ["🔥 Oferta destacada: −77%"],
+      hot: true,
+      channelTitle: "Ofertas 🦈",
+      text: "Radost Conos De Entrenamiento Naranjo\n\n$14.990 -> $3.490 (76,72%)\n\nPrecio histórico 📉\n01/12/2026 $14.990\n26/11/2026 $2.490",
+      links: [],
+      storeLinks: [],
+      prices: [14990, 3490, 2490],
+      discountPct: 77,
+    }).html;
+    expect(pricier).toMatch(/⚠️ Estuvo más barato: \$2\.490 el 26\/11/);
+  });
+
   it("la imagen redimensionada de un agregador es foto, no link para comprar", () => {
     const img = "https://img2.ofertasshark.cl/abc/rs:fit:800:800:1/f:jpg/aHR0cHM6Ly9pbWFnZXM";
     const shop = "https://www.ofertasshark.cl/product/66446a26/Miradas-azucaradas?utm_source=telegram";

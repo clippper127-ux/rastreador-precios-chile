@@ -316,7 +316,9 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
     .map((r) => {
       if (/^−\d+%/.test(r) && /error/.test(r)) return "posible error de precio";
       // El descuento ya va en la línea del precio (y si no se ve en el mensaje, no se repite).
-      return /^(−\d+%|baja de precio)/.test(r) ? "" : r;
+      if (/^(−\d+%|baja de precio)/.test(r)) return "";
+      // 'dice "precio historico"': el historial ya va en su propia línea.
+      return card.history?.length ? r.replace(/,?\s*"precio hist[oó]rico"/i, "").replace(/^dice\s*$/, "") : r;
     })
     .filter(Boolean);
 
@@ -325,11 +327,24 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
     : o.discountPct
       ? `💰 −${o.discountPct}%`
       : "";
+  // Historial que trae el bot: "📉 Historial: $15.195 (26/11) · $16.490 (12/11)"; y si el precio de hoy es el más bajo.
+  const hist = card.history ?? [];
+  const cheapest = hist.length ? hist.reduce((a, b) => (b.price < a.price ? b : a)) : undefined;
+  const verdict =
+    card.now == null || !cheapest
+      ? ""
+      : card.now < cheapest.price
+        ? "\n🏆 <b>Más bajo que todo su historial</b>"
+        : card.now > cheapest.price
+          ? `\n⚠️ Estuvo más barato: ${formatCLP(cheapest.price)} el ${cheapest.date}`
+          : "";
+  const historyLine = hist.length ? `📉 Historial: ${hist.map((h) => `${formatCLP(h.price)} (${h.date})`).join(" · ")}${verdict}` : "";
   const lines = [
     o.hot ? "🔥 <b>Oferta destacada</b>" : `🔔 <b>${esc(first)}</b>`,
     "",
     card.title ? `<b>${esc(card.title)}</b>` : esc(o.text.replace(/https?:\/\/\S+/g, "").trim().slice(0, 300)),
     price,
+    historyLine,
     [store && `🏬 ${esc(store)}`, o.channelTitle && `📣 ${esc(o.channelTitle)}`].filter(Boolean).join("  ·  "),
     suspiciousDiscount(o.text, o.prices, o.discountPct ?? 0) ? "⚠️ Descuento dudoso: el precio anterior parece inflado." : "",
     coupons.length ? `🎟️ Cupón: ${coupons.map((c) => `<code>${esc(c.code)}</code>`).join(", ")}` : "",
