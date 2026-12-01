@@ -57,4 +57,6 @@ export interface SearchResult extends PriceFields {
   keywords?: string[];
   /** Precio ya conocido (de un seguimiento), no de una búsqueda en vivo: cuándo se revisó. */
   checkedAt?: Date;
+  /** Publicaciones casi iguales de la misma tienda que se juntaron en esta (la más barata). */
+  similar?: number;
 }

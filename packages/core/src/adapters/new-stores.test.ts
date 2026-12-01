@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupResults, parseQuery, styleCodes } from "../search";
+import { collapseSimilar, groupResults, parseQuery, styleCodes } from "../search";
 import { parseJsonLdProduct } from "../structured";
 import { parseListingUrl } from "./index";
 
@@ -40,6 +40,29 @@ describe("Zapatos.cl y Belsport", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0]!.items.map((i) => i.storeId)).toEqual(["vans", "belsport", "zapatos"]);
     expect(styleCodes({ url: "https://www.ofertasshark.cl/product/67d9a5474dbfd8b2fca2932a/x" })).toEqual([]);
+  });
+
+  it("Mercado Libre: publicaciones casi iguales se juntan; colores de Vans con código distinto no", () => {
+    const ml = (title: string, price: number, n: number) => ({
+      storeId: "mercadolibre",
+      url: `https://articulo.mercadolibre.cl/MLC-${n}-zapatillas-_JM`,
+      title,
+      priceNormal: 147903,
+      priceOffer: price,
+      stockStatus: "in_stock" as const,
+    });
+    const res = collapseSimilar([
+      ml("Zapatillas Bajas Shoe Vans Brooklyn Ls Para Hombre, Color Ne", 20323, 1),
+      ml("Zapatillas Bajas Shoe Vans Brooklyn Ls Para Hombre, Talla Bl", 20323, 2),
+      ml("Zapatillas Bajas Shoe Vans Brooklyn Ls Para Hombre, Gamuza Y", 20354, 3),
+      ml("Zapatillas Bajas Shoe Vans Brooklyn Ls Para Hombre 7.5 After", 20354, 4),
+      ml("Polera Vans Classic Negra", 15990, 5),
+    ]);
+    expect(res).toHaveLength(2);
+    expect(res.find((r) => /Brooklyn/.test(r.title))?.similar).toBe(3);
+
+    const v = (code: string) => ({ storeId: "vans", url: `https://www.vans.cl/products/zapatilla-unisex-brooklyn-ls-vans-${code}`, title: "Zapatilla Adulto Brooklyn Negro Vans", priceNormal: 29990, stockStatus: "in_stock" as const });
+    expect(collapseSimilar([v("vn000d7qb9m-gu8"), v("vn000d7qbka-elt")])).toHaveLength(2);
   });
 
   it("links de anuncios: se limpia el tracking y en Shopify el query completo", () => {

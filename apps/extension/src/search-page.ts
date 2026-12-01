@@ -102,7 +102,7 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
     out.push({
       url,
       title,
-      imageUrl: tile.querySelector("img")?.src || undefined,
+      imageUrl: imageIn(tile),
       ...prices,
       cardName: prices.priceCard != null ? store.cardName : undefined,
       stockStatus: /agotado|sin stock/i.test(tile.innerText) ? "out_of_stock" : "in_stock",
@@ -112,6 +112,34 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
     if (out.length >= 48) break;
   }
   return out;
+}
+
+/**
+ * Foto del producto. Las tiendas cargan las imágenes "al hacer scroll" (lazy): en una pestaña de fondo
+ * el src es un marcador (data:… o gif vacío) y la foto real está en data-src / data-srcset / srcset.
+ */
+function imageIn(tile: HTMLElement): string | undefined {
+  for (const img of tile.querySelectorAll("img")) {
+    const srcset = img.getAttribute("data-srcset") ?? img.getAttribute("srcset") ?? "";
+    const candidates = [
+      img.getAttribute("data-src"),
+      img.getAttribute("data-lazy"),
+      img.getAttribute("data-original"),
+      srcset.split(",")[0]?.trim().split(/\s+/)[0],
+      img.currentSrc,
+      img.src,
+    ];
+    for (const c of candidates) {
+      if (!c || c.startsWith("data:") || /blank|placeholder|spacer|1x1|\.gif(\?|$)/i.test(c)) continue;
+      try {
+        const u = new URL(c, location.href);
+        if (u.protocol === "https:") return u.toString();
+      } catch {
+        /* sigue con el siguiente */
+      }
+    }
+  }
+  return undefined;
 }
 
 export function captureSearchResults(store: ExtensionStore): CapturedProduct[] {

@@ -126,6 +126,11 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
                   {i.sellerType === "third_party" && <Badge variant="outline">Vendedor tercero{i.seller ? `: ${i.seller}` : ""}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}
+                  {(i.similar ?? 0) > 0 && (
+                    <span className="text-xs text-muted-foreground">
+                      +{i.similar} {i.similar === 1 ? "publicación parecida" : "publicaciones parecidas"}
+                    </span>
+                  )}
                   {i.checkedAt && (
                     <span suppressHydrationWarning className="text-xs text-muted-foreground">
                       precio de {timeAgo(new Date(i.checkedAt))}
@@ -139,7 +144,14 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
                   <p className="tabular text-xs text-muted-foreground">{unitOf(i.title ?? group.title, i.bestNoCard)}</p>
                 )}
                 {i.priceOffer != null && i.priceNormal != null && (
-                  <p className="tabular text-xs text-muted-foreground line-through">{formatCLP(i.priceNormal)}</p>
+                  // Más de 70 % de descuento: casi siempre un "antes" inflado (típico de vendedores internacionales).
+                  i.priceOffer < i.priceNormal * 0.3 ? (
+                    <p className="text-xs text-caution" title={`La tienda dice que antes costaba ${formatCLP(i.priceNormal)}`}>
+                      descuento dudoso
+                    </p>
+                  ) : (
+                    <p className="tabular text-xs text-muted-foreground line-through">{formatCLP(i.priceNormal)}</p>
+                  )
                 )}
                 {i.priceCard != null && <p className="tabular text-xs text-card-price">{formatCLP(i.priceCard)} tarjeta</p>}
               </div>

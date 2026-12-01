@@ -305,8 +305,45 @@ export interface ResultGroup {
  * Agrupa resultados de varias tiendas. Un grupo no repite tienda (variantes de color de la misma tienda
  * quedan como grupos aparte). Orden: relevancia y luego precio.
  */
-export function groupResults(results: SearchResult[], query?: ParsedQuery, opts: { loose?: boolean } = {}): ResultGroup[] {
+/**
+ * Mercado Libre y otros marketplaces repiten el mismo producto con títulos que solo cambian en color o talla
+ * ("…Para Hombre, Color Ne", "…Para Hombre, Talla Bl"). Dentro de una misma tienda, si el título es casi igual
+ * y el precio parecido, queda la más barata con `similar` = cuántas se juntaron.
+ * No se juntan si cada una trae un código de modelo distinto (colores de Vans con el mismo título).
+ */
+const MARKETPLACES = new Set(["mercadolibre"]);
+
+export function collapseSimilar(results: SearchResult[]): SearchResult[] {
+  const price = (r: SearchResult) => bestPriceNoCard(r) ?? bestPriceWithCard(r) ?? Infinity;
+  // Solo marketplaces (o vendedores terceros): en tiendas con catálogo propio cada ficha es una variante real.
+  const repeats = (r: SearchResult) => MARKETPLACES.has(r.storeId) || r.sellerType === "third_party";
+  const genderOf = (t: Set<string>) => [...t].filter((w) => GENDERS.has(w)).sort().join(",");
+  const kept: { r: SearchResult; tokens: Set<string>; codes: string[]; at: number }[] = [];
+  const indexed = results.map((r, at) => ({ r, at })).sort((a, b) => price(a.r) - price(b.r));
+  for (const { r, at } of indexed) {
+    const tokens = new Set(tokenize(r.title));
+    const codes = styleCodes(r);
+    const twin = !repeats(r) ? undefined : kept.find(
+      (k) =>
+        k.r.storeId === r.storeId &&
+        repeats(k.r) &&
+        genderOf(k.tokens) === genderOf(tokens) &&
+        !(k.r.ean && r.ean && k.r.ean !== r.ean) &&
+        !(k.codes.length && codes.length && !sameStyle(k.codes, codes)) &&
+        jaccard(k.tokens, tokens) >= 0.6 &&
+        price(r) <= price(k.r) * 1.25 &&
+        !variantConflict(k.r.title, r.title),
+    );
+    if (twin) twin.r = { ...twin.r, similar: (twin.r.similar ?? 0) + 1 + (r.similar ?? 0) };
+    else kept.push({ r, tokens, codes, at });
+  }
+  // Se mantiene el orden original (manda la tienda directa sobre SoloTodo, etc.).
+  return kept.sort((a, b) => a.at - b.at).map((k) => k.r);
+}
+
+export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: { loose?: boolean } = {}): ResultGroup[] {
   const groups: ResultGroup[] = [];
+  const results = collapseSimilar(input);
   // Búsqueda por código de barras: la tienda ya filtró por EAN; se descartan solo los que traen OTRO EAN.
   const ean = query ? eanFromQuery(query) : undefined;
   for (const r of results) {
