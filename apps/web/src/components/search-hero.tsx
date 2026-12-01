@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { trackUrl } from "@/app/actions";
 import { Button } from "@/components/ui/button";
+import { AddSitePrompt } from "./add-site-prompt";
 import { PhotoSearchButton } from "./photo-search";
 
 const EXAMPLES = [
@@ -21,15 +22,18 @@ export function SearchHero({ aiEnabled = false }: { aiEnabled?: boolean }) {
   const reduce = useReducedMotion();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [addSiteUrl, setAddSiteUrl] = useState<string | null>(null);
 
   function go(q: string) {
     const value = q.trim();
     if (!value) return;
     setError(null);
+    setAddSiteUrl(null);
     if (/^https?:\/\//i.test(value)) {
       startTransition(async () => {
         const result = await trackUrl(value);
-        if (result?.error) setError(result.error);
+        if (result?.addSite) setAddSiteUrl(result.addSite);
+        else if (result?.error) setError(result.error);
       });
       return;
     }
@@ -78,6 +82,7 @@ export function SearchHero({ aiEnabled = false }: { aiEnabled?: boolean }) {
             onChange={(e) => {
               setQuery(e.target.value);
               setError(null);
+              setAddSiteUrl(null);
             }}
             placeholder="Ej: PS5 Slim con lector, o pega un link"
             aria-invalid={error ? true : undefined}
@@ -97,6 +102,7 @@ export function SearchHero({ aiEnabled = false }: { aiEnabled?: boolean }) {
             {error}
           </p>
         )}
+        {addSiteUrl && <AddSitePrompt url={addSiteUrl} className="mt-3" />}
       </form>
 
       <ul aria-label="Ejemplos" className="mt-5 flex flex-wrap justify-center gap-2">

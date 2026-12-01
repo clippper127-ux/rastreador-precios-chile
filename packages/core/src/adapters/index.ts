@@ -4,6 +4,7 @@ import { normalizeListingUrl } from "../url";
 import { jumbo, santaisabel, zapatos } from "./cencosud";
 import { abcdin, hites, lapolar } from "./sfcc";
 import { vans } from "./shopify";
+import { createSiteAdapter, isSiteStore } from "./generic";
 
 /**
  * Registro de adaptadores de servidor. Agregar una tienda = un archivo aquí + una línea en esta lista
@@ -13,7 +14,8 @@ import { vans } from "./shopify";
 export const adapters: StoreAdapter[] = [hites, lapolar, abcdin, jumbo, santaisabel, vans, zapatos];
 
 export function adapterById(id: string): StoreAdapter | undefined {
-  return adapters.find((a) => a.id === id);
+  // Tiendas agregadas desde la web ("web:dominio"): lector genérico (JSON-LD, metadatos, Shopify).
+  return adapters.find((a) => a.id === id) ?? (isSiteStore(id) ? createSiteAdapter(id) : undefined);
 }
 
 export function adapterForUrl(url: string): StoreAdapter | undefined {
@@ -65,3 +67,4 @@ export function parseListingUrl(input: string): ParsedListingUrl {
 export { createSfccAdapter, parseSfccProduct } from "./sfcc";
 export { createCencosudAdapter, parseCencosudProduct } from "./cencosud";
 export { createShopifyAdapter, parseShopifyProduct, parseShopifySuggest, shopifyHandle } from "./shopify";
+export { createSiteAdapter, isSiteStore, parseGenericProduct, SITE_PREFIX, siteName, siteStoreId } from "./generic";

@@ -51,8 +51,9 @@ async function claimDueListings(db: Database): Promise<Listing[]> {
         and s.enabled and not s.paused
         and (s.blocked_until is null or s.blocked_until < now())
         and 'server' = any(s.source_chain)
-        -- Solo tiendas con adaptador de servidor (las de la extensión se actualizan desde el navegador).
-        and s.id in (${sql.join(adapters.map((a) => sql`${a.id}`), sql`, `)})
+        -- Solo tiendas con adaptador de servidor (las de la extensión se actualizan desde el navegador)
+        -- y las agregadas desde la web ("web:dominio", lector genérico).
+        and (s.id in (${sql.join(adapters.map((a) => sql`${a.id}`), sql`, `)}) or s.id like 'web:%')
       order by l.next_check_at
       limit ${BATCH}
       for update of l skip locked

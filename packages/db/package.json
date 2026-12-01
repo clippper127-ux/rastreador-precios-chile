@@ -12,7 +12,8 @@
     "./radar": "./src/radar.ts",
     "./collections": "./src/collections.ts",
     "./solotodo": "./src/solotodo.ts",
-    "./summaries": "./src/summaries.ts"
+    "./summaries": "./src/summaries.ts",
+    "./sites": "./src/sites.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

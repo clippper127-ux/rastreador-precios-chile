@@ -103,7 +103,7 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 /** El dominio solo resuelve a IPs públicas (si alguna es privada, se rechaza). */
-async function resolvesPublic(hostname: string): Promise<boolean> {
+export async function resolvesPublic(hostname: string): Promise<boolean> {
   try {
     const addrs = await lookup(hostname, { all: true });
     return addrs.length > 0 && addrs.every((a) => !isPrivateIp(a.address));

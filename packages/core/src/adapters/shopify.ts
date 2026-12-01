@@ -15,6 +15,8 @@ export interface ShopifyConfig {
   name: string;
   /** Dominio sin "www." */
   domain: string;
+  /** Origen del sitio si no es https://www.<dominio> (tiendas agregadas desde la web). */
+  origin?: string;
   /** Marca a mostrar si la tienda pone otra cosa en "vendor" (p. ej. "vanscl"). */
   brand?: string;
 }
@@ -52,6 +54,8 @@ interface ShopifySuggestProduct {
 /** Palabras de las etiquetas que dicen para quién es (sirven para filtrar "hombre"/"mujer" en el buscador). */
 const GENDER_TAG = /^(hombre|mujer|unisex|ni[ñn][oa]s?|infantil|kids?|junior|adulto)$/i;
 
+const originOf = (cfg: ShopifyConfig) => (cfg.origin ?? `https://www.${cfg.domain}`).replace(/\/+$/, "");
+
 const https = (u?: string | null) => (!u ? undefined : u.startsWith("//") ? `https:${u}` : u.startsWith("http") ? u : undefined);
 const clp = (v: unknown): CLP | undefined => {
   const n = Math.round(Number(v));
@@ -78,7 +82,7 @@ export function parseShopifyProduct(json: string, url: string, cfg: ShopifyConfi
   const variants = p.variants ?? [];
   const barcode = variants.length === 1 ? variants[0]?.barcode?.trim() : undefined;
   return {
-    url: `https://www.${cfg.domain}/products/${p.handle ?? shopifyHandle(url)}`,
+    url: `${originOf(cfg)}/products/${p.handle ?? shopifyHandle(url)}`,
     title: p.title.trim(),
     brand: cfg.brand ?? p.vendor,
     sku: variants[0]?.sku?.split("-")[0] || undefined,
@@ -110,7 +114,7 @@ export function parseShopifySuggest(json: string, cfg: ShopifyConfig): SearchRes
     const onSale = before != null && before > price;
     out.push({
       storeId: cfg.id,
-      url: `https://www.${cfg.domain}/products/${handle}`,
+      url: `${originOf(cfg)}/products/${handle}`,
       title: p.title.replace(/\s+/g, " ").trim(),
       brand: cfg.brand ?? p.vendor,
       imageUrl: https(p.image),
@@ -125,7 +129,7 @@ export function parseShopifySuggest(json: string, cfg: ShopifyConfig): SearchRes
 }
 
 export function createShopifyAdapter(cfg: ShopifyConfig): StoreAdapter {
-  const base = `https://www.${cfg.domain}`;
+  const base = originOf(cfg);
   const searchUrl = (q: string) => `${base}/search?q=${encodeURIComponent(q)}&type=product`;
   const check = async (res: Response) => {
     if (res.status === 404 || res.status === 410) throw new AdapterError("not_found", `HTTP ${res.status}`, cfg.id, res.status);

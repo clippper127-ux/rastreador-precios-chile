@@ -1,7 +1,8 @@
 "use server";
 
-import { EXTENSION_STORES, adapters, parseListingUrl, sanitizeCapture, type StockStatus } from "@rastreador/core";
+import { EXTENSION_STORES, adapters, normalizeListingUrl, parseListingUrl, sanitizeCapture, type StockStatus } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { addSiteAndTrack, siteStoreFor } from "@rastreador/db/sites";
 import { importSoloTodoHistory, linkSoloTodo } from "@rastreador/db/solotodo";
 import { resolveLink } from "@rastreador/db/telegram";
 import { and, eq, sql } from "drizzle-orm";
@@ -13,7 +14,8 @@ import { deliverSoon } from "@/lib/notify";
 import { getUser } from "@/lib/supabase/server";
 import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
 
-export type TrackResult = { error: string } | undefined;
+/** `addSite`: el link es de una tienda que no conocemos; la web ofrece "Agregar este sitio". */
+export type TrackResult = { error: string; addSite?: string } | undefined;
 
 const SOLOTODO_UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 
@@ -35,16 +37,36 @@ export async function trackUrl(rawUrl: string): Promise<TrackResult> {
 
   let parsed = parseListingUrl(rawUrl);
   // Links acortados o de compartir (meli.la/…, links de afiliados): se sigue la redirección hasta la tienda.
-  if (!parsed.ok && parsed.reason === "unsupported") parsed = parseListingUrl(await resolveLink(rawUrl.trim()));
+  let finalUrl = rawUrl.trim();
+  if (!parsed.ok && parsed.reason === "unsupported") {
+    finalUrl = await resolveLink(finalUrl);
+    parsed = parseListingUrl(finalUrl);
+  }
+  const d = db();
+  if (!parsed.ok && parsed.reason === "unsupported") {
+    // Tienda agregada antes desde la web: se sigue directo. Si no, se ofrece agregarla.
+    const site = await siteStoreFor(d, finalUrl);
+    if (site) parsed = { ok: true, url: normalizeListingUrl(finalUrl), storeId: site.id, storeName: site.name, mode: "server" };
+    else return { error: "Esa tienda todavía no está en la app. Puedes agregarla tú: probamos si su página publica el precio.", addSite: finalUrl };
+  }
   if (!parsed.ok) return { error: REASONS[parsed.reason] ?? "No pudimos usar ese link." };
 
-  const d = db();
   const store = await d.query.stores.findFirst({ where: eq(schema.stores.id, parsed.storeId) });
   if (!store?.enabled) return { error: `${parsed.storeName} todavía no está activa.` };
 
   const { productId } = await ensureTracked(d, user.id, parsed);
   revalidatePath("/seguimientos");
   redirect(`/producto/${productId}?nuevo=1`);
+}
+
+/** "Agregar este sitio": prueba la página, crea la tienda y sigue el producto con su primer precio. */
+export async function addSite(rawUrl: string): Promise<TrackResult> {
+  const user = await getUser();
+  if (!user) redirect(`/login?next=/`);
+  const r = await addSiteAndTrack(db(), user.id, rawUrl);
+  if (!r.ok) return { error: r.error };
+  revalidatePath("/seguimientos");
+  redirect(`/producto/${r.productId}?nuevo=1`);
 }
 
 /** Dejar de seguir. Archiva el listing si ya nadie lo sigue (el worker deja de revisarlo). */

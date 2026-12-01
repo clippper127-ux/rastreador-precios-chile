@@ -6,20 +6,24 @@ import { trackUrl } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { AddSitePrompt } from "./add-site-prompt";
 
 /** "Seguir con un link": pegas la ficha de un producto y queda seguido (lleva a su detalle). */
 export function TrackUrlForm({ id = "track-url" }: { id?: string }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [addSiteUrl, setAddSiteUrl] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
+        setAddSiteUrl(null);
         start(async () => {
           const r = await trackUrl(url.trim());
-          if (r?.error) setError(r.error);
+          if (r?.addSite) setAddSiteUrl(r.addSite);
+          else if (r?.error) setError(r.error);
         });
       }}
       className="flex flex-col gap-2"
@@ -51,6 +55,7 @@ export function TrackUrlForm({ id = "track-url" }: { id?: string }) {
           {error}
         </p>
       )}
+      {addSiteUrl && <AddSitePrompt url={addSiteUrl} />}
     </form>
   );
 }
