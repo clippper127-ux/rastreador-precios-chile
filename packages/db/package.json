@@ -13,7 +13,8 @@
     "./collections": "./src/collections.ts",
     "./solotodo": "./src/solotodo.ts",
     "./summaries": "./src/summaries.ts",
-    "./sites": "./src/sites.ts"
+    "./sites": "./src/sites.ts",
+    "./ai-keys": "./src/ai-keys.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

@@ -24,9 +24,9 @@ const ITEMS: { kind: PauseKind; icon: typeof Bell; title: string; on: string; of
   {
     kind: "ai",
     icon: Sparkles,
-    title: "IA (Gemini)",
+    title: "IA",
     on: "Resúmenes de conversación y búsqueda por foto.",
-    off: "No se usa la API de Gemini: sin resúmenes ni reconocimiento de fotos.",
+    off: "No se usa ninguna IA: sin resúmenes ni reconocimiento de fotos.",
   },
 ];
 

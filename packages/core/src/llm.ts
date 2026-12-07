@@ -23,6 +23,51 @@ export interface LlmProvider {
   model: string;
 }
 
+/** IAs que se pueden agregar desde Ajustes (pegando la clave en la web). */
+export const AI_PROVIDER_INFO = [
+  { id: "gemini", name: "Gemini", keyUrl: "https://aistudio.google.com/apikey", defaultModel: "gemini-flash-lite-latest" },
+  { id: "groq", name: "Groq", keyUrl: "https://console.groq.com/keys", defaultModel: "llama-3.1-8b-instant" },
+  { id: "cerebras", name: "Cerebras", keyUrl: "https://cloud.cerebras.ai", defaultModel: "llama3.1-8b" },
+  { id: "mistral", name: "Mistral", keyUrl: "https://console.mistral.ai/api-keys", defaultModel: "mistral-small-latest" },
+  { id: "openrouter", name: "OpenRouter", keyUrl: "https://openrouter.ai/keys", defaultModel: "meta-llama/llama-3.3-70b-instruct:free" },
+  { id: "custom", name: "Otra (compatible con OpenAI)", keyUrl: "", defaultModel: "" },
+] as const;
+export type AiProviderId = (typeof AI_PROVIDER_INFO)[number]["id"];
+
+const OPENAI_URLS: Record<string, string> = {
+  groq: "https://api.groq.com/openai/v1/chat/completions",
+  cerebras: "https://api.cerebras.ai/v1/chat/completions",
+  mistral: "https://api.mistral.ai/v1/chat/completions",
+  openrouter: "https://openrouter.ai/api/v1/chat/completions",
+};
+
+/**
+ * Arma la IA a partir de una clave guardada. Devuelve un texto de error si algo no sirve
+ * (modelo pagado de OpenRouter, URL que no es https...).
+ */
+export function providerFromKey(s: { provider: string; key: string; model?: string | null; baseUrl?: string | null; label?: string | null }): LlmProvider | string {
+  const info = AI_PROVIDER_INFO.find((p) => p.id === s.provider);
+  if (!info) return "IA desconocida";
+  const model = s.model?.trim() || info.defaultModel;
+  if (s.provider === "gemini")
+    return { id: "gemini", name: info.name, kind: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/models", key: s.key, model };
+  if (s.provider === "openrouter" && !model.endsWith(":free")) return 'En OpenRouter solo se aceptan modelos gratis (terminan en ":free").';
+  if (s.provider === "custom") {
+    const base = s.baseUrl?.trim() ?? "";
+    if (!/^https:\/\/[^\s/]+\.[^\s]+$/.test(base)) return "La URL debe empezar con https://";
+    if (!model) return "Falta el modelo";
+    return {
+      id: "custom",
+      name: s.label?.trim().slice(0, 40) || "IA propia",
+      kind: "openai",
+      url: /\/chat\/completions$/.test(base) ? base : `${base.replace(/\/+$/, "")}/chat/completions`,
+      key: s.key,
+      model,
+    };
+  }
+  return { id: info.id, name: info.name, kind: "openai", url: OPENAI_URLS[info.id]!, key: s.key, model };
+}
+
 type Env = Record<string, string | undefined>;
 const v = (env: Env, k: string) => env[k]?.trim() || undefined;
 // core también corre en la extensión (sin Node): ahí no hay variables de entorno.

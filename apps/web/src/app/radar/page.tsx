@@ -71,7 +71,11 @@ export default async function RadarPage() {
           ) : !r.aiEnabled ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
               Los resúmenes de conversación usan IA con plan gratis (Gemini, Groq, Cerebras, Mistral, OpenRouter u Ollama en
-              tu PC). Se activan al poner la clave de cualquiera de ellas en <code>.env</code>.
+              tu PC). Se activan al pegar la clave de cualquiera de ellas en{" "}
+              <Link href="/configuracion#ias" className="text-brand underline-offset-4 hover:underline">
+                Ajustes → IAs
+              </Link>
+              .
             </p>
           ) : !r.summaries.length ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">

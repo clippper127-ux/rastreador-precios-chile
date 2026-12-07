@@ -537,3 +537,32 @@ export const collectionItems = pgTable(
   },
   (t) => [primaryKey({ columns: [t.collectionId, t.watchId] })],
 );
+
+// ─── IAs propias (claves pegadas en Ajustes) ────────────────────────────────
+
+/**
+ * Claves de IA que la persona pegó en Ajustes. La clave NO está aquí: va cifrada en Supabase Vault
+ * (vault.secrets) y esta fila guarda solo su id y los últimos 4 caracteres para mostrarla.
+ */
+export const aiKeys = pgTable(
+  "ai_keys",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    /** gemini | groq | cerebras | mistral | openrouter | custom */
+    provider: text("provider").notNull(),
+    /** Modelo elegido (si no, el de por defecto de esa IA). */
+    model: text("model"),
+    /** Solo "custom": URL https compatible con OpenAI. */
+    baseUrl: text("base_url"),
+    /** Nombre para mostrar (solo "custom"). */
+    label: text("label"),
+    secretId: uuid("secret_id").notNull(),
+    hint: text("hint").notNull(),
+    position: integer("position").notNull().default(0),
+    lastOkAt: ts("last_ok_at"),
+    lastError: text("last_error"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("ai_keys_user_provider_uq").on(t.userId, t.provider)],
+);

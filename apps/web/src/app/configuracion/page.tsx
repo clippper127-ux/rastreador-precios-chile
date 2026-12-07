@@ -1,9 +1,11 @@
 import { schema } from "@rastreador/db";
+import { listAiKeys } from "@rastreador/db/ai-keys";
 import { eq } from "drizzle-orm";
 import { Activity, ChevronRight, LogOut, Mail, MapPin } from "lucide-react";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { AiKeysCard } from "@/components/ai-keys-card";
 import { ExtensionTokenCard } from "@/components/extension-token-card";
 import { NotificationSettings } from "@/components/notification-settings";
 import { PageHeader } from "@/components/page-header";
@@ -19,7 +21,10 @@ export const metadata: Metadata = { title: "Ajustes" };
 
 export default async function ConfiguracionPage() {
   const user = await requireUser("/configuracion");
-  const profile = await db().query.profiles.findFirst({ where: eq(schema.profiles.id, user.id) });
+  const [profile, aiKeys] = await Promise.all([
+    db().query.profiles.findFirst({ where: eq(schema.profiles.id, user.id) }),
+    listAiKeys(db(), user.id),
+  ]);
   const h = await headers();
   const apiUrl = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host") ?? "localhost:3000"}`;
 
@@ -36,6 +41,18 @@ export default async function ConfiguracionPage() {
         />
         <PauseSettings
           paused={{ alerts: profile?.pauseAlerts ?? false, radar: profile?.pauseRadar ?? false, ai: profile?.pauseAi ?? false }}
+        />
+        <AiKeysCard
+          paused={profile?.pauseAi ?? false}
+          keys={aiKeys.map((k) => ({
+            id: k.id,
+            provider: k.provider,
+            name: k.name,
+            model: k.model,
+            hint: k.hint,
+            lastOkAt: k.lastOkAt?.toISOString() ?? null,
+            lastError: k.lastError,
+          }))}
         />
         <ExtensionTokenCard hasToken={!!profile?.extensionTokenHash} apiUrl={apiUrl} />
         <Card>

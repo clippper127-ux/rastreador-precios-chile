@@ -1,4 +1,5 @@
-import { anonymize, askLlmJson, chatTopics, llmAvailable, llmProviders } from "@rastreador/core";
+import { anonymize, askLlmJson, chatTopics, llmAvailable, llmProviders, type LlmProvider } from "@rastreador/core";
+import { markAiKey, storedAiProviders } from "./ai-keys";
 import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
@@ -39,13 +40,27 @@ export function llmEnabled(): boolean {
  * Pide el resumen a la primera IA configurada que responda (Gemini, Groq, Mistral...: ver core/llm.ts).
  * Devuelve null si ninguna responde o la respuesta no es válida.
  */
-export async function summarizeWithLlm(topic: string, messages: string[], fetchImpl: typeof fetch = fetch): Promise<SummaryResult | null> {
+export async function summarizeWithLlm(
+  topic: string,
+  messages: string[],
+  fetchImpl: typeof fetch = fetch,
+  providers?: LlmProvider[],
+  hooks: { onError?: (provider: LlmProvider, msg: string) => void; onOk?: (provider: LlmProvider) => void } = {},
+): Promise<SummaryResult | null> {
+  const { onError, onOk } = hooks;
   const text = messages.map((m, i) => `${i + 1}. ${anonymize(m).replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
+  const list = providers ?? llmProviders();
   const answer = await askLlmJson(PROMPT.replace("{TOPIC}", topic), text, {
     fetchImpl,
     maxTokens: 400,
-    onError: (e) => console.warn(`[IA] ${e}`),
+    providers: list,
+    onError: (e) => {
+      console.warn(`[IA] ${e}`);
+      const p = list.find((x) => e.startsWith(`${x.name}:`));
+      if (p) onError?.(p, e);
+    },
   });
+  if (answer) onOk?.(answer.provider);
   if (!answer) return null;
   try {
     const j = answer.json as Partial<SummaryResult>;
@@ -68,14 +83,29 @@ export async function summarizeHotTopics(
   transport: Transport,
   summarize: typeof summarizeWithLlm = summarizeWithLlm,
 ): Promise<{ summarized: number; sent: number }> {
-  if (!llmEnabled() && summarize === summarizeWithLlm) return { summarized: 0, sent: 0 };
+  // IAs: primero las del .env (PC/GitHub/Vercel), después las pegadas en Ajustes (cifradas en Supabase Vault).
+  const stored = summarize === summarizeWithLlm ? await storedAiProviders(db).catch(() => []) : [];
+  const envProviders = llmProviders();
+  const providers = [...envProviders, ...stored.filter((s) => !envProviders.some((e) => e.id === s.id && e.key === s.key))];
+  if (!providers.length && summarize === summarizeWithLlm) return { summarized: 0, sent: 0 };
+  const keyIdOf = (p: LlmProvider) => (p as Partial<(typeof stored)[number]>).keyId;
+  const hooks = {
+    onError: (p: LlmProvider, msg: string) => {
+      const id = keyIdOf(p);
+      if (id) void markAiKey(db, id, msg);
+    },
+    onOk: (p: LlmProvider) => {
+      const id = keyIdOf(p);
+      if (id) void markAiKey(db, id, null);
+    },
+  };
   // Marca para la web: la clave puede estar solo en el worker (PC/GitHub), no en Vercel.
   await db
     .insert(schema.botState)
     .values([
       { id: "ai_ready", lastUpdateId: 0, updatedAt: new Date() },
-      // Qué IAs están puestas (para mostrarlas en el Radar): "ai:Groq", "ai:Gemini"...
-      ...llmProviders().map((p) => ({ id: `ai:${p.name}`, lastUpdateId: 0, updatedAt: new Date() })),
+      // Qué IAs del .env están puestas (para mostrarlas en el Radar): "ai:Groq", "ai:Gemini"...
+      ...envProviders.map((p) => ({ id: `ai:${p.name}`, lastUpdateId: 0, updatedAt: new Date() })),
     ])
     .onConflictDoUpdate({ target: schema.botState.id, set: { updatedAt: new Date() } })
     .catch(() => {});
@@ -118,7 +148,7 @@ export async function summarizeHotTopics(
       calls++;
       let r: SummaryResult | null = null;
       try {
-        r = await summarize(t.word, msgs.slice(-25).map((m) => m.text));
+        r = await summarize(t.word, msgs.slice(-25).map((m) => m.text), fetch, providers, hooks);
       } catch (err) {
         console.warn("Resumen IA:", (err as Error).message);
         continue;

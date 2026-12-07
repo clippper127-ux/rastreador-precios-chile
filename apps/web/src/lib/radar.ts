@@ -1,5 +1,6 @@
 import "server-only";
 import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@rastreador/core";
+import { listAiKeys } from "@rastreador/db/ai-keys";
 import { recentSummaries } from "@rastreador/db/summaries";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, inArray, like } from "drizzle-orm";
@@ -80,6 +81,8 @@ export async function getRadar(userId: string) {
   }));
 
   const profile = await d.query.profiles.findFirst({ where: eq(schema.profiles.id, userId) });
+  // IAs pegadas en Ajustes (sin descifrar: solo nombres).
+  const savedAi = (await listAiKeys(d, userId)).map((k) => k.name);
   return {
     sources,
     posts,
@@ -103,6 +106,7 @@ export async function getRadar(userId: string) {
     // La clave puede estar solo en el worker (PC/GitHub): el worker deja la marca "ai_ready" al usarla.
     aiEnabled:
       llmAvailable() ||
+      savedAi.length > 0 ||
       !!(await d.query.botState.findFirst({
         where: and(eq(schema.botState.id, "ai_ready"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))),
       })),
@@ -116,6 +120,7 @@ export async function getRadar(userId: string) {
             .from(schema.botState)
             .where(and(like(schema.botState.id, "ai:%"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))))
         ).map((r) => r.id.slice(3)),
+        ...savedAi,
       ]),
     ],
     aiPaused: profile?.pauseAi ?? false,

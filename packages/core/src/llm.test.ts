@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askLlmJson, extractJson, llmProviders } from "./llm";
+import { askLlmJson, extractJson, llmProviders, providerFromKey } from "./llm";
 
 describe("IAs configuradas", () => {
   it("solo las que tienen clave, en el orden pedido", () => {
@@ -13,6 +13,22 @@ describe("IAs configuradas", () => {
   it("Ollama local y una IA propia compatible con OpenAI", () => {
     const ps = llmProviders({ OLLAMA_URL: "http://localhost:11434/", LLM_CUSTOM_URL: "https://ia.ejemplo.cl/v1", LLM_CUSTOM_MODEL: "m" });
     expect(ps.map((p) => p.url)).toEqual(["http://localhost:11434/v1/chat/completions", "https://ia.ejemplo.cl/v1/chat/completions"]);
+  });
+});
+
+describe("claves pegadas en Ajustes", () => {
+  it("arma la IA con su URL y modelo por defecto", () => {
+    expect(providerFromKey({ provider: "groq", key: "k" })).toMatchObject({ url: "https://api.groq.com/openai/v1/chat/completions", model: "llama-3.1-8b-instant" });
+    expect(providerFromKey({ provider: "gemini", key: "k", model: "otro" })).toMatchObject({ kind: "gemini", model: "otro" });
+  });
+  it("rechaza modelos pagados de OpenRouter y URLs sin https", () => {
+    expect(typeof providerFromKey({ provider: "openrouter", key: "k", model: "openai/gpt-4o" })).toBe("string");
+    expect(typeof providerFromKey({ provider: "custom", key: "k", model: "m", baseUrl: "http://x.cl/v1" })).toBe("string");
+    expect(providerFromKey({ provider: "custom", key: "k", model: "m", baseUrl: "https://x.cl/v1", label: "Mía" })).toMatchObject({
+      name: "Mía",
+      url: "https://x.cl/v1/chat/completions",
+    });
+    expect(typeof providerFromKey({ provider: "otra", key: "k" })).toBe("string");
   });
 });
 
