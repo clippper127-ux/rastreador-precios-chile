@@ -1,8 +1,8 @@
 import "server-only";
-import { DEAL_CATEGORIES, dealCategories } from "@rastreador/core";
+import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@rastreador/core";
 import { recentSummaries } from "@rastreador/db/summaries";
 import { schema } from "@rastreador/db";
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like } from "drizzle-orm";
 import { db } from "./db";
 
 export interface RadarSource {
@@ -102,10 +102,22 @@ export async function getRadar(userId: string) {
     })),
     // La clave puede estar solo en el worker (PC/GitHub): el worker deja la marca "ai_ready" al usarla.
     aiEnabled:
-      !!process.env.LLM_API_KEY?.trim() ||
+      llmAvailable() ||
       !!(await d.query.botState.findFirst({
         where: and(eq(schema.botState.id, "ai_ready"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))),
       })),
+    // IAs puestas (en Vercel o, según la marca del worker, en el PC/GitHub), en el orden en que se prueban.
+    aiNames: [
+      ...new Set([
+        ...llmProviders().map((p) => p.name),
+        ...(
+          await d
+            .select({ id: schema.botState.id })
+            .from(schema.botState)
+            .where(and(like(schema.botState.id, "ai:%"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))))
+        ).map((r) => r.id.slice(3)),
+      ]),
+    ],
     aiPaused: profile?.pauseAi ?? false,
     radarPaused: profile?.pauseRadar ?? false,
   };

@@ -55,6 +55,12 @@ export default async function RadarPage() {
           <h2 id="conversaciones" className="text-sm font-semibold tracking-wide text-muted-foreground uppercase">
             De qué se está hablando
           </h2>
+          {r.aiEnabled && !r.aiPaused && r.aiNames.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {r.aiNames.length === 1 ? "IA activa" : "IAs activas, en este orden (si una falla o llega a su límite, sigue la siguiente)"}:{" "}
+              {r.aiNames.join(" → ")}
+            </p>
+          )}
           {r.aiPaused ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
               La IA está en pausa: no se hacen resúmenes nuevos.{" "}
@@ -64,7 +70,8 @@ export default async function RadarPage() {
             </p>
           ) : !r.aiEnabled ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">
-              Los resúmenes de conversación usan IA (Gemini, gratis). Se activan al poner la clave en <code>LLM_API_KEY</code>.
+              Los resúmenes de conversación usan IA con plan gratis (Gemini, Groq, Cerebras, Mistral, OpenRouter u Ollama en
+              tu PC). Se activan al poner la clave de cualquiera de ellas en <code>.env</code>.
             </p>
           ) : !r.summaries.length ? (
             <p className="rounded-xl bg-muted/60 p-3 text-sm text-muted-foreground">

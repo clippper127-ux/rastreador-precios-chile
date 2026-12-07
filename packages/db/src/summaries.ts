@@ -1,4 +1,4 @@
-import { anonymize, chatTopics } from "@rastreador/core";
+import { anonymize, askLlmJson, chatTopics, llmAvailable, llmProviders } from "@rastreador/core";
 import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
@@ -32,30 +32,23 @@ Responde SOLO un JSON: {"useful": true|false, "title": "...", "bullets": ["...",
 - "useful": false si es charla sin datos concretos (saludos, bromas, quejas sin información, preguntas sin respuesta).`;
 
 export function llmEnabled(): boolean {
-  return !!process.env.LLM_API_KEY?.trim();
+  return llmAvailable();
 }
 
-/** Pide el resumen a Gemini. Devuelve null si falla o la respuesta no es válida. */
+/**
+ * Pide el resumen a la primera IA configurada que responda (Gemini, Groq, Mistral...: ver core/llm.ts).
+ * Devuelve null si ninguna responde o la respuesta no es válida.
+ */
 export async function summarizeWithLlm(topic: string, messages: string[], fetchImpl: typeof fetch = fetch): Promise<SummaryResult | null> {
-  const key = process.env.LLM_API_KEY?.trim();
-  if (!key) return null;
-  // Alias que Google mantiene apuntando al modelo liviano vigente (los nombres con versión se retiran).
-  const model = process.env.LLM_MODEL || "gemini-flash-lite-latest";
   const text = messages.map((m, i) => `${i + 1}. ${anonymize(m).replace(/\s+/g, " ").slice(0, 300)}`).join("\n");
-  const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text: PROMPT.replace("{TOPIC}", topic) }, { text }] }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: 400 },
-    }),
-    signal: AbortSignal.timeout(30_000),
+  const answer = await askLlmJson(PROMPT.replace("{TOPIC}", topic), text, {
+    fetchImpl,
+    maxTokens: 400,
+    onError: (e) => console.warn(`[IA] ${e}`),
   });
-  if (!res.ok) throw new Error(`Gemini respondió ${res.status}`);
-  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+  if (!answer) return null;
   try {
-    const j = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, "")) as Partial<SummaryResult>;
+    const j = answer.json as Partial<SummaryResult>;
     const title = String(j.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
     const bullets = (Array.isArray(j.bullets) ? j.bullets : [])
       .map((b) => String(b).replace(/\s+/g, " ").trim().slice(0, 160))
@@ -79,7 +72,11 @@ export async function summarizeHotTopics(
   // Marca para la web: la clave puede estar solo en el worker (PC/GitHub), no en Vercel.
   await db
     .insert(schema.botState)
-    .values({ id: "ai_ready", lastUpdateId: 0, updatedAt: new Date() })
+    .values([
+      { id: "ai_ready", lastUpdateId: 0, updatedAt: new Date() },
+      // Qué IAs están puestas (para mostrarlas en el Radar): "ai:Groq", "ai:Gemini"...
+      ...llmProviders().map((p) => ({ id: `ai:${p.name}`, lastUpdateId: 0, updatedAt: new Date() })),
+    ])
     .onConflictDoUpdate({ target: schema.botState.id, set: { updatedAt: new Date() } })
     .catch(() => {});
   const since = new Date(Date.now() - WINDOW_MS);

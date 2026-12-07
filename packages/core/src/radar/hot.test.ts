@@ -7,6 +7,57 @@ const score = (text: string, extra: Partial<Parameters<typeof hotScore>[0]> = {}
   return hotScore({ text, prices: a.prices, discountPct: a.discountPct, flags: a.flags, ...extra }, words);
 };
 
+// Mensajes reales de bots de ofertas (2026-12-06).
+const TODAY = new Date(2026, 11, 6);
+const CORTINA = `🔥 SRank Mercado Libre Cortina Roller Bambu Natural Grueso 90x200 Cm Protección Uv. 🔎 | 🦈
+Vendedor Mayd World
+
+$189.900 -> $18.990 (90%)
+PRODUCTO (1)
+
+Precio histórico 📉
+02/12/2026 $189.900
+24/11/2026 $18.990
+20/11/2026 $17.090`;
+const MENTOS = `🚨 ARank 💥 Tottus Mentos Masticables Sabor Frutas 106 Gr. 🔎 | 🦈
+
+$3.090 -> $2.790 -> $618 (80%)
+PRODUCTO
+
+Precio histórico 📉
+22/09/2026 $2.790
+15/09/2026 $3.090
+11/09/2026 $3.190`;
+const ENJUAGUE = `🚨 ARank 💥 Mercado Libre Oral Fresh Menta Fresca 250 Ml. 🔎 | 🦈
+Vendedor BRINEX
+
+$9.990 -> $1.990 (80,08%)
+PRODUCTO (1)
+
+Precio histórico 📉
+05/12/2026 $9.990`;
+
+describe("descuento contra el historial del bot", () => {
+  it("'−90%' sobre un precio inflado de un día: ya estuvo más barato → no destaca", () => {
+    const r = score(CORTINA, { hasLink: true, today: TODAY });
+    expect(r.score).toBeLessThan(HOT_LEVELS[3].minScore);
+    expect(r.reasons.join()).toMatch(/no es más barato que antes: estuvo a \$17\.090 el 20\/11/);
+  });
+  it("bajo el precio más bajo del historial → sí destaca", () => {
+    const r = score(MENTOS, { hasLink: true, today: TODAY });
+    expect(r.score).toBeGreaterThanOrEqual(HOT_LEVELS[2].minScore);
+    expect(r.reasons).toContain("bajo su precio más bajo del último año");
+  });
+  it("sin historial que compruebe el 'antes' (solo repite ese precio) → no alcanza solo", () => {
+    const r = score(ENJUAGUE, { hasLink: true, today: TODAY });
+    expect(r.score).toBeLessThan(HOT_LEVELS[2].minScore);
+    expect(r.reasons).toContain("sin historial para comprobar el descuento");
+  });
+  it("el encabezado 'Precio histórico' del bot no cuenta como palabra de oferta", () => {
+    expect(score(CORTINA, { today: TODAY }).reasons.join()).not.toMatch(/dice/);
+  });
+});
+
 describe("hotScore", () => {
   it("mensaje normal no destaca", () => {
     expect(score("Notebook Lenovo a $399.990 en Paris").score).toBeLessThan(HOT_LEVELS[3].minScore);

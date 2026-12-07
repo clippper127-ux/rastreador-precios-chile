@@ -1,4 +1,5 @@
 import { foldText } from "../search";
+import { datedHistory, dealCard, historyStart } from "./card";
 import { dealCategories, type DealCategory } from "./categories";
 
 /** Minúsculas, sin tildes, solo letras y números separados por un espacio. */
@@ -60,6 +61,8 @@ export interface HotInput {
   linkAsks?: number;
   /** El mensaje trae un link para comprar. */
   hasLink?: boolean;
+  /** Fecha de hoy (para las pruebas): el historial del bot cuenta si es del último año. */
+  today?: Date;
 }
 
 export interface HotResult {
@@ -81,23 +84,68 @@ function wordHits(text: string, words: string[]): string[] {
   return [...hits];
 }
 
+const DAY = 86_400_000;
+const fmtCLP = (n: number) => `$${n.toLocaleString("es-CL")}`;
+
+/**
+ * Descuento real según el historial que trae el bot ("Precio histórico 📉 ..."): se compara el precio de hoy
+ * con el MÁS BAJO del último año, no con el "antes" del mensaje (los bots lo toman de un día con el precio inflado:
+ * "$189.900 → $18.990 (−90%)" cuando ya estuvo a $17.090).
+ * - verified: el historial tiene 2+ precios del último año → realPct (puede ser ≤ 0: no es más barato que antes).
+ * - Sin historial suficiente → undefined (no se puede comprobar).
+ */
+export function historyCheck(text: string, today = new Date()): { realPct: number; refMin: number; refDate: Date; now: number } | undefined {
+  const card = dealCard({ text });
+  const now = card.now;
+  if (now == null) return undefined;
+  const recent = datedHistory(text).filter((h) => today.getTime() - h.at.getTime() <= 365 * DAY && h.at.getTime() <= today.getTime() + DAY);
+  // El historial cuenta solo si trae algo más que el "antes" del mensaje.
+  const distinct = new Set(recent.map((h) => h.price));
+  if (recent.length < 2 || (distinct.size === 1 && card.before != null && distinct.has(card.before))) return undefined;
+  const ref = recent.reduce((a, b) => (b.price < a.price ? b : a));
+  return { realPct: Math.round((1 - now / ref.price) * 100), refMin: ref.price, refDate: ref.at, now };
+}
+
+/** Publicidad del propio canal ("Inscripción a VIP Premium… Canal de 40%, 60%, 80%"): no es una oferta. */
+const CHANNEL_AD = /inscrib|suscr[ií]b|vip\s+premium|grupo\s+vip|canal(es)?\s+vip|planes?\s+vip/i;
+
 export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
+  if (CHANNEL_AD.test(p.text)) return { score: 0, reasons: ["publicidad del canal"] };
   let score = 0;
   const reasons: string[] = [];
 
   // Descuento sobre un "precio anterior" inflado (p. ej. perfume de $1.900.990 "91% OFF" a $165.990): no cuenta.
   const inflated = suspiciousDiscount(p.text, p.prices, p.discountPct ?? 0);
-  const d = inflated ? 0 : (p.discountPct ?? 0);
+  const check = historyCheck(p.text, p.today);
+  let d = inflated ? 0 : (p.discountPct ?? 0);
   if (inflated) reasons.push(`descuento dudoso: ${inflated}`);
+  if (check && d > 0) {
+    // Con historial: vale el descuento contra su precio más bajo reciente (nunca más que el anunciado).
+    const dd = check.refDate;
+    const when = `${String(dd.getDate()).padStart(2, "0")}/${String(dd.getMonth() + 1).padStart(2, "0")}`;
+    if (check.realPct <= 0) reasons.push(`no es más barato que antes: estuvo a ${fmtCLP(check.refMin)} el ${when}`);
+    else if (check.realPct < d - 5) reasons.push(`−${check.realPct}% real (estuvo a ${fmtCLP(check.refMin)} el ${when})`);
+    d = Math.max(0, Math.min(d, check.realPct));
+  } else if (!check && d >= 50 && p.prices.length >= 2 && !p.flags.includes("error_precio")) {
+    // "Antes $X → ahora $Y" sin historial: no se puede comprobar que alguien pagó $X. El descuento solo no alcanza
+    // para avisar, salvo que deje el producto casi regalado (los errores de precio reales: $597, $25).
+    const now = dealCard({ text: p.text }).now ?? Math.min(...p.prices);
+    // $700: un "$19.680 → $820" suele ser un pack de 24 comparado con una unidad, no un error de precio.
+    if (!(d >= 85 && now <= 700)) {
+      d = Math.min(d, 49);
+      reasons.push("sin historial para comprobar el descuento");
+    }
+  }
   if (d >= 40) {
     // 90 % o más casi siempre es un error de precio (p. ej. $24.990 → $25).
     // 80 %+ ya es oferta destacada por sí sola en sensibilidad Normal.
     score += d >= 90 ? 6 : d >= 80 ? 5 : d >= 60 ? 3 : d >= 50 ? 2 : 1;
-    reasons.push(d >= 90 ? `−${d}% (¿error de precio?)` : `−${d}%`);
+    if (!reasons.some((r) => r.startsWith(`−${d}% real`))) reasons.push(d >= 90 ? `−${d}% (¿error de precio?)` : `−${d}%`);
   }
 
   // Precio antes → después en el mismo mensaje (solo si hay 2 o 3 precios: con más suele ser una lista).
-  if (!inflated && p.prices.length >= 2 && p.prices.length <= 3) {
+  // Si el mensaje trae historial, ya se midió arriba contra él (sus precios no son "antes → después").
+  if (!inflated && historyStart(p.text) < 0 && p.prices.length >= 2 && p.prices.length <= 3) {
     const lo = Math.min(...p.prices);
     const hi = Math.max(...p.prices);
     const ratio = lo / hi;
@@ -112,7 +160,9 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
     reasons.push("posible error de precio");
   }
 
-  const hits = wordHits(p.text, [...HOT_WORDS, ...extraWords]);
+  // El encabezado "Precio histórico" que ponen los bots no es la persona diciendo "¡precio histórico!".
+  const hs = historyStart(p.text);
+  const hits = wordHits(hs >= 0 ? p.text.slice(0, hs) : p.text, [...HOT_WORDS, ...extraWords]);
   if (hits.length) {
     score += Math.min(3, hits.length);
     reasons.push(`dice "${hits.slice(0, 2).join('", "')}"`);
@@ -145,8 +195,11 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
     reasons.push(`${p.buzz.count} mensajes hablando de "${p.buzz.word}"`);
   }
 
-  if (p.historicalMin && p.prices.length) {
-    const lo = Math.min(...p.prices);
+  if (check && check.realPct >= 15) {
+    score += 3;
+    reasons.push("bajo su precio más bajo del último año");
+  } else if (p.historicalMin && p.prices.length) {
+    const lo = check?.now ?? Math.min(...p.prices);
     if (lo <= p.historicalMin * 0.98) {
       score += 3;
       reasons.push("bajo su mínimo histórico");

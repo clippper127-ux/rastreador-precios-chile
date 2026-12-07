@@ -20,9 +20,17 @@ export interface DealCard {
  * "26/11/2026 $15.195" o "$20.008 - 23/11/2026". Máx. 5 entradas; fecha como "26/11" (o "26/11/25" si es de otro año).
  */
 export function priceHistory(text: string, now = new Date()): { date: string; price: number }[] {
-  const start = text.search(/precio\s+hist[oó]rico|historial/i);
+  return datedHistory(text).map(({ at, price }) => {
+    const dm = `${String(at.getDate()).padStart(2, "0")}/${String(at.getMonth() + 1).padStart(2, "0")}`;
+    return { date: at.getFullYear() === now.getFullYear() ? dm : `${dm}/${String(at.getFullYear()).slice(2)}`, price };
+  });
+}
+
+/** Lo mismo que priceHistory, con la fecha completa (para comparar el precio de hoy con el historial). */
+export function datedHistory(text: string): { at: Date; price: number }[] {
+  const start = historyStart(text);
   if (start < 0) return [];
-  const out: { date: string; price: number }[] = [];
+  const out: { at: Date; price: number }[] = [];
   for (const line of text.slice(start).split("\n").slice(1)) {
     const date = line.match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
     const price = analyzeDealText(line).prices[0];
@@ -31,11 +39,15 @@ export function priceHistory(text: string, now = new Date()): { date: string; pr
       continue;
     }
     const year = date[3]!.length === 2 ? 2000 + Number(date[3]) : Number(date[3]);
-    const dm = `${date[1]!.padStart(2, "0")}/${date[2]!.padStart(2, "0")}`;
-    out.push({ date: year === now.getFullYear() ? dm : `${dm}/${String(year).slice(2)}`, price });
+    out.push({ at: new Date(year, Number(date[2]) - 1, Number(date[1])), price });
     if (out.length >= 5) break;
   }
   return out;
+}
+
+/** Dónde empieza el bloque "Precio histórico"/"Historial" que agregan los bots (-1 si no hay). */
+export function historyStart(text: string): number {
+  return text.search(/precio\s+hist[oó]rico|historial/i);
 }
 
 const URL_RE = /https?:\/\/\S+/gi;
@@ -117,7 +129,7 @@ export function dealCard(input: { text: string; previewTitle?: string | null; li
 
   // Precio: "$16.490 -> $6.440" (antes → ahora); si no, un solo precio es el actual; dos, antes y ahora.
   // El bloque del historial no cuenta como precios del producto.
-  const histStart = input.text.search(/precio\s+hist[oó]rico|historial/i);
+  const histStart = historyStart(input.text);
   const body = histStart > 0 ? input.text.slice(0, histStart) : input.text;
   const lines = body.replace(URL_RE, " ").split("\n");
   const chain = lines.find((l) => /(->|→|➡)/.test(l) && analyzeDealText(l).prices.length >= 2);
