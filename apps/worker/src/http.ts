@@ -1,4 +1,5 @@
 import { AdapterError, isAllowed, looksBlocked, parseRobots, type RobotsRules } from "@rastreador/core";
+import { fetchWithIntermediates, MISSING_ISSUER } from "./aia";
 import { env } from "./env";
 
 /**
@@ -22,9 +23,15 @@ async function robotsFor(origin: string): Promise<RobotsRules> {
   if (!p) {
     p = (async () => {
       try {
-        const res = await fetch(`${origin}/robots.txt`, {
+        const url = `${origin}/robots.txt`;
+        const res = await fetch(url, {
           headers: { "user-agent": env.userAgent },
           signal: AbortSignal.timeout(TIMEOUT_MS),
+        }).catch((err: Error & { cause?: { code?: string } }) => {
+          // Cadena de certificados incompleta: igual hay que leer robots.txt (ver aia.ts).
+          if (err.cause?.code && MISSING_ISSUER.has(err.cause.code))
+            return fetchWithIntermediates(url, { headers: { "user-agent": env.userAgent }, timeoutMs: TIMEOUT_MS });
+          throw err;
         });
         if (!res.ok) return { allow: [], disallow: [] };
         return parseRobots(await res.text(), env.userAgent);
@@ -81,6 +88,27 @@ export async function politeFetch(url: string, opts: PoliteFetchOptions = {}): P
     const timeout = (err as Error).name === "TimeoutError";
     // "fetch failed" no dice nada: la causa real (certificado, conexión cortada, DNS) viene en err.cause.
     const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+    if (cause?.code && MISSING_ISSUER.has(cause.code) && u.protocol === "https:") {
+      // Sitio con la cadena de certificados incompleta: se completa como lo hace Chrome (ver aia.ts).
+      try {
+        res = await fetchWithIntermediates(url, {
+          method: opts.method,
+          body: opts.body,
+          headers: {
+            "user-agent": env.userAgent,
+            accept: "text/html,application/json;q=0.9,*/*;q=0.8",
+            "accept-language": "es-CL,es;q=0.9",
+            ...(opts.headers as Record<string, string>),
+          },
+          timeoutMs: TIMEOUT_MS,
+        });
+        if (looksBlocked(res.status)) throw new AdapterError("blocked", `HTTP ${res.status}`, opts.storeId, res.status);
+        return res;
+      } catch (err2) {
+        if (err2 instanceof AdapterError) throw err2;
+        throw new AdapterError("network", `Certificado incompleto y no se pudo completar: ${(err2 as Error).message}`.slice(0, 200), opts.storeId);
+      }
+    }
     const why = cause ? ` (${[cause.code, cause.message].filter(Boolean).join(": ").slice(0, 160)})` : "";
     throw new AdapterError(timeout ? "timeout" : "network", `${(err as Error).message}${why}`, opts.storeId);
   }
