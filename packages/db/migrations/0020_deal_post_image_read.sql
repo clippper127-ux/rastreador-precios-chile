@@ -1,0 +1,1 @@
+ALTER TABLE "deal_posts" ADD COLUMN "image_read_at" timestamp with time zone;

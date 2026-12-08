@@ -191,3 +191,4 @@ export * from "./categories";
 export * from "./coupons";
 export * from "./topics";
 export * from "./card";
+export * from "./image";

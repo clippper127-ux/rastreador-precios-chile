@@ -159,14 +159,33 @@ async function failure(p: LlmProvider, res: Response): Promise<LlmError> {
 // Los modelos que "piensan" gastan tokens antes de escribir: con muy pocos, la respuesta llega vacía.
 const MIN_TOKENS = 1024;
 
-async function callOne(p: LlmProvider, instructions: string, input: string, maxTokens: number, fetchImpl: typeof fetch, json = true): Promise<string> {
+/** Imagen para leer junto al texto (base64 sin el prefijo data:). */
+export interface LlmImage {
+  data: string;
+  mime: string;
+}
+
+async function callOne(
+  p: LlmProvider,
+  instructions: string,
+  input: string,
+  maxTokens: number,
+  fetchImpl: typeof fetch,
+  json = true,
+  image?: LlmImage,
+): Promise<string> {
   const tokens = Math.max(maxTokens, MIN_TOKENS);
   if (p.kind === "gemini") {
     const res = await fetchImpl(`${p.url}/${encodeURIComponent(p.model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
       body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ text: instructions }, { text: input }] }],
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: instructions }, { text: input }, ...(image ? [{ inline_data: { mime_type: image.mime, data: image.data } }] : [])],
+          },
+        ],
         generationConfig: { ...(json && { responseMimeType: "application/json" }), temperature: 0.2, maxOutputTokens: tokens },
       }),
       signal: AbortSignal.timeout(30_000),
@@ -186,7 +205,16 @@ async function callOne(p: LlmProvider, instructions: string, input: string, maxT
       ...(p.id === "groq" && /gpt-oss/.test(p.model) && { reasoning_effort: "low" }),
       messages: [
         { role: "system", content: instructions },
-        { role: "user", content: input },
+        {
+          role: "user",
+          // Con imagen: formato de partes de OpenAI (los modelos sin visión responden error y se prueba la siguiente IA).
+          content: image
+            ? [
+                { type: "text", text: input },
+                { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.data}` } },
+              ]
+            : input,
+        },
       ],
     }),
     signal: AbortSignal.timeout(30_000),
@@ -285,11 +313,18 @@ export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch):
 export async function askLlmJson(
   instructions: string,
   input: string,
-  opts: { maxTokens?: number; fetchImpl?: typeof fetch; providers?: LlmProvider[]; onError?: (msg: string) => void } = {},
+  opts: {
+    maxTokens?: number;
+    fetchImpl?: typeof fetch;
+    providers?: LlmProvider[];
+    onError?: (msg: string) => void;
+    /** Imagen para leer (solo con IAs que aceptan imágenes; las demás fallan y se sigue con la siguiente). */
+    image?: LlmImage;
+  } = {},
 ): Promise<{ json: unknown; provider: LlmProvider } | null> {
   for (const p of opts.providers ?? llmProviders()) {
     try {
-      const raw = await callOne(p, instructions, input, opts.maxTokens ?? 400, opts.fetchImpl ?? fetch);
+      const raw = await callOne(p, instructions, input, opts.maxTokens ?? 400, opts.fetchImpl ?? fetch, true, opts.image);
       return { json: extractJson(raw), provider: p };
     } catch (e) {
       opts.onError?.(`${p.name}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 160));

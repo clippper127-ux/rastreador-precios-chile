@@ -1,6 +1,7 @@
 import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { notifyDealMatches, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
+import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { env } from "./env";
@@ -24,11 +25,17 @@ async function main() {
     const transport = httpTransport({ appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom });
     let reader = { chats: 0, newPosts: 0, errors: 0 };
     let hot = 0;
+    let images = { read: 0, offers: 0 };
     let notified: number | undefined;
     if (cfg) {
       try {
         // Se avisa con la cuenta aún conectada, para poder mandar la foto de cada oferta.
         reader = await pollReaderAccount(db, cfg, async (client) => {
+          // Ofertas publicadas como imagen en canales: la IA lee la foto antes de puntuar (ver image-reader.ts).
+          images = await readPostImages(db, { download: photoDownloader(client) }).catch((err: Error) => {
+            console.error("Lector de imágenes:", err.message);
+            return images;
+          });
           hot = await scoreHotPosts(db);
           notified = await notifyDealMatches(db, env.appUrl, transport, { photoFor: photoDownloader(client) });
         });
@@ -45,7 +52,7 @@ async function main() {
       hot = await scoreHotPosts(db);
       notified = await notifyDealMatches(db, env.appUrl, transport);
     }
-    console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);
+    console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · imágenes leídas: ${images.read} (${images.offers} ofertas) · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);
   } finally {
     await db.$client.end();
   }

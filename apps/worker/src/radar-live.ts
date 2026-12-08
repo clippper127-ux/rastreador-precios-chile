@@ -1,6 +1,7 @@
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
+import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { Api } from "telegram";
@@ -123,6 +124,21 @@ async function main() {
       log("Bot:", (err as Error).message);
     }
   }, 60_000);
+  // Cada 90 s: ofertas publicadas como imagen en canales → la IA lee la foto (topes en image-reader.ts).
+  let reading = false;
+  setInterval(async () => {
+    if (!wanted || reading) return;
+    reading = true;
+    try {
+      const r = await readPostImages(db, { download: photoFor, log });
+      if (r.offers) scheduleNotify();
+    } catch (err) {
+      log("Lector de imágenes:", (err as Error).message);
+    } finally {
+      reading = false;
+    }
+  }, 90_000);
+
   setInterval(async () => {
     if (!wanted) return;
     try {

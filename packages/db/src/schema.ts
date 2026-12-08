@@ -418,6 +418,8 @@ export const dealPosts = pgTable(
     photo: text("photo"),
     /** Título de la vista previa del link (nombre del producto en la tienda). */
     previewTitle: text("preview_title"),
+    /** Cuándo la IA leyó la foto (ofertas publicadas como imagen). null = sin leer. */
+    imageReadAt: ts("image_read_at"),
     createdAt: createdAt(),
   },
   (t) => [

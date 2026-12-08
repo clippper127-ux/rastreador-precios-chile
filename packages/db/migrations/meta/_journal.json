@@ -141,6 +141,13 @@
       "when": 1796614273156,
       "tag": "0019_ai_keys",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796759912898,
+      "tag": "0020_deal_post_image_read",
+      "breakpoints": true
     }
   ]
 }
