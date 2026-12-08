@@ -79,7 +79,10 @@ export async function politeFetch(url: string, opts: PoliteFetchOptions = {}): P
     });
   } catch (err) {
     const timeout = (err as Error).name === "TimeoutError";
-    throw new AdapterError(timeout ? "timeout" : "network", (err as Error).message, opts.storeId);
+    // "fetch failed" no dice nada: la causa real (certificado, conexión cortada, DNS) viene en err.cause.
+    const cause = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+    const why = cause ? ` (${[cause.code, cause.message].filter(Boolean).join(": ").slice(0, 160)})` : "";
+    throw new AdapterError(timeout ? "timeout" : "network", `${(err as Error).message}${why}`, opts.storeId);
   }
 
   if (looksBlocked(res.status)) {
