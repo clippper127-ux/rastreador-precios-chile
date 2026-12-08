@@ -18,7 +18,7 @@ describe("IAs configuradas", () => {
 
 describe("claves pegadas en Ajustes", () => {
   it("arma la IA con su URL y modelo por defecto", () => {
-    expect(providerFromKey({ provider: "groq", key: "k" })).toMatchObject({ url: "https://api.groq.com/openai/v1/chat/completions", model: "llama-3.1-8b-instant" });
+    expect(providerFromKey({ provider: "groq", key: "k" })).toMatchObject({ url: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-20b" });
     expect(providerFromKey({ provider: "gemini", key: "k", model: "otro" })).toMatchObject({ kind: "gemini", model: "otro" });
   });
   it("rechaza modelos pagados de OpenRouter y URLs sin https", () => {
@@ -45,16 +45,32 @@ describe("probar una clave", () => {
     expect(!r.ok && r.error).not.toContain("clave-secreta-123");
   });
 
-  it("modelo retirado: busca otro disponible y lo usa", async () => {
+  it("modelo retirado: busca otro de chat (nunca uno de voz) y salta los que fallan", async () => {
+    // Caso real (Groq, 2026-12-08): el reemplazo elegido era "orpheus" (texto a voz), que además pide aceptar términos.
+    const tried: string[] = [];
     const f = (async (url: string, init?: RequestInit) => {
       if (url.endsWith("/models"))
-        return new Response(JSON.stringify({ data: [{ id: "whisper-large-v3" }, { id: "llama-4-scout-17b" }, { id: "llama-3.3-8b-instant" }] }));
-      const model = JSON.parse(String(init?.body)).model;
-      return model === "llama-3.1-8b-instant"
-        ? new Response(JSON.stringify({ error: { message: "The model `llama-3.1-8b-instant` has been decommissioned" } }), { status: 400 })
-        : ok();
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "whisper-large-v3" },
+              { id: "canopylabs/orpheus-v1-english" },
+              { id: "openai/gpt-oss-safeguard-20b" },
+              { id: "qwen/qwen3.8-27b" },
+              { id: "openai/gpt-oss-120b" },
+            ],
+          }),
+        );
+      const model = JSON.parse(String(init?.body)).model as string;
+      tried.push(model);
+      if (model === "openai/gpt-oss-20b")
+        return new Response(JSON.stringify({ error: { message: "The model `openai/gpt-oss-20b` has been decommissioned" } }), { status: 400 });
+      if (model === "qwen/qwen3.8-27b") return new Response(JSON.stringify({ error: { message: "requires terms acceptance" } }), { status: 400 });
+      return ok();
     }) as unknown as typeof fetch;
-    expect(await checkKey(groq(), f)).toMatchObject({ ok: true, model: "llama-3.3-8b-instant" });
+    const r = await checkKey(groq(), f);
+    expect(r).toMatchObject({ ok: true, model: "openai/gpt-oss-120b" });
+    expect(tried.some((m) => /orpheus|whisper|safeguard/.test(m))).toBe(false);
   });
 
   it("en su límite gratis (429): la clave sirve igual", async () => {

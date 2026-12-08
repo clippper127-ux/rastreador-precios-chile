@@ -26,7 +26,8 @@ export interface LlmProvider {
 /** IAs que se pueden agregar desde Ajustes (pegando la clave en la web). */
 export const AI_PROVIDER_INFO = [
   { id: "gemini", name: "Gemini", keyUrl: "https://aistudio.google.com/apikey", defaultModel: "gemini-flash-lite-latest" },
-  { id: "groq", name: "Groq", keyUrl: "https://console.groq.com/keys", defaultModel: "llama-3.1-8b-instant" },
+  // llama-3.1-8b-instant se dio de baja en el plan gratis (16/08/2026); Groq recomienda gpt-oss-20b.
+  { id: "groq", name: "Groq", keyUrl: "https://console.groq.com/keys", defaultModel: "openai/gpt-oss-20b" },
   { id: "cerebras", name: "Cerebras", keyUrl: "https://cloud.cerebras.ai", defaultModel: "llama3.1-8b" },
   { id: "mistral", name: "Mistral", keyUrl: "https://console.mistral.ai/api-keys", defaultModel: "mistral-small-latest" },
   { id: "openrouter", name: "OpenRouter", keyUrl: "https://openrouter.ai/keys", defaultModel: "meta-llama/llama-3.3-70b-instruct:free" },
@@ -82,7 +83,7 @@ export function llmProviders(env: Env = processEnv()): LlmProvider[] {
     const key = v(env, keyVar);
     if (key) list.push({ id, name, kind: "openai", url, key, model: v(env, modelVar) ?? model });
   };
-  openai("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "GROQ_MODEL", "llama-3.1-8b-instant");
+  openai("groq", "Groq", "https://api.groq.com/openai/v1/chat/completions", "GROQ_API_KEY", "GROQ_MODEL", "openai/gpt-oss-20b");
   openai("cerebras", "Cerebras", "https://api.cerebras.ai/v1/chat/completions", "CEREBRAS_API_KEY", "CEREBRAS_MODEL", "llama3.1-8b");
   openai("mistral", "Mistral", "https://api.mistral.ai/v1/chat/completions", "MISTRAL_API_KEY", "MISTRAL_MODEL", "mistral-small-latest");
   const orModel = v(env, "OPENROUTER_MODEL") ?? "meta-llama/llama-3.3-70b-instruct:free";
@@ -181,6 +182,8 @@ async function callOne(p: LlmProvider, instructions: string, input: string, maxT
       model: p.model,
       temperature: 0.2,
       max_tokens: tokens,
+      // gpt-oss "piensa" antes de responder: en Groq se le pide poco (gasta menos del límite gratis).
+      ...(p.id === "groq" && /gpt-oss/.test(p.model) && { reasoning_effort: "low" }),
       messages: [
         { role: "system", content: instructions },
         { role: "user", content: input },
@@ -213,19 +216,26 @@ export async function listModels(p: LlmProvider, fetchImpl: typeof fetch = fetch
   return (data.data ?? []).map((m) => m.id ?? "").filter(Boolean);
 }
 
+/** Familias de modelos de chat (texto → texto). Lo demás (voz, audio, imagen, embeddings) no sirve para resumir. */
+const CHAT_FAMILY = /llama|gpt-oss|qwen|gemma|gemini|mistral|mixtral|ministral|kimi|deepseek|glm|phi|command|granite|hermes/i;
+const NOT_CHAT =
+  /embed|whisper|tts|audio|image|vision|guard|moderation|aqa|imagen|veo|learnlm|transcri|speech|realtime|ocr|orpheus|playai|voice|compound|safety|prompt-guard|codestral-embed|rerank/i;
+
 /**
- * Elige un modelo de texto liviano entre los disponibles: sin audio, imagen, embeddings ni moderación;
- * en OpenRouter, solo gratis. Prefiere los rápidos ("flash", "lite", "instant", "small", "8b").
+ * Modelos de chat disponibles, del más conveniente al menos: livianos primero ("flash", "lite", "instant", "8b"),
+ * sin preview ni experimentales al principio. En OpenRouter, solo gratis (":free").
  */
-export function pickModel(models: string[], providerId: string): string | undefined {
-  const ok = models.filter(
-    (m) =>
-      !/embed|whisper|tts|audio|image|vision|guard|moderation|aqa|imagen|veo|learnlm|transcri|speech|realtime|ocr/i.test(m) &&
-      (providerId !== "openrouter" || m.endsWith(":free")),
-  );
+export function rankModels(models: string[], providerId: string): string[] {
+  const ok = models.filter((m) => CHAT_FAMILY.test(m) && !NOT_CHAT.test(m) && (providerId !== "openrouter" || m.endsWith(":free")));
   const score = (m: string) =>
-    (/flash-lite|lite|instant|small|mini|8b/i.test(m) ? 3 : 0) + (/flash|latest/i.test(m) ? 1 : 0) - (/preview|exp/i.test(m) ? 2 : 0);
-  return [...ok].sort((a, b) => score(b) - score(a))[0];
+    (/flash-lite|lite|instant|small|mini|8b|20b/i.test(m) ? 3 : 0) +
+    (/flash|latest|versatile|instruct/i.test(m) ? 1 : 0) -
+    (/preview|exp|thinking/i.test(m) ? 2 : 0);
+  return [...ok].sort((a, b) => score(b) - score(a));
+}
+
+export function pickModel(models: string[], providerId: string): string | undefined {
+  return rankModels(models, providerId)[0];
 }
 
 export type KeyCheck = { ok: true; model: string; note?: string } | { ok: false; error: string };
@@ -246,14 +256,25 @@ export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch):
     if (err.status === 429) return { ok: true, model: p.model, note: `${p.name} aceptó la clave, pero ahora está en su límite gratis; se usará cuando se libere.` };
     const modelProblem = err.status === 404 || (err.status === 400 && /model|decommission|deprecat|not found|does not exist|not supported/i.test(err.detail));
     if (!modelProblem) return { ok: false, error: err.message };
-    const other = pickModel((await listModels(p, fetchImpl).catch(() => [])).filter((m) => m !== p.model), p.id);
-    if (!other) return { ok: false, error: `El modelo "${p.model}" no está disponible en ${p.name} y no encontré otro. Escribe uno en "Modelo".` };
-    try {
-      await ping(other);
-      return { ok: true, model: other, note: `El modelo "${p.model}" ya no está disponible; se usa "${other}".` };
-    } catch (e2) {
-      return { ok: false, error: (e2 as Error).message.slice(0, 220) };
+    const candidates = rankModels((await listModels(p, fetchImpl).catch(() => [])).filter((m) => m !== p.model), p.id);
+    if (!candidates.length)
+      return { ok: false, error: `${p.name} aceptó la clave, pero el modelo "${p.model}" no está disponible y no encontré otro de chat. Escribe uno en "Modelo".` };
+    // Se prueban hasta 4: alguno puede pedir aceptar términos o estar caído.
+    let last = "";
+    for (const other of candidates.slice(0, 4)) {
+      try {
+        await ping(other);
+        return { ok: true, model: other, note: `El modelo "${p.model}" ya no está disponible; se usa "${other}".` };
+      } catch (e2) {
+        if (e2 instanceof LlmError && e2.status === 429)
+          return { ok: true, model: other, note: `Se usará "${other}" (ahora está en su límite gratis; se usará cuando se libere).` };
+        last = (e2 as Error).message;
+      }
     }
+    return {
+      ok: false,
+      error: `${p.name} aceptó la clave, pero ningún modelo respondió (probé ${candidates.slice(0, 4).join(", ")}). Último error: ${last}`.slice(0, 400),
+    };
   }
 }
 
