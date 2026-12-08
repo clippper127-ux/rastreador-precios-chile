@@ -67,6 +67,24 @@ export const DEAL_CATEGORIES = {
     label: "Mascotas",
     words: ["perro", "perros", "gato", "gatos", "mascota", "mascotas", "arena sanitaria", "pedigree", "whiskas", "dog chow", "cat chow", "royal canin"],
   },
+  autos: {
+    label: "Autos y repuestos",
+    // Sin "auto", "motor", "moto", "mg", "repuesto", "vehiculo" ni "filtro de aire" solos: chocan con "silla de auto",
+    // "repuesto de licuadora", "vehículo de juguete", "filtro de aire de motosierra", "Moto G" o "500 mg" (avisos reales).
+    words: [
+      "automotriz", "camioneta", "parachoque", "parachoques", "bisel",
+      "retrovisor", "filtro de combustible", "filtro de aceite", "filtro de cabina", "sensor oxigeno",
+      "sensor de oxigeno", "pastillas de freno", "disco de freno", "amortiguador", "amortiguadores", "bujia", "bujias",
+      "neumatico", "neumaticos", "llanta", "llantas", "radiador", "embrague", "alternador", "aceite de motor", "aceite motor",
+      "kia", "hyundai", "chevrolet", "toyota", "nissan", "suzuki", "mazda", "peugeot", "citroen", "chery", "great wall",
+      "renault", "subaru", "mitsubishi", "volkswagen", "gac", "jac", "changan", "geely",
+    ],
+  },
+  libros: {
+    label: "Libros y cómics",
+    // Sin "manga" ni "comics": chocan con "polera manga corta" y "Funko Pop DC Comics".
+    words: ["libro", "libros", "novela", "novela grafica", "historieta", "tapa dura", "tapa blanda", "isbn", "editorial", "zig zag", "zigzag", "panini", "anaya", "salamandra", "penguin random house", "planeta lector"],
+  },
 } as const satisfies Record<string, { label: string; words: string[] }>;
 
 export type DealCategory = keyof typeof DEAL_CATEGORIES;

@@ -1,4 +1,31 @@
 import { describe, expect, it } from "vitest";
+import { dealCategories as cats } from "./categories";
+
+describe("autos y libros (avisos reales 07-08/12)", () => {
+  it("repuestos de auto", () => {
+    for (const t of [
+      "Mercado Libre Global Energy Sensor Oxigeno Para Kia Morning 1.2 2011-2017 ( Posición 1)",
+      "Mercado Libre Bisel Inf Der Parachoque Tras Gac Emzoom Gs/Gb Original",
+      "Mercado Libre Filtro De Combustible Gac Gs3 1.5 Gs4 1.3t Ga4 1.5 Original",
+      "Mercado Libre Mhl Vernet Sensor Bulbo Temperatura Citroen C3 Ep6 1.6 2014-2022",
+    ])
+      expect(cats(t), t).toContain("autos");
+  });
+  it("libros y cómics", () => {
+    for (const t of ["🐰#Panini ✨💰 Dscto. 98% Ataque De Los Titanes N.26", "Falabella ⚠️ Zig Zag El Increíble Mundo De Llanca", "Falabella ⚠️ Anaya Días Sin Final"])
+      expect(cats(t), t).toContain("libros");
+  });
+  it("no confunde ropa, repuestos de electro ni juguetes", () => {
+    expect(cats("Polera Manga Corta Niño Mickey")).not.toContain("libros");
+    expect(cats("Cortador Para Licuadora Thomas Th-501v Repuesto 6 Aspas")).not.toContain("autos");
+    expect(cats("Vehículo de juguete a control remoto EshopAngie")).not.toContain("autos");
+  });
+  it("no confunde: silla de auto, Moto G, vitaminas en mg", () => {
+    expect(cats("Silla de auto para bebé Chicco")).not.toContain("autos");
+    expect(cats("Celular Motorola Moto G85")).not.toContain("autos");
+    expect(cats("Vitamina C 500 mg 60 comprimidos")).not.toContain("autos");
+  });
+});
 import { blockedByFilters, dealCategories } from "./categories";
 
 describe("dealCategories", () => {
