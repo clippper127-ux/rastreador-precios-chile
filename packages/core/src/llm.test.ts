@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askLlmJson, extractJson, llmProviders, providerFromKey } from "./llm";
+import { askLlmJson, checkKey, extractJson, llmProviders, providerFromKey, type LlmProvider } from "./llm";
 
 describe("IAs configuradas", () => {
   it("solo las que tienen clave, en el orden pedido", () => {
@@ -29,6 +29,41 @@ describe("claves pegadas en Ajustes", () => {
       url: "https://x.cl/v1/chat/completions",
     });
     expect(typeof providerFromKey({ provider: "otra", key: "k" })).toBe("string");
+  });
+});
+
+describe("probar una clave", () => {
+  const groq = () => providerFromKey({ provider: "groq", key: "clave-secreta-123" }) as LlmProvider;
+  const ok = () => new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+
+  it("clave inválida: lo dice, sin mostrar la clave", async () => {
+    const f = (async () =>
+      new Response(JSON.stringify({ error: { message: "Invalid API Key clave-secreta-123" } }), { status: 401 })) as unknown as typeof fetch;
+    const r = await checkKey(groq(), f);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toMatch(/no es válida/);
+    expect(!r.ok && r.error).not.toContain("clave-secreta-123");
+  });
+
+  it("modelo retirado: busca otro disponible y lo usa", async () => {
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/models"))
+        return new Response(JSON.stringify({ data: [{ id: "whisper-large-v3" }, { id: "llama-4-scout-17b" }, { id: "llama-3.3-8b-instant" }] }));
+      const model = JSON.parse(String(init?.body)).model;
+      return model === "llama-3.1-8b-instant"
+        ? new Response(JSON.stringify({ error: { message: "The model `llama-3.1-8b-instant` has been decommissioned" } }), { status: 400 })
+        : ok();
+    }) as unknown as typeof fetch;
+    expect(await checkKey(groq(), f)).toMatchObject({ ok: true, model: "llama-3.3-8b-instant" });
+  });
+
+  it("en su límite gratis (429): la clave sirve igual", async () => {
+    const f = (async () => new Response("{}", { status: 429 })) as unknown as typeof fetch;
+    expect(await checkKey(groq(), f)).toMatchObject({ ok: true });
+  });
+
+  it("responde texto (no JSON): basta para probar la clave", async () => {
+    expect(await checkKey(groq(), (async () => ok()) as unknown as typeof fetch)).toMatchObject({ ok: true });
   });
 });
 

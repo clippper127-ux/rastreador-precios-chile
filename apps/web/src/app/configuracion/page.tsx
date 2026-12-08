@@ -18,6 +18,8 @@ import { db } from "@/lib/db";
 import { requireUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Ajustes" };
+// Probar una clave de IA puede tardar (la IA responde y, si el modelo fue retirado, se busca otro).
+export const maxDuration = 60;
 
 export default async function ConfiguracionPage() {
   const user = await requireUser("/configuracion");

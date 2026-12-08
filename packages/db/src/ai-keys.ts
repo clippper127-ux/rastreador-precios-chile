@@ -1,4 +1,4 @@
-import { AI_PROVIDER_INFO, askLlmJson, providerFromKey, type LlmProvider } from "@rastreador/core";
+import { AI_PROVIDER_INFO, checkKey, providerFromKey, type LlmProvider } from "@rastreador/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -47,34 +47,29 @@ export interface SaveAiKeyInput {
   label?: string;
 }
 
-/** Prueba la clave con una pregunta mínima. Devuelve null si respondió, o el error (sin la clave). */
-export async function testAiKey(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<string | null> {
-  let error = "No respondió";
-  const r = await askLlmJson('Responde solo este JSON: {"ok": true}', "prueba", {
-    providers: [p],
-    maxTokens: 20,
-    fetchImpl,
-    onError: (e) => (error = e),
-  });
-  return r ? null : error.replaceAll(p.key ?? "\u0000", "***");
-}
-
 /**
- * Guarda (o reemplaza) la clave de una IA: la prueba primero y solo la guarda si responde.
- * Devuelve un error para mostrar, o null si quedó guardada.
+ * Guarda (o reemplaza) la clave de una IA: la prueba primero y solo la guarda si la IA la acepta.
+ * Si el modelo ya no existe, se guarda con uno disponible en la cuenta.
  */
-export async function saveAiKey(db: Database, userId: string, input: SaveAiKeyInput, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export async function saveAiKey(
+  db: Database,
+  userId: string,
+  input: SaveAiKeyInput,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ error: string } | { ok: string }> {
   const key = input.key.trim();
-  if (key.length < 8 || key.length > 400 || /\s/.test(key)) return "Esa clave no parece válida.";
+  if (key.length < 8 || key.length > 400 || /\s/.test(key)) return { error: "Esa clave no parece válida: cópiala completa, sin espacios." };
   const p = providerFromKey({ ...input, key });
-  if (typeof p === "string") return p;
-  const failed = await testAiKey(p, fetchImpl);
-  if (failed) return `La IA no aceptó la clave o no respondió (${failed}). No se guardó.`;
+  if (typeof p === "string") return { error: p };
+  const check = await checkKey(p, fetchImpl);
+  if (!check.ok) return { error: `${check.error} No se guardó.` };
 
   const hint = `…${key.slice(-4)}`;
   const existing = await db.query.aiKeys.findFirst({ where: and(eq(schema.aiKeys.userId, userId), eq(schema.aiKeys.provider, input.provider)) });
+  const saved = { ok: `Clave guardada y probada: ${p.name} respondió.${check.note ? ` ${check.note}` : ""}` };
   const fields = {
-    model: input.model?.trim() || null,
+    // Se guarda el modelo solo si no es el de por defecto (así sigue el valor por defecto si después cambia).
+    model: check.model !== (AI_PROVIDER_INFO.find((x) => x.id === input.provider)?.defaultModel ?? "") ? check.model : null,
     baseUrl: input.provider === "custom" ? input.baseUrl?.trim() || null : null,
     label: input.provider === "custom" ? input.label?.trim().slice(0, 40) || null : null,
     hint,
@@ -84,15 +79,15 @@ export async function saveAiKey(db: Database, userId: string, input: SaveAiKeyIn
   if (existing) {
     await db.execute(sql`select vault.update_secret(${existing.secretId}::uuid, ${key})`);
     await db.update(schema.aiKeys).set(fields).where(eq(schema.aiKeys.id, existing.id));
-    return null;
+    return saved;
   }
   const [count] = (await db.execute(sql`select count(*)::int as n from ai_keys where user_id = ${userId}`)) as unknown as { n: number }[];
-  if ((count?.n ?? 0) >= 8) return "Ya tienes 8 IAs guardadas. Borra una para agregar otra.";
+  if ((count?.n ?? 0) >= 8) return { error: "Ya tienes 8 IAs guardadas. Borra una para agregar otra." };
   const [created] = (await db.execute(
     sql`select vault.create_secret(${key}, ${`ai_key:${userId}:${input.provider}:${Date.now()}`}, 'Clave de IA pegada en Ajustes') as id`,
   )) as unknown as { id: string }[];
   await db.insert(schema.aiKeys).values({ userId, provider: input.provider, secretId: created!.id, position: count?.n ?? 0, ...fields });
-  return null;
+  return saved;
 }
 
 export async function deleteAiKey(db: Database, userId: string, id: string): Promise<void> {

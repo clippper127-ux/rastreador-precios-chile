@@ -126,18 +126,51 @@ export function extractJson(raw: string): unknown {
   }
 }
 
-async function callOne(p: LlmProvider, instructions: string, input: string, maxTokens: number, fetchImpl: typeof fetch): Promise<string> {
+/** Error de una IA con su código HTTP y el mensaje que ella dio (sin la clave). */
+export class LlmError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
+async function failure(p: LlmProvider, res: Response): Promise<LlmError> {
+  let detail = "";
+  try {
+    const body = (await res.text()).slice(0, 2000);
+    try {
+      const j = JSON.parse(body) as { error?: { message?: string } | string; message?: string };
+      detail = typeof j.error === "string" ? j.error : (j.error?.message ?? j.message ?? "");
+    } catch {
+      detail = body;
+    }
+  } catch {
+    /* sin cuerpo */
+  }
+  if (p.key) detail = detail.split(p.key).join("***");
+  detail = detail.replace(/\s+/g, " ").trim().slice(0, 180);
+  return new LlmError(`${p.name} respondió ${res.status}${detail ? `: ${detail}` : ""}`, res.status, detail);
+}
+
+// Los modelos que "piensan" gastan tokens antes de escribir: con muy pocos, la respuesta llega vacía.
+const MIN_TOKENS = 1024;
+
+async function callOne(p: LlmProvider, instructions: string, input: string, maxTokens: number, fetchImpl: typeof fetch, json = true): Promise<string> {
+  const tokens = Math.max(maxTokens, MIN_TOKENS);
   if (p.kind === "gemini") {
     const res = await fetchImpl(`${p.url}/${encodeURIComponent(p.model)}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: instructions }, { text: input }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.2, maxOutputTokens: maxTokens },
+        generationConfig: { ...(json && { responseMimeType: "application/json" }), temperature: 0.2, maxOutputTokens: tokens },
       }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!res.ok) throw new Error(`${p.name} respondió ${res.status}`);
+    if (!res.ok) throw await failure(p, res);
     const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
     return data.candidates?.[0]?.content?.parts?.map((x) => x.text ?? "").join("") ?? "";
   }
@@ -147,7 +180,7 @@ async function callOne(p: LlmProvider, instructions: string, input: string, maxT
     body: JSON.stringify({
       model: p.model,
       temperature: 0.2,
-      max_tokens: maxTokens,
+      max_tokens: tokens,
       messages: [
         { role: "system", content: instructions },
         { role: "user", content: input },
@@ -155,9 +188,73 @@ async function callOne(p: LlmProvider, instructions: string, input: string, maxT
     }),
     signal: AbortSignal.timeout(30_000),
   });
-  if (!res.ok) throw new Error(`${p.name} respondió ${res.status}`);
+  if (!res.ok) throw await failure(p, res);
   const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   return data.choices?.[0]?.message?.content ?? "";
+}
+
+/** Modelos de texto que la cuenta tiene disponibles (para reemplazar uno retirado). */
+export async function listModels(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<string[]> {
+  if (p.kind === "gemini") {
+    const res = await fetchImpl(`${p.url}?pageSize=200`, { headers: { "x-goog-api-key": p.key! }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { models?: { name?: string; supportedGenerationMethods?: string[] }[] };
+    return (data.models ?? [])
+      .filter((m) => m.supportedGenerationMethods?.includes("generateContent"))
+      .map((m) => (m.name ?? "").replace(/^models\//, ""))
+      .filter(Boolean);
+  }
+  const res = await fetchImpl(p.url.replace(/\/chat\/completions$/, "/models"), {
+    headers: { ...(p.key && { Authorization: `Bearer ${p.key}` }) },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return [];
+  const data = (await res.json()) as { data?: { id?: string }[] };
+  return (data.data ?? []).map((m) => m.id ?? "").filter(Boolean);
+}
+
+/**
+ * Elige un modelo de texto liviano entre los disponibles: sin audio, imagen, embeddings ni moderación;
+ * en OpenRouter, solo gratis. Prefiere los rápidos ("flash", "lite", "instant", "small", "8b").
+ */
+export function pickModel(models: string[], providerId: string): string | undefined {
+  const ok = models.filter(
+    (m) =>
+      !/embed|whisper|tts|audio|image|vision|guard|moderation|aqa|imagen|veo|learnlm|transcri|speech|realtime|ocr/i.test(m) &&
+      (providerId !== "openrouter" || m.endsWith(":free")),
+  );
+  const score = (m: string) =>
+    (/flash-lite|lite|instant|small|mini|8b/i.test(m) ? 3 : 0) + (/flash|latest/i.test(m) ? 1 : 0) - (/preview|exp/i.test(m) ? 2 : 0);
+  return [...ok].sort((a, b) => score(b) - score(a))[0];
+}
+
+export type KeyCheck = { ok: true; model: string; note?: string } | { ok: false; error: string };
+
+/**
+ * Prueba una clave: basta que la IA conteste (no hace falta JSON). Si el modelo no existe o fue retirado,
+ * busca uno disponible en la cuenta y lo usa. Un 429 (límite) igual prueba que la clave es válida.
+ */
+export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<KeyCheck> {
+  const ping = (model: string) => callOne({ ...p, model }, "Responde solo: ok", "ok", 16, fetchImpl, false);
+  try {
+    await ping(p.model);
+    return { ok: true, model: p.model };
+  } catch (e) {
+    const err = e instanceof LlmError ? e : undefined;
+    if (!err) return { ok: false, error: `No se pudo conectar con ${p.name}: ${(e as Error).message}`.slice(0, 220) };
+    if (err.status === 401 || err.status === 403) return { ok: false, error: `${p.name} dice que la clave no es válida (${err.detail || err.status}).` };
+    if (err.status === 429) return { ok: true, model: p.model, note: `${p.name} aceptó la clave, pero ahora está en su límite gratis; se usará cuando se libere.` };
+    const modelProblem = err.status === 404 || (err.status === 400 && /model|decommission|deprecat|not found|does not exist|not supported/i.test(err.detail));
+    if (!modelProblem) return { ok: false, error: err.message };
+    const other = pickModel((await listModels(p, fetchImpl).catch(() => [])).filter((m) => m !== p.model), p.id);
+    if (!other) return { ok: false, error: `El modelo "${p.model}" no está disponible en ${p.name} y no encontré otro. Escribe uno en "Modelo".` };
+    try {
+      await ping(other);
+      return { ok: true, model: other, note: `El modelo "${p.model}" ya no está disponible; se usa "${other}".` };
+    } catch (e2) {
+      return { ok: false, error: (e2 as Error).message.slice(0, 220) };
+    }
+  }
 }
 
 /**
