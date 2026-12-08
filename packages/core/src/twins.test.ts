@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { duplicatePairs, findTwin, sameOwnedProduct, type OwnedProduct } from "./twins";
+import { duplicatePairs, findTwin, rankJoinCandidates, sameOwnedProduct, type OwnedProduct } from "./twins";
 
 const p = (productId: string, links: [string, string, string][], brand?: string): OwnedProduct => ({
   productId,
@@ -61,6 +61,14 @@ describe("productos repetidos en la lista", () => {
 
   it("EAN distinto manda", () => {
     expect(sameOwnedProduct({ ...zapatos, ean: "7801234567890" }, { ...belsport, ean: "7801234567891" })).toBe(false);
+  });
+
+  it("para unir a mano: el mismo modelo primero, después lo parecido", () => {
+    const otra = p("otra", [["paris", "https://paris.cl/zapatilla-vans-old-skool-1.html", "Zapatilla Vans Old Skool Negro"]], "Vans");
+    const r = rankJoinCandidates(zapatos, [ps5Paris, otra, belsport]);
+    expect(r.map((x) => x.productId)).toEqual(["belsport", "otra", "ps5-paris"]);
+    expect(r[0]!.score).toBe(1);
+    expect(r.find((x) => x.productId === "ps5-paris")!.score).toBeLessThan(0.1);
   });
 
   it("pares: queda el que tiene más tiendas", () => {

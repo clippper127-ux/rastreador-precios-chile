@@ -271,6 +271,72 @@ export async function mergeProducts(db: Database, userId: string, keepId: string
   });
 }
 
+/**
+ * Unir a mano (botón en el detalle): `otherId` se une dentro de `currentId`. Ambas tarjetas tienen que ser del
+ * usuario. Si otra persona sigue `otherId`, se intenta al revés (la actual entra en la otra).
+ * Devuelve la tarjeta que quedó o un error para mostrar.
+ */
+export async function joinProductsByHand(
+  db: Database,
+  userId: string,
+  currentId: string,
+  otherId: string,
+): Promise<{ productId: string } | { error: string }> {
+  if (currentId === otherId) return { error: "Es la misma tarjeta." };
+  const mine = new Set((await ownedProducts(db, userId)).map((p) => p.productId));
+  if (!mine.has(currentId) || !mine.has(otherId)) return { error: "Solo puedes unir tarjetas que sigues." };
+  if (await mergeProducts(db, userId, currentId, otherId)) return { productId: currentId };
+  if (await mergeProducts(db, userId, otherId, currentId)) return { productId: otherId };
+  return { error: "Otras personas siguen estas dos tarjetas, así que no se pueden unir sin cambiar su lista." };
+}
+
+/**
+ * Separar una tienda de una tarjeta (deshacer una unión equivocada): la tienda pasa a una tarjeta nueva,
+ * con su historial, su tienda seguida y sus alertas. Solo si nadie más sigue la tarjeta.
+ */
+export async function splitListing(
+  db: Database,
+  userId: string,
+  productId: string,
+  listingId: string,
+): Promise<{ productId: string } | { error: string }> {
+  return db.transaction(async (tx) => {
+    const watch = await tx.query.watches.findFirst({ where: and(eq(schema.watches.userId, userId), eq(schema.watches.productId, productId)) });
+    if (!watch) return { error: "Solo puedes separar tiendas de tarjetas que sigues." };
+    const listing = await tx.query.listings.findFirst({ where: and(eq(schema.listings.id, listingId), eq(schema.listings.productId, productId)) });
+    if (!listing) return { error: "Esa tienda no está en esta tarjeta." };
+    const [c] = (await tx.execute(sql`
+      select
+        (select count(*) from listings where product_id = ${productId})::int as links,
+        (select count(*) from watches where product_id = ${productId} and user_id <> ${userId})::int as others
+    `)) as unknown as { links: number; others: number }[];
+    if ((c?.links ?? 0) < 2) return { error: "La tarjeta tiene una sola tienda: no hay nada que separar." };
+    if ((c?.others ?? 0) > 0) return { error: "Otra persona también sigue esta tarjeta, así que no se puede separar." };
+    const product = await tx.query.products.findFirst({ where: eq(schema.products.id, productId) });
+    const [created] = await tx
+      .insert(schema.products)
+      .values({ canonicalName: listing.title, brand: product?.brand ?? null, imageUrl: listing.imageUrl ?? product?.imageUrl ?? null })
+      .returning({ id: schema.products.id });
+    await tx.update(schema.listings).set({ productId: created!.id }).where(eq(schema.listings.id, listingId));
+    const [newWatch] = await tx
+      .insert(schema.watches)
+      .values({
+        userId,
+        productId: created!.id,
+        dropPct: watch.dropPct,
+        notifyAllTimeLow: watch.notifyAllTimeLow,
+        notifyRestock: watch.notifyRestock,
+        priceBasis: watch.priceBasis,
+        excludeThirdParty: watch.excludeThirdParty,
+        channels: watch.channels,
+      })
+      .returning({ id: schema.watches.id });
+    await tx.execute(sql`update watch_listings set watch_id = ${newWatch!.id} where watch_id = ${watch.id} and listing_id = ${listingId}`);
+    await tx.execute(sql`update alerts set watch_id = ${newWatch!.id} where watch_id = ${watch.id} and listing_id = ${listingId}`);
+    return { productId: created!.id };
+  });
+}
+
 /** Junta en una sola tarjeta los productos repetidos de la lista del usuario. Devuelve cuántos unió. */
 export async function joinDuplicates(db: Database, userId: string): Promise<number> {
   let merged = 0;

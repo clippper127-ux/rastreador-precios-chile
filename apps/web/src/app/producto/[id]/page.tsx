@@ -1,11 +1,16 @@
-import { EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT } from "@rastreador/core";
-import { ArrowLeft, Clock, ExternalLink, Loader2, Trash2, TriangleAlert } from "lucide-react";
+import { EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates } from "@rastreador/core";
+import { schema } from "@rastreador/db";
+import { inArray } from "drizzle-orm";
+import { ArrowLeft, Check, Clock, ExternalLink, Loader2, Trash2, TriangleAlert } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { unwatch } from "@/app/actions";
 import { AlertSettingsForm } from "@/components/alert-settings-form";
+import { JoinProductForm, SplitListingButton, type JoinCandidate } from "@/components/join-forms";
+import { db } from "@/lib/db";
+import { ownedProducts } from "@/lib/track";
 import { Alternatives, AlternativesSkeleton } from "@/components/alternatives";
 import { AddToListForm } from "@/components/list-forms";
 import { getLists } from "@/lib/lists";
@@ -46,10 +51,10 @@ export default async function ProductoPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ nuevo?: string }>;
+  searchParams: Promise<{ nuevo?: string; unida?: string; separada?: string }>;
 }) {
   const { id } = await params;
-  const { nuevo } = await searchParams;
+  const { nuevo, unida, separada } = await searchParams;
   const user = await requireUser(`/producto/${id}`);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const p = await getProductDetail(user.id, id);
@@ -58,6 +63,28 @@ export default async function ProductoPage({
   const pending = p.listings.every((l) => l.pending);
   const lists = await getLists(user.id);
   const enoughData = (p.stats?.coverageDays ?? 0) >= MIN_COVERAGE_DAYS_FOR_VERDICT;
+
+  // Para "¿Tienes este mismo producto en otra tarjeta?": las demás tarjetas, las parecidas primero.
+  const owned = await ownedProducts(db(), user.id);
+  const current = owned.find((o) => o.productId === p.productId);
+  const names = new Map(
+    owned.length > 1
+      ? (
+          await db()
+            .select({ id: schema.products.id, name: schema.products.canonicalName })
+            .from(schema.products)
+            .where(inArray(schema.products.id, owned.map((o) => o.productId)))
+        ).map((r) => [r.id, r.name.replace(/^Pendiente:\s*/, "")])
+      : [],
+  );
+  const storeNames = new Map((await db().select({ id: schema.stores.id, name: schema.stores.name }).from(schema.stores)).map((s) => [s.id, s.name]));
+  const joinCandidates: JoinCandidate[] = current
+    ? rankJoinCandidates(current, owned).map(({ productId, score }) => {
+        const o = owned.find((x) => x.productId === productId)!;
+        const stores = [...new Set(o.links.map((l) => storeNames.get(l.storeId) ?? l.storeId))];
+        return { id: productId, name: (names.get(productId) ?? "Producto").slice(0, 80), stores: stores.join(", "), similar: score >= 0.35 };
+      })
+    : [];
 
   return (
     <div className="flex flex-col gap-6">
@@ -75,6 +102,17 @@ export default async function ProductoPage({
           <p>
             <strong className="font-semibold">Listo, lo estás siguiendo.</strong> El primer precio llega con la próxima
             revisión automática (cada pocas horas). Desde ahí guardamos cada cambio.
+          </p>
+        </div>
+      )}
+
+      {(unida || separada) && (
+        <div role="status" className="flex gap-3 rounded-xl bg-deal-soft p-4 text-sm text-deal">
+          <Check aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <p>
+            {unida
+              ? "Listo: las tarjetas quedaron unidas. Abajo, en “Por tienda”, están todas las tiendas con su historial."
+              : "Listo: esa tienda quedó en esta tarjeta propia, con su historial y sus alertas."}
           </p>
         </div>
       )}
@@ -166,12 +204,22 @@ export default async function ProductoPage({
         </CardHeader>
         <CardContent className="flex flex-col divide-y">
           {p.listings.map((l) => (
-            <StoreRow key={l.id} listing={l} fake={p.insights.fake[l.id]?.message} />
+            <StoreRow
+              key={l.id}
+              listing={l}
+              fake={p.insights.fake[l.id]?.message}
+              split={p.listings.length > 1 ? { productId: p.productId } : undefined}
+            />
           ))}
           <div className="pt-4">
             <p className="mb-2 text-sm font-medium">¿Lo viste en otra tienda?</p>
             <AddLinkForm productId={p.productId} />
           </div>
+          {joinCandidates.length > 0 && (
+            <div className="pt-4">
+              <JoinProductForm productId={p.productId} productName={p.name} candidates={joinCandidates} />
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -217,7 +265,7 @@ function toPrices(l: ListingView) {
   };
 }
 
-function StoreRow({ listing: l, fake }: { listing: ListingView; fake?: string }) {
+function StoreRow({ listing: l, fake, split }: { listing: ListingView; fake?: string; split?: { productId: string } }) {
   const stock = STOCK[l.stockStatus] ?? STOCK.unknown!;
   const stale = isStale(l.lastCheckedAt);
   const viaExtension = EXTENSION_STORES.some((s) => s.id === l.storeId);
@@ -267,6 +315,11 @@ function StoreRow({ listing: l, fake }: { listing: ListingView; fake?: string })
       </div>
     </div>
     {(stale || viaExtension) && <ManualPriceForm listingId={l.id} storeName={l.storeName} />}
+    {split && (
+      <div className="-ml-3">
+        <SplitListingButton productId={split.productId} listingId={l.id} storeName={l.storeName} />
+      </div>
+    )}
     </div>
   );
 }

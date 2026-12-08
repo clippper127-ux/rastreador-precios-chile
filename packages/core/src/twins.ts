@@ -1,4 +1,4 @@
-import { sameProduct, variantConflict } from "./search";
+import { sameProduct, tokenize, variantConflict } from "./search";
 import type { SearchResult } from "./types";
 
 /*
@@ -39,6 +39,25 @@ export function sameOwnedProduct(a: OwnedProduct, b: OwnedProduct): boolean {
   return a.links.some((x) =>
     b.links.some((y) => !variantConflict(x.title, y.title) && sameProduct(asResult(x, a), asResult(y, b))),
   );
+}
+
+/**
+ * Para unir a mano: las otras tarjetas, de la más parecida a la menos (mismo código o EAN primero; después
+ * palabras del nombre en común). `score` va de 0 a 1; ≥ 0.35 se muestra como "parecido".
+ */
+export function rankJoinCandidates(current: OwnedProduct, owned: OwnedProduct[]): { productId: string; score: number }[] {
+  const words = (p: OwnedProduct) => new Set(p.links.flatMap((l) => tokenize(`${p.brand ?? ""} ${l.title.replace(/^Pendiente:\s*/, "")}`)));
+  const mine = words(current);
+  return owned
+    .filter((o) => o.productId !== current.productId)
+    .map((o) => {
+      if (sameOwnedProduct(current, o)) return { productId: o.productId, score: 1 };
+      const theirs = words(o);
+      const common = [...mine].filter((w) => theirs.has(w)).length;
+      const union = new Set([...mine, ...theirs]).size;
+      return { productId: o.productId, score: union ? Math.round((common / union) * 100) / 100 : 0 };
+    })
+    .sort((a, b) => b.score - a.score);
 }
 
 /** Producto ya seguido que es el mismo que `candidate` (o undefined). */
