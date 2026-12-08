@@ -37,7 +37,27 @@ PRODUCTO (1)
 Precio histórico 📉
 05/12/2026 $9.990`;
 
+// Historial que empieza hace pocos días, siempre al precio inflado (2026-12-08).
+const SMARTWATCH = `🅱️ BRank 💥 Mercado Libre Smart Watch Gps Smartwatch Amoled 3 Atm Sport Gps Funda Negra. 🔎 | 🦈
+Vendedor GOOJODOQ
+$417.800 -> $413.898 -> $112.541 (73.06%)
+PRODUCTO (1)
+
+Precio histórico 📉
+07/12/2026 $413.898
+04/12/2026 $417.800
+04/12/2026 $413.898`;
+
 describe("descuento contra el historial del bot", () => {
+  it("historial de pocos días no confirma el descuento (pudo publicarse ya inflado)", () => {
+    const r = score(SMARTWATCH, { hasLink: true, today: new Date(2026, 11, 8) });
+    expect(r.score).toBeLessThan(HOT_LEVELS[2].minScore);
+    expect(r.reasons).toContain("sin historial para comprobar el descuento");
+  });
+  it("pero sí sirve para descartar: si ya estuvo más barato, no es oferta", () => {
+    const corta = CORTINA.replace("02/12/2026", "05/12/2026").replace("24/11/2026", "05/12/2026").replace("20/11/2026", "04/12/2026");
+    expect(score(corta, { hasLink: true, today: TODAY }).reasons.join()).toMatch(/no es más barato que antes/);
+  });
   it("'−90%' sobre un precio inflado de un día: ya estuvo más barato → no destaca", () => {
     const r = score(CORTINA, { hasLink: true, today: TODAY });
     expect(r.score).toBeLessThan(HOT_LEVELS[3].minScore);

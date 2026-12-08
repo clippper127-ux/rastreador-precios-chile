@@ -103,8 +103,17 @@ export function historyCheck(text: string, today = new Date()): { realPct: numbe
   const distinct = new Set(recent.map((h) => h.price));
   if (recent.length < 2 || (distinct.size === 1 && card.before != null && distinct.has(card.before))) return undefined;
   const ref = recent.reduce((a, b) => (b.price < a.price ? b : a));
-  return { realPct: Math.round((1 - now / ref.price) * 100), refMin: ref.price, refDate: ref.at, now };
+  const result = { realPct: Math.round((1 - now / ref.price) * 100), refMin: ref.price, refDate: ref.at, now };
+  // Un historial que empieza hace pocos días no prueba que alguien pagó ese precio: el producto pudo publicarse
+  // ya inflado (smartwatch a $413.898 desde que apareció, hace 4 días). Sirve para DESCARTAR ("ya estuvo más
+  // barato"), no para CONFIRMAR: para eso su precio más antiguo tiene que tener al menos 3 semanas.
+  const oldest = Math.min(...recent.map((h) => h.at.getTime()));
+  if (result.realPct > 0 && today.getTime() - oldest < MIN_HISTORY_DAYS * DAY) return undefined;
+  return result;
 }
+
+/** Antigüedad mínima (días) del precio más antiguo del historial del bot para confirmar un descuento. */
+export const MIN_HISTORY_DAYS = 21;
 
 /** Publicidad del propio canal ("Inscripción a VIP Premium… Canal de 40%, 60%, 80%"): no es una oferta. */
 const CHANNEL_AD = /inscrib|suscr[ií]b|vip\s+premium|grupo\s+vip|canal(es)?\s+vip|planes?\s+vip/i;
