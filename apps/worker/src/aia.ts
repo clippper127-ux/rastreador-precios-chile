@@ -2,6 +2,7 @@ import http from "node:http";
 import https from "node:https";
 import tls from "node:tls";
 import { X509Certificate } from "node:crypto";
+import zlib from "node:zlib";
 
 /*
  * Sitios que mandan el certificado sin el intermedio (zapatos.cl, 2026-12-08): Chrome lo completa solo
@@ -111,13 +112,25 @@ export async function fetchWithIntermediates(url: string, init: RequestInit & { 
         res.on("end", () => {
           const h = new Headers();
           for (const [k, v] of Object.entries(res.headers)) if (v != null) h.set(k, Array.isArray(v) ? v.join(", ") : String(v));
-          // Node ya no descomprime aquí: se pide sin compresión (ver accept-encoding abajo).
-          resolve(new Response(status === 204 || status === 304 ? null : Buffer.concat(chunks), { status, headers: h }));
+          // https.request no descomprime (fetch sí): algunos servidores comprimen aunque se pida "identity".
+          let body = Buffer.concat(chunks);
+          try {
+            const enc = String(res.headers["content-encoding"] ?? "").toLowerCase();
+            if (enc.includes("br")) body = zlib.brotliDecompressSync(body);
+            else if (enc.includes("gzip")) body = zlib.gunzipSync(body);
+            else if (enc.includes("deflate")) body = zlib.inflateSync(body);
+          } catch (e) {
+            reject(new Error(`No se pudo descomprimir la respuesta: ${(e as Error).message}`));
+            return;
+          }
+          h.delete("content-encoding");
+          h.delete("content-length");
+          resolve(new Response(status === 204 || status === 304 ? null : body, { status, headers: h }));
         });
         res.on("error", reject);
       },
     );
-    req.setHeader("accept-encoding", "identity");
+    req.setHeader("accept-encoding", "gzip, deflate, br");
     req.on("timeout", () => req.destroy(Object.assign(new Error("timeout"), { name: "TimeoutError" })));
     req.on("error", reject);
     if (init.body) req.write(typeof init.body === "string" ? init.body : String(init.body));
