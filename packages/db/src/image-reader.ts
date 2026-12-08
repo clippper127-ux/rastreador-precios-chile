@@ -53,7 +53,9 @@ export async function readPostImages(
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const [done] = (await db.execute(sql`select count(*)::int as n from deal_posts where image_read_at >= ${today}`)) as unknown as { n: number }[];
+  const [done] = (await db.execute(
+    sql`select count(*)::int as n from deal_posts where image_read_at >= ${today.toISOString()}::timestamptz`,
+  )) as unknown as { n: number }[];
   const budget = Math.min(PER_PASS, DAILY_CAP - (done?.n ?? 0));
   if (budget <= 0) return { read: 0, offers: 0 };
 
