@@ -87,6 +87,8 @@ export function SplitListingButton({ productId, listingId, storeName }: { produc
         type="button"
         variant="ghost"
         size="sm"
+        className="h-7 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
+        aria-label={`${storeName} no es el mismo producto: separar de esta tarjeta`}
         disabled={pending}
         onClick={() => {
           if (!confirm(`¿Separar ${storeName} de esta tarjeta?\n\nPasa a una tarjeta propia, con su historial y alertas. Úsalo si no es el mismo producto.`)) return;
@@ -97,7 +99,7 @@ export function SplitListingButton({ productId, listingId, storeName }: { produc
         }}
       >
         {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Unlink aria-hidden />}
-        No es el mismo producto: separar
+        Separar de esta tarjeta
       </Button>
       {error && (
         <span role="alert" className="text-xs text-danger">
