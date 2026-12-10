@@ -66,7 +66,11 @@ export async function summarizeWithLlm(
     const j = answer.json as Partial<SummaryResult>;
     const title = String(j.title ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
     const bullets = (Array.isArray(j.bullets) ? j.bullets : [])
-      .map((b) => String(b).replace(/\s+/g, " ").trim().slice(0, 160))
+      // Hasta 220 caracteres, cortando en una palabra completa (antes quedaba "según registr").
+      .map((b) => {
+        const s = String(b).replace(/\s+/g, " ").trim();
+        return s.length <= 220 ? s : `${s.slice(0, 219).replace(/\s+\S*$/, "")}…`;
+      })
       .filter(Boolean)
       .slice(0, 3);
     if (!title) return null;
@@ -170,9 +174,56 @@ export async function summarizeHotTopics(
       if (!row || !r.useful) continue;
       sent += await notifySummary(db, appUrl, transport, row, chat);
     }
+
+    // Resumen periódico: chats con mucha conversación pero repartida (ningún tema llega a 6 en 1 h; caso real
+    // bunnymoney chat: ~130 mensajes al día y 0 resúmenes en una semana). Cada 12 h, si hubo 20+ mensajes.
+    if (calls >= PER_PASS || done.has(DIGEST_TOPIC)) continue;
+    const [lastDigest] = await db
+      .select({ at: schema.dealSummaries.createdAt })
+      .from(schema.dealSummaries)
+      .where(and(eq(schema.dealSummaries.channelId, chat.id), eq(schema.dealSummaries.topic, DIGEST_TOPIC)))
+      .orderBy(sql`${schema.dealSummaries.createdAt} desc`)
+      .limit(1);
+    if (lastDigest && Date.now() - lastDigest.at.getTime() < DIGEST_MS) continue;
+    const period = await db
+      .select({ text: schema.dealPosts.text, externalId: schema.dealPosts.externalId })
+      .from(schema.dealPosts)
+      .where(and(eq(schema.dealPosts.channelId, chat.id), gte(schema.dealPosts.postedAt, new Date(Date.now() - DIGEST_MS))))
+      .orderBy(schema.dealPosts.postedAt);
+    const periodTalk = period.filter((p) => !/^🤖/.test(p.text.trim()) && p.text.trim().length > 3);
+    if (periodTalk.length < DIGEST_MIN_MESSAGES) continue;
+    calls++;
+    let r: SummaryResult | null = null;
+    try {
+      r = await summarize(DIGEST_LABEL, periodTalk.slice(-60).map((m) => m.text), fetch, providers, hooks);
+    } catch (err) {
+      console.warn("Resumen IA:", (err as Error).message);
+      continue;
+    }
+    if (!r) continue;
+    summarized++;
+    const [row] = await db
+      .insert(schema.dealSummaries)
+      .values({
+        channelId: chat.id,
+        topic: DIGEST_TOPIC,
+        title: r.title,
+        bullets: r.bullets,
+        useful: r.useful,
+        messageCount: periodTalk.length,
+        firstExternalId: periodTalk[0]?.externalId ?? null,
+      })
+      .returning();
+    if (row && r.useful) sent += await notifySummary(db, appUrl, transport, row, chat);
   }
   return { summarized, sent };
 }
+
+/** Resumen periódico de un chat (además del resumen por tema caliente). */
+const DIGEST_TOPIC = "__resumen__";
+const DIGEST_LABEL = "lo más útil que se habló en el chat en las últimas horas (cupones, ofertas, beneficios, problemas con tiendas)";
+const DIGEST_MS = 12 * 3_600_000;
+const DIGEST_MIN_MESSAGES = 20;
 
 async function notifySummary(
   db: Database,

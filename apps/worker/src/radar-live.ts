@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
@@ -23,9 +26,37 @@ const POLL_MS = 60_000;
  *   pnpm radar:live
  */
 
-const log = (...a: unknown[]) => console.log(new Date().toLocaleString("es-CL"), ...a);
+/*
+ * Registro en archivo escrito por el propio programa (no por la redirección del lanzador .cmd: al encender el PC
+ * esa redirección fallaba en silencio y el registro quedaba vacío). %LOCALAPPDATA%\Rastreador\radar-live.log;
+ * si no se puede, en la carpeta del usuario. Se vacía cuando pasa de ~1 MB.
+ */
+const LOG_FILES = [
+  process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Rastreador", "radar-live.log"),
+  path.join(os.homedir(), "rastreador-radar-live.log"),
+].filter((f): f is string => !!f);
+let logFile: string | undefined;
+function writeLog(line: string) {
+  for (const f of logFile ? [logFile] : LOG_FILES) {
+    try {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      if (fs.existsSync(f) && fs.statSync(f).size > 1_000_000) fs.writeFileSync(f, "");
+      fs.appendFileSync(f, `${line}\n`);
+      logFile = f;
+      return;
+    } catch {
+      if (logFile === f) logFile = undefined; // se reintenta en todas la próxima vez
+    }
+  }
+}
+const log = (...a: unknown[]) => {
+  const line = [new Date().toLocaleString("es-CL"), ...a.map((x) => (typeof x === "string" ? x : String(x)))].join(" ");
+  console.log(line);
+  writeLog(line);
+};
 
 async function main() {
+  log(`==== radar-live inicia (pid ${process.pid})`);
   const apiId = Number(process.env.TG_API_ID);
   const apiHash = process.env.TG_API_HASH?.trim();
   const session = process.env.TG_SESSION_LIVE?.trim();
