@@ -1,0 +1,32 @@
+name: Migraciones
+
+# Aplica las migraciones nuevas de la base (packages/db/migrations) al subir cambios a main, sin depender del PC.
+# Usa la conexión "session pooler" (5432), la misma del respaldo semanal. Es idempotente: las ya aplicadas se saltan.
+on:
+  push:
+    branches: [main]
+    paths: ["packages/db/migrations/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: migrate
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm db:migrate
+        env:
+          DATABASE_URL_MIGRATIONS: ${{ secrets.DATABASE_URL_MIGRATIONS }}

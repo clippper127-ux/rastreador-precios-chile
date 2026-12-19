@@ -16,3 +16,4 @@ export * from "./unit-price";
 export * from "./alternatives";
 export * from "./twins";
 export * from "./llm";
+export * from "./coupon-hunt";

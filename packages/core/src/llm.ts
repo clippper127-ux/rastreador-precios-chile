@@ -332,3 +332,108 @@ export async function askLlmJson(
   }
   return null;
 }
+
+/* ----------------------------------------------------------------------------------------------------------
+ * Búsqueda en internet con IA (buscador de cupones). Solo IAs que buscan en la web desde su propia API,
+ * sin raspar páginas: Gemini con "Google Search" y Groq con sus modelos "compound" (búsqueda incluida).
+ * Ambas tienen plan gratis con un tope diario de búsquedas.
+ * -------------------------------------------------------------------------------------------------------- */
+
+export interface WebSource {
+  url: string;
+  title?: string;
+  /** Fragmento de la página (Groq lo entrega; Gemini no). */
+  content?: string;
+}
+
+export interface WebAnswer {
+  text: string;
+  sources: WebSource[];
+  provider: LlmProvider;
+}
+
+/** IAs de la lista que pueden buscar en internet (con el modelo que busca). */
+export function webSearchProviders(list: LlmProvider[], env: Env = processEnv()): LlmProvider[] {
+  const out: LlmProvider[] = [];
+  for (const p of list) {
+    if (p.kind === "gemini") out.push(p);
+    else if (p.id === "groq") out.push({ ...p, model: v(env, "GROQ_SEARCH_MODEL") ?? "groq/compound" });
+  }
+  // Sin repetir la misma clave (puede estar en el .env y en Ajustes).
+  return out.filter((p, i) => out.findIndex((q) => q.id === p.id && q.key === p.key) === i);
+}
+
+async function searchOne(p: LlmProvider, prompt: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Omit<WebAnswer, "provider">> {
+  if (p.kind === "gemini") {
+    // Google Search no se puede combinar con responseMimeType JSON: el JSON se pide en el texto.
+    const res = await fetchImpl(`${p.url}/${encodeURIComponent(p.model)}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 4096 },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw await failure(p, res);
+    const data = (await res.json()) as {
+      candidates?: {
+        content?: { parts?: { text?: string }[] };
+        groundingMetadata?: { groundingChunks?: { web?: { uri?: string; title?: string } }[] };
+      }[];
+    };
+    const c = data.candidates?.[0];
+    return {
+      text: c?.content?.parts?.map((x) => x.text ?? "").join("") ?? "",
+      sources: (c?.groundingMetadata?.groundingChunks ?? [])
+        .map((g) => ({ url: g.web?.uri ?? "", title: g.web?.title }))
+        .filter((s) => /^https:\/\//.test(s.url)),
+    };
+  }
+  const res = await fetchImpl(p.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(p.key && { Authorization: `Bearer ${p.key}` }) },
+    body: JSON.stringify({ model: p.model, temperature: 0.1, max_tokens: 4096, messages: [{ role: "user", content: prompt }] }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw await failure(p, res);
+  const data = (await res.json()) as {
+    choices?: {
+      message?: {
+        content?: string;
+        executed_tools?: { search_results?: { results?: { url?: string; title?: string; content?: string }[] } }[];
+      };
+    }[];
+  };
+  const m = data.choices?.[0]?.message;
+  return {
+    text: m?.content ?? "",
+    sources: (m?.executed_tools ?? [])
+      .flatMap((t) => t.search_results?.results ?? [])
+      .map((r) => ({ url: r.url ?? "", title: r.title, content: r.content?.slice(0, 1500) }))
+      .filter((s) => /^https?:\/\//.test(s.url)),
+  };
+}
+
+/**
+ * Pregunta con búsqueda en internet a la primera IA que funcione (rota desde `start` para repartir las
+ * consultas entre las IAs). Devuelve null si ninguna respondió.
+ */
+export async function askWebSearch(
+  prompt: string,
+  opts: { providers: LlmProvider[]; start?: number; fetchImpl?: typeof fetch; timeoutMs?: number; onError?: (p: LlmProvider, msg: string) => void },
+): Promise<WebAnswer | null> {
+  const list = opts.providers;
+  for (let i = 0; i < list.length; i++) {
+    const p = list[((opts.start ?? 0) + i) % list.length]!;
+    try {
+      const r = await searchOne(p, prompt, opts.fetchImpl ?? fetch, opts.timeoutMs ?? 40_000);
+      if (r.text.trim()) return { ...r, provider: p };
+      opts.onError?.(p, `${p.name}: respuesta vacía`);
+    } catch (e) {
+      opts.onError?.(p, `${p.name}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200));
+    }
+  }
+  return null;
+}

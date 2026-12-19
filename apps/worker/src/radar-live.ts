@@ -8,6 +8,7 @@ import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { Api } from "telegram";
+import { processCouponHunts } from "./coupon-hunt-telegram";
 import { env } from "./env";
 import { alertVerification } from "./reader-health";
 import { listChats, photoDownloader, readChats, readerClient, toRawPosts, type ChatInfo } from "./telegram-reader";
@@ -155,6 +156,19 @@ async function main() {
       log("Bot:", (err as Error).message);
     }
   }, 60_000);
+  // Cada 30 s: búsquedas de cupones pedidas en la web (Cupones → Buscador), con la cuenta ya conectada.
+  let hunting = false;
+  setInterval(async () => {
+    if (hunting) return;
+    hunting = true;
+    try {
+      await processCouponHunts(db, client, log);
+    } catch (err) {
+      log("Buscador de cupones:", (err as Error).message);
+    } finally {
+      hunting = false;
+    }
+  }, 30_000);
   // Cada 90 s: ofertas publicadas como imagen en canales → la IA lee la foto (topes en image-reader.ts).
   let reading = false;
   setInterval(async () => {

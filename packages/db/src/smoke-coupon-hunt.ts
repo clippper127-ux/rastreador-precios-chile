@@ -1,0 +1,84 @@
+import { chileToday, mergeHunt, type HuntCandidate, type LlmProvider } from "@rastreador/core";
+import { config } from "dotenv";
+import { fileURLToPath } from "node:url";
+import { createDb } from "./client";
+import { claimTelegramHunts, createHunt, finishTelegramHunt, getHunt, huntsNeedingWeb, runWebHunt } from "./coupon-hunt";
+import * as schema from "./schema";
+
+/*
+ * Prueba del buscador de cupones contra una base de pruebas, con IAs simuladas (no gasta búsquedas reales).
+ *   DATABASE_URL=postgres://...base-de-pruebas pnpm --filter @rastreador/db exec tsx src/smoke-coupon-hunt.ts
+ */
+config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)) });
+const db = createDb(process.env.DATABASE_URL, { max: 2 });
+const today = chileToday();
+const userId = "00000000-0000-4000-8000-000000000001";
+
+// Gemini simulado: cada frente devuelve un código; uno inventado (no está en la cita) y uno de otra tienda.
+const gemini: LlmProvider = { id: "gemini", name: "Gemini", kind: "gemini", url: "https://example.test/models", key: "k", model: "m" };
+let calls = 0;
+const fakeFetch = (async (_url: string, init: RequestInit) => {
+  calls++;
+  const prompt = String(JSON.parse(String(init.body)).contents[0].parts[0].text);
+  const verify = prompt.includes("siguen vigentes HOY");
+  const cupones = verify
+    ? [{ codigo: "PARIS15", tienda: "Paris", cita: "PARIS15 me funcionó ayer", publicado: today, url: "https://www.reddit.com/r/chile/1", funciona: true }]
+    : [
+        { codigo: "PARIS15", tienda: "Paris", beneficio: "15% off", cita: "Usa PARIS15 en paris.cl", publicado: today, url: "https://www.paris.cl/bases", funciona: null },
+        { codigo: "INVENTADO1", tienda: "Paris", cita: "descuentos en paris", publicado: today },
+        { codigo: "RIPLEY10", tienda: "Ripley", cita: "RIPLEY10 en ripley", publicado: today },
+      ];
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text: "```json\n" + JSON.stringify({ cupones }) + "\n```" }] }, groundingMetadata: { groundingChunks: [{ web: { uri: "https://x.test/a", title: "x.test" } }] } }],
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
+  );
+}) as unknown as typeof fetch;
+
+try {
+  // Mensaje del Radar con un cupón de Paris.
+  const [ch] = await db.insert(schema.dealChannels).values({ id: "c:smoke_cupones", kind: "channel", handle: "smoke_cupones", title: "Canal de prueba" }).onConflictDoNothing().returning();
+  await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 77, postedAt: new Date(), text: "Paris: cupón PARISVIP20 para 20% en zapatillas" }).onConflictDoNothing();
+
+  const id = await createHunt(db, userId, "Paris");
+  await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 30_000, providers: [gemini], fetchImpl: fakeFetch });
+  const hunt = await getHunt(db, userId, id);
+  const merged = mergeHunt(hunt!.candidates as HuntCandidate[], today);
+  console.log("llamadas a la IA:", calls, "· estado internet:", hunt!.webStatus);
+  console.log("registro:", (hunt!.log as { text: string }[]).map((l) => l.text));
+  console.log(
+    "cupones:",
+    merged.map((c) => `${c.code} ${c.status}/${c.confidence} fuentes=${c.sources.length}`),
+  );
+  const codes = merged.map((c) => c.code);
+  if (codes.includes("INVENTADO1") || codes.includes("RIPLEY10")) throw new Error("entró un código inventado o de otra tienda");
+  if (!codes.includes("PARIS15") || !codes.includes("PARISVIP20")) throw new Error("faltan códigos");
+  if (merged.find((c) => c.code === "PARIS15")!.confidence !== "alta") throw new Error("PARIS15 debería tener confianza alta");
+
+  // Sin IA en la web: queda para el radar.
+  const id2 = await createHunt(db, userId, "Ripley");
+  await runWebHunt(db, id2, { ifNoAi: "wait", budgetMs: 10_000, providers: [] });
+  if (!(await huntsNeedingWeb(db)).includes(id2)) throw new Error("la búsqueda sin IA debería quedar para el radar");
+
+  // Parte de Telegram.
+  const claimed = await claimTelegramHunts(db);
+  if (!claimed.some((c) => c.id === id)) throw new Error("no se tomó la búsqueda de Telegram");
+  if ((await claimTelegramHunts(db)).some((c) => c.id === id)) throw new Error("se tomó dos veces");
+  await finishTelegramHunt(db, id, "Paris", [
+    { chatTitle: "Grupo ofertas", messageId: 5, date: new Date(), text: "cupón PARIS15 para Paris", replies: ["me funcionó PARIS15 recién"] },
+  ]);
+  const after = mergeHunt((await getHunt(db, userId, id))!.candidates as HuntCandidate[], today).find((c) => c.code === "PARIS15")!;
+  console.log("tras Telegram:", after.sources.map((s) => `${s.kind}:${s.title}:${s.works}`));
+  if (!after.sources.some((s) => s.kind === "telegram" && s.works === true)) throw new Error("falta la confirmación de Telegram");
+
+  await db.delete(schema.couponHunts).where(sqlIn([id, id2]));
+  console.log("OK");
+} finally {
+  await db.$client.end();
+}
+
+function sqlIn(ids: string[]) {
+  return inArray(schema.couponHunts.id, ids);
+}
+import { inArray } from "drizzle-orm";

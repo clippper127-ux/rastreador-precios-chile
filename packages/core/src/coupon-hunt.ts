@@ -1,0 +1,414 @@
+import { foldText } from "./search";
+
+/*
+ * Buscador profundo de cupones: lógica pura (sin red ni base de datos).
+ * - Qué buscar en cada "frente" (sitio oficial, redes, foros, bancos, sitios de cupones, Telegram).
+ * - Validar lo que responde la IA: solo códigos que aparecen textuales en una cita (la IA no puede inventarlos).
+ * - Juntar el mismo código visto en varias fuentes y calcular qué tan probable es que funcione HOY.
+ *
+ * Nadie puede asegurar que un cupón funciona sin probarlo en la caja de la tienda (y eso no se automatiza:
+ * sería hacer compras de prueba). La confianza sale de: fecha, fuente, cuántos lo repiten y si la gente
+ * dice que le funcionó o que ya no.
+ */
+
+export type HuntSourceKind = "oficial" | "redes" | "foro" | "banco" | "sitio-cupones" | "telegram" | "web";
+
+export const HUNT_KIND_LABEL: Record<HuntSourceKind, string> = {
+  oficial: "Sitio oficial",
+  redes: "Redes sociales",
+  foro: "Foros y comentarios",
+  banco: "Bancos y medios de pago",
+  "sitio-cupones": "Sitio de cupones",
+  telegram: "Telegram",
+  web: "Web",
+};
+
+export interface HuntSource {
+  kind: HuntSourceKind;
+  /** Nombre del sitio, canal o grupo. */
+  title: string;
+  url?: string;
+  /** Fecha de la publicación (AAAA-MM-DD), si se sabe. */
+  date?: string;
+  /** Texto donde aparece el código. */
+  quote?: string;
+  /** La fuente dice que funcionó (true), que ya no (false) o no dice (null). */
+  works: boolean | null;
+}
+
+export interface HuntCandidate {
+  code: string;
+  store?: string;
+  benefit?: string;
+  conditions?: string;
+  minPurchase?: number;
+  /** Vence (AAAA-MM-DD), si la fuente lo dice. */
+  validUntil?: string;
+  source: HuntSource;
+}
+
+export type HuntStatus = "vigente" | "dudoso" | "vencido";
+export type HuntConfidence = "alta" | "media" | "baja";
+
+export interface HuntCoupon {
+  code: string;
+  store?: string;
+  benefit?: string;
+  conditions?: string;
+  minPurchase?: number;
+  validUntil?: string;
+  sources: HuntSource[];
+  /** Fecha más reciente en que alguien lo publicó o confirmó. */
+  lastSeen?: string;
+  status: HuntStatus;
+  confidence: HuntConfidence;
+  score: number;
+  /** Por qué tiene esa confianza (para mostrar). */
+  reasons: string[];
+}
+
+export interface HuntAngle {
+  id: string;
+  kind: HuntSourceKind;
+  label: string;
+  /** Qué y dónde buscar (va dentro del prompt). */
+  where: (target: string) => string;
+}
+
+/** Frentes de búsqueda: cada uno es una consulta con búsqueda en internet. */
+export const HUNT_ANGLES: HuntAngle[] = [
+  {
+    id: "oficial",
+    kind: "oficial",
+    label: "Sitio oficial y app",
+    where: (t) =>
+      `el sitio web oficial de ${t} en Chile: banners, página de promociones o "cupones", bases legales y términos y condiciones de promociones (ahí aparecen los códigos con su vigencia), correos de newsletter publicados y la app.`,
+  },
+  {
+    id: "redes",
+    kind: "redes",
+    label: "Instagram, TikTok, Facebook, X y YouTube",
+    where: (t) =>
+      `publicaciones recientes en Instagram, TikTok, Facebook, X (Twitter) y YouTube (también descripciones de videos) de ${t} o de influencers y creadores chilenos que entregan códigos de descuento para ${t}.`,
+  },
+  {
+    id: "foros",
+    kind: "foro",
+    label: "Foros y comentarios",
+    where: (t) =>
+      `foros y comentarios: Reddit (r/chile, r/RepublicaDeChile y otros de Chile), comentarios en blogs y sitios de ofertas chilenos, hilos de "códigos que funcionan" y respuestas donde la gente dice si un código de ${t} le funcionó o no.`,
+  },
+  {
+    id: "bancos",
+    kind: "banco",
+    label: "Bancos, billeteras y apps",
+    where: (t) =>
+      `códigos de descuento para ${t} entregados por bancos, tarjetas, billeteras y medios de pago de Chile (Mach, Tenpo, Mercado Pago, BancoEstado, Santander, Banco de Chile, CMR, Ripley, Lider BCI, Copec Pay, etc.), programas de beneficios (Club La Tercera, Clan El Mercurio, cajas de compensación) y apps de delivery.`,
+  },
+  {
+    id: "telegram",
+    kind: "telegram",
+    label: "Telegram y WhatsApp públicos",
+    where: (t) =>
+      `canales públicos de Telegram (páginas t.me/s/...) y canales de WhatsApp de ofertas de Chile que publicaron códigos para ${t}.`,
+  },
+  {
+    id: "cupones",
+    kind: "sitio-cupones",
+    label: "Sitios de cupones",
+    where: (t) =>
+      `sitios de cupones que publican códigos de ${t} para Chile con fecha de verificación (muchos publican códigos viejos o falsos: anota la fecha y si dicen "verificado").`,
+  },
+];
+
+/** Fecha de hoy en Chile (AAAA-MM-DD). */
+export function chileToday(now = new Date()): string {
+  return now.toLocaleDateString("en-CA", { timeZone: "America/Santiago" });
+}
+
+const DAY = 86_400_000;
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / DAY);
+
+/** Texto de la tienda para el prompt ("" = todas). */
+export function huntTarget(store: string, extra?: string): string {
+  const s = store.trim();
+  const base = s ? `la tienda "${s}"` : "tiendas chilenas (retail, supermercados, tecnología, moda, farmacias y delivery)";
+  return extra?.trim() ? `${base} (en especial para: ${extra.trim()})` : base;
+}
+
+const JSON_SHAPE = `{"cupones":[{"codigo":"TEXTO EXACTO A ESCRIBIR EN LA CAJA","tienda":"","beneficio":"ej: 15% de descuento / $10.000 off","condiciones":"categorías, medio de pago, primera compra, tope...","compra_minima":número o null,"vence":"AAAA-MM-DD" o null,"publicado":"AAAA-MM-DD" o null,"fuente":"nombre del sitio, cuenta o foro","url":"link de la publicación","cita":"frase textual de la fuente donde aparece el código","funciona":true si alguien confirma que funcionó, false si dicen que ya no, null si no se sabe}]}`;
+
+/** Prompt de un frente de búsqueda. */
+export function huntPrompt(angle: HuntAngle, target: string, today: string): string {
+  return [
+    `Hoy es ${today} (Chile). Eres un buscador de cupones de descuento para compras en Chile.`,
+    `Busca en internet, a fondo y con varias búsquedas distintas (en español, con palabras como "cupón", "código de descuento", "código promocional", "descuento", el mes y el año), cupones o códigos de descuento para ${target}.`,
+    `Dónde buscar: ${angle.where(target)}`,
+    "Reglas:",
+    "- Solo códigos que leíste textualmente en una fuente. NUNCA inventes ni completes un código. Si no encuentras ninguno, responde la lista vacía.",
+    "- Solo códigos para escribir al pagar (no descuentos automáticos sin código, no códigos de referido de personas particulares).",
+    "- Prioriza lo publicado en los últimos 30 días. Descarta lo vencido o publicado hace más de 90 días, salvo que diga claramente que sigue vigente.",
+    '- "cita" debe contener el código tal cual aparece en la fuente.',
+    "- Si alguien comenta que un código no funcionó o expiró, inclúyelo con funciona=false.",
+    "- Hasta 15 cupones, los más recientes primero.",
+    `Responde SOLO con JSON (sin texto antes ni después), con esta forma: ${JSON_SHAPE}`,
+  ].join("\n");
+}
+
+/** Prompt para revisar códigos ya encontrados: ¿siguen funcionando hoy? */
+export function verifyPrompt(items: { code: string; store?: string }[], today: string): string {
+  const list = items.map((c) => `- ${c.code}${c.store ? ` (${c.store})` : ""}`).join("\n");
+  return [
+    `Hoy es ${today} (Chile). Revisa en internet, uno por uno, si estos códigos de descuento siguen vigentes HOY en Chile.`,
+    "Busca el código exacto entre comillas, junto a la tienda: bases legales, publicaciones y sobre todo comentarios recientes de personas que lo usaron.",
+    list,
+    "Responde SOLO con JSON, con un elemento por código que encuentres mencionado (omite los que no aparezcan en ninguna parte):",
+    JSON_SHAPE,
+    'Usa "funciona": true solo si alguien confirma que le funcionó recientemente; false si dicen que expiró, se agotó o no funciona; null si solo aparece publicado.',
+  ].join("\n");
+}
+
+/** Palabras que la IA a veces devuelve como "código" y no lo son. */
+const NOT_CODES = new Set(
+  "CUPON CUPONES CODIGO CODIGOS CODE DESCUENTO DESCUENTOS PROMO PROMOCION OFERTA OFERTAS NINGUNO NULL NONE NA N/A SIN CODIGO TEXTO EXACTO EJEMPLO XXXX XXXXX XXXXXX ABC123 BLACKFRIDAY CYBERDAY GRATIS ENVIO HOY"
+    .split(" "),
+);
+
+/** Código normalizado (mayúsculas, sin espacios ni comillas), o undefined si no parece un código. */
+export function normalizeCode(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const c = raw
+    .trim()
+    .replace(/^["'“”`*]+|["'“”`*]+$/g, "")
+    .toUpperCase();
+  if (!/^[A-Z0-9][A-Z0-9_-]{2,29}$/.test(c)) return undefined;
+  if (NOT_CODES.has(c) || !/[A-Z]/.test(c) || /^X+$/.test(c)) return undefined;
+  return c;
+}
+
+const str = (x: unknown, max: number) => (typeof x === "string" && x.trim() ? x.replace(/\s+/g, " ").trim().slice(0, max) : undefined);
+const isoDate = (x: unknown) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.trim()) && !Number.isNaN(Date.parse(x)) ? x.trim() : undefined);
+const httpUrl = (x: unknown) => {
+  if (typeof x !== "string") return undefined;
+  try {
+    const u = new URL(x.trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString().slice(0, 500) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Contiene el código como palabra (no dentro de otra). */
+export function quoteHasCode(text: string, code: string): boolean {
+  const esc = code.replace(/[-]/g, "\\-");
+  return new RegExp(`(^|[^A-Z0-9])${esc}([^A-Z0-9]|$)`).test(foldText(text).toUpperCase());
+}
+
+/**
+ * Respuesta de la IA → candidatos válidos. Un código entra solo si aparece en su cita o en el texto de una
+ * página que la IA abrió (así no puede inventarlo). Fechas futuras de publicación se descartan.
+ */
+export function parseHuntAnswer(
+  json: unknown,
+  kind: HuntSourceKind,
+  today: string,
+  opts: { pages?: { url: string; content?: string }[]; defaultStore?: string } = {},
+): HuntCandidate[] {
+  const list = (json as { cupones?: unknown })?.cupones;
+  if (!Array.isArray(list)) return [];
+  const out: HuntCandidate[] = [];
+  for (const item of list.slice(0, 30)) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const code = normalizeCode(r.codigo);
+    if (!code) continue;
+    const quote = str(r.cita, 300);
+    const inPage = (opts.pages ?? []).some((p) => p.content && quoteHasCode(p.content, code));
+    if (!(quote && quoteHasCode(quote, code)) && !inPage) continue;
+    const published = isoDate(r.publicado);
+    const min = typeof r.compra_minima === "number" && r.compra_minima > 0 && r.compra_minima < 100_000_000 ? Math.round(r.compra_minima) : undefined;
+    const url = httpUrl(r.url);
+    const store = str(r.tienda, 40) ?? opts.defaultStore;
+    const own = store && hostOf(url)?.replace(/[.-]/g, "").includes(foldText(store).replace(/[^a-z0-9]/g, ""));
+    out.push({
+      code,
+      store: str(r.tienda, 40) ?? (opts.defaultStore || undefined),
+      benefit: str(r.beneficio, 140),
+      conditions: str(r.condiciones, 240),
+      minPurchase: min,
+      validUntil: isoDate(r.vence),
+      source: {
+        // El dominio de la tienda (paris.cl) es fuente oficial aunque lo haya traído la búsqueda en foros.
+        kind: own ? "oficial" : kindFromUrl(url, kind),
+        title: str(r.fuente, 60) ?? hostOf(url) ?? HUNT_KIND_LABEL[kind],
+        url,
+        date: published && published <= today ? published : undefined,
+        quote,
+        works: r.funciona === true ? true : r.funciona === false ? false : null,
+      },
+    });
+  }
+  return out;
+}
+
+/** Tipo de fuente según el link (una búsqueda "oficial" puede devolver un hilo de Reddit, por ejemplo). */
+export function kindFromUrl(url: string | undefined, fallback: HuntSourceKind): HuntSourceKind {
+  const host = hostOf(url);
+  if (!host) return fallback;
+  if (/(^|\.)(reddit\.com|foro|forum)/.test(host)) return "foro";
+  if (/(^|\.)(instagram|tiktok|facebook|fb|x|twitter|youtube|youtu|threads)\.(com|be|net)$/.test(host)) return "redes";
+  if (/(^|\.)(t\.me|telegram\.me|whatsapp\.com)$/.test(host)) return "telegram";
+  if (/cupon|coupon|promocode|descuento|voucher/.test(host)) return "sitio-cupones";
+  return fallback;
+}
+
+function hostOf(url?: string): string | undefined {
+  if (!url) return undefined;
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Sitios donde cada cuenta, canal o hilo es una fuente distinta (no el sitio entero). */
+const PER_ACCOUNT = /(^|\.)(t\.me|reddit\.com|instagram\.com|tiktok\.com|facebook\.com|x\.com|twitter\.com|youtube\.com|threads\.net)$/;
+
+/** Clave de una fuente para no contarla dos veces: mismo sitio (o misma cuenta en redes), aunque venga de otro frente. */
+function sourceKey(s: HuntSource): string {
+  if (!s.url) return `${s.kind}:${s.title.toLowerCase()}`;
+  try {
+    const u = new URL(s.url);
+    const host = u.hostname.replace(/^www\./, "").toLowerCase();
+    if (!PER_ACCOUNT.test(host)) return host;
+    return `${host}/${u.pathname.split("/").filter(Boolean).slice(0, host === "reddit.com" ? 4 : host === "t.me" && u.pathname.startsWith("/s/") ? 2 : 1).join("/").toLowerCase()}`;
+  } catch {
+    return s.title.toLowerCase();
+  }
+}
+
+const KIND_TRUST: HuntSourceKind[] = ["oficial", "banco", "telegram", "foro", "redes", "web", "sitio-cupones"];
+
+/** Mismo código: de la misma tienda o sin tienda conocida. */
+const storeKey = (s?: string) => (s ? foldText(s).replace(/[^a-z0-9]/g, "") : "");
+
+/**
+ * Junta los candidatos por código (y tienda) y calcula estado y confianza al día de `today`.
+ * Orden: vigentes primero, después por puntaje.
+ */
+export function mergeHunt(candidates: HuntCandidate[], today: string): HuntCoupon[] {
+  const groups = new Map<string, HuntCandidate[]>();
+  for (const c of candidates) {
+    // Si el mismo código ya está con una tienda, el que viene sin tienda se suma a ese grupo.
+    const withStore = [...groups.keys()].find((k) => k.startsWith(`${c.code}|`) && (!storeKey(c.store) || k === `${c.code}|${storeKey(c.store)}`));
+    const key = withStore ?? `${c.code}|${storeKey(c.store)}`;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  // Un grupo "sin tienda" se une al único grupo con tienda del mismo código.
+  for (const [k, list] of groups) {
+    if (!k.endsWith("|")) continue;
+    const others = [...groups.keys()].filter((o) => o !== k && o.startsWith(k));
+    if (others.length === 1) {
+      groups.set(others[0]!, [...groups.get(others[0]!)!, ...list]);
+      groups.delete(k);
+    }
+  }
+  return [...groups.values()].map((list) => scoreGroup(list, today)).sort((a, b) => rank(a) - rank(b) || b.score - a.score);
+}
+
+const rank = (c: HuntCoupon) => (c.status === "vigente" ? 0 : c.status === "dudoso" ? 1 : 2);
+const pick = <T>(list: HuntCandidate[], f: (c: HuntCandidate) => T | undefined) => list.map(f).find((x) => x !== undefined && x !== "");
+
+function scoreGroup(list: HuntCandidate[], today: string): HuntCoupon {
+  // Fuentes únicas (la más reciente de cada sitio).
+  const byKey = new Map<string, HuntSource>();
+  for (const c of list) {
+    const k = sourceKey(c.source);
+    const prev = byKey.get(k);
+    if (!prev) {
+      byKey.set(k, c.source);
+      continue;
+    }
+    // Misma fuente vista desde dos frentes: se queda la fecha más nueva, el reporte (funciona/no) y el tipo más confiable.
+    byKey.set(k, {
+      ...((c.source.date ?? "") > (prev.date ?? "") ? c.source : prev),
+      kind: KIND_TRUST.indexOf(c.source.kind) < KIND_TRUST.indexOf(prev.kind) ? c.source.kind : prev.kind,
+      works: prev.works ?? c.source.works,
+      quote: prev.quote ?? c.source.quote,
+    });
+  }
+  const sources = [...byKey.values()].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  const reasons: string[] = [];
+  let score = 0;
+
+  const kinds = new Set(sources.map((s) => s.kind));
+  const independent = sources.length;
+  score += Math.min(independent, 4) * 2;
+  if (independent > 1) reasons.push(`aparece en ${independent} fuentes`);
+  if (kinds.has("oficial")) {
+    score += 3;
+    reasons.push("lo publica la tienda");
+  }
+  if (kinds.has("banco")) score += 2;
+  if (kinds.has("telegram")) score += 1;
+  if (kinds.size === 1 && kinds.has("sitio-cupones")) {
+    score -= 2;
+    reasons.push("solo en sitios de cupones (suelen tener códigos viejos)");
+  }
+
+  const lastSeen = sources.map((s) => s.date).find(Boolean);
+  if (lastSeen) {
+    const age = daysBetween(lastSeen, today);
+    if (age <= 3) score += 4;
+    else if (age <= 10) score += 2;
+    else if (age <= 30) score += 1;
+    else if (age > 60) score -= 3;
+    reasons.push(age <= 0 ? "visto hoy" : age === 1 ? "visto ayer" : `visto hace ${age} días`);
+  } else {
+    score -= 1;
+    reasons.push("sin fecha de publicación");
+  }
+
+  const yes = sources.filter((s) => s.works === true);
+  const no = sources.filter((s) => s.works === false);
+  score += Math.min(yes.length, 3) * 3 - no.length * 4;
+  if (yes.length) reasons.push(yes.length === 1 ? "alguien confirmó que funcionó" : `${yes.length} confirman que funcionó`);
+  if (no.length) reasons.push(no.length === 1 ? "alguien dijo que ya no funciona" : `${no.length} dicen que ya no funciona`);
+
+  const validUntil = list
+    .map((c) => c.validUntil)
+    .filter((d): d is string => !!d)
+    .sort()
+    .at(-1);
+  // El último reporte (por fecha) dice que no funciona, y es más nuevo que cualquier confirmación.
+  const newestReport = sources.find((s) => s.works !== null);
+  let status: HuntStatus;
+  if (validUntil && validUntil < today) {
+    status = "vencido";
+    reasons.unshift(`venció el ${validUntil}`);
+  } else if (newestReport?.works === false && no.length >= yes.length) {
+    status = "vencido";
+  } else {
+    if (validUntil) {
+      score += 2;
+      reasons.push(`vigente hasta el ${validUntil}`);
+    }
+    status = score >= 4 ? "vigente" : "dudoso";
+  }
+  const confidence: HuntConfidence = status === "vencido" ? "baja" : score >= 9 ? "alta" : score >= 4 ? "media" : "baja";
+  const best = list.find((c) => c.source.kind === "oficial") ?? list[0]!;
+  return {
+    code: best.code,
+    store: pick(list, (c) => c.store),
+    benefit: best.benefit ?? pick(list, (c) => c.benefit),
+    conditions: best.conditions ?? pick(list, (c) => c.conditions),
+    minPurchase: best.minPurchase ?? pick(list, (c) => c.minPurchase),
+    validUntil,
+    sources: sources.slice(0, 8),
+    lastSeen,
+    status,
+    confidence,
+    score,
+    reasons,
+  };
+}

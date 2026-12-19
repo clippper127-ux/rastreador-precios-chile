@@ -148,6 +148,13 @@
       "when": 1796759912898,
       "tag": "0020_deal_post_image_read",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797716954238,
+      "tag": "0021_coupon_hunts",
+      "breakpoints": true
     }
   ]
 }

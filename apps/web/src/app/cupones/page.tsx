@@ -3,6 +3,7 @@ import { Ban, CalendarClock, ExternalLink, MessagesSquare, RotateCcw, Search, Ti
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
+import { CouponTabs } from "@/components/coupon-tabs";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +38,7 @@ export default async function CuponesPage({ searchParams }: { searchParams: Prom
         title="Cupones"
         description="Códigos de descuento que aparecieron en tus canales y grupos del Radar en los últimos 14 días. Revisa las condiciones en el mensaje original: muchos duran solo un día."
       />
+      <CouponTabs current="radar" />
 
       <form action="/cupones" className="flex gap-2" role="search">
         {tienda && <input type="hidden" name="tienda" value={tienda} />}

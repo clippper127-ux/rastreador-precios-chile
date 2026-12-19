@@ -4,6 +4,7 @@ import { notifyDealMatches, pollPublicChannels, radarWanted, scoreHotPosts } fro
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
+import { processCouponHunts } from "./coupon-hunt-telegram";
 import { env } from "./env";
 import { photoDownloader, pollReaderAccount, readerConfig } from "./telegram-reader";
 
@@ -27,6 +28,7 @@ async function main() {
     let hot = 0;
     let images = { read: 0, offers: 0 };
     let notified: number | undefined;
+    let huntsDone = false;
     if (cfg) {
       try {
         // Se avisa con la cuenta aún conectada, para poder mandar la foto de cada oferta.
@@ -38,6 +40,9 @@ async function main() {
           });
           hot = await scoreHotPosts(db);
           notified = await notifyDealMatches(db, env.appUrl, transport, { photoFor: photoDownloader(client) });
+          // Buscador de cupones (Cupones → Buscador): parte de Telegram con la cuenta ya conectada.
+          await processCouponHunts(db, client).catch((err: Error) => console.error("Buscador de cupones:", err.message));
+          huntsDone = true;
         });
       } catch (err) {
         console.error("Cuenta dedicada de Telegram:", (err as Error).message);
@@ -48,6 +53,8 @@ async function main() {
       console.error("Resúmenes:", err.message);
       return { summarized: 0, sent: 0 };
     });
+    // Sin cuenta dedicada (o falló): igual se hace la parte de internet pendiente; la de Telegram se salta.
+    if (!huntsDone) await processCouponHunts(db, undefined).catch((err: Error) => console.error("Buscador de cupones:", err.message));
     if (notified === undefined) {
       hot = await scoreHotPosts(db);
       notified = await notifyDealMatches(db, env.appUrl, transport);

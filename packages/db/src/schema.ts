@@ -568,3 +568,33 @@ export const aiKeys = pgTable(
   },
   (t) => [uniqueIndex("ai_keys_user_provider_uq").on(t.userId, t.provider)],
 );
+
+// ─── Buscador profundo de cupones ────────────────────────────────────────────
+
+/**
+ * Una búsqueda de cupones pedida desde la web. La parte de internet la hace la web al tiro (o el radar, si la
+ * web no tiene una IA que busque); la de Telegram la hace el radar con la cuenta dedicada (tarda unos minutos).
+ * Se guardan los candidatos sin juntar: la confianza se calcula al mostrarlos, con la fecha de ese día.
+ */
+export const couponHunts = pgTable(
+  "coupon_hunts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull(),
+    /** Tienda buscada ("" = todas). */
+    store: text("store").notNull().default(""),
+    /** Producto o categoría (opcional). */
+    extra: text("extra"),
+    /** pending | running | done | error | skipped */
+    webStatus: text("web_status").notNull().default("pending"),
+    telegramStatus: text("telegram_status").notNull().default("pending"),
+    webStartedAt: ts("web_started_at"),
+    /** HuntCandidate[] (ver @rastreador/core coupon-hunt). */
+    candidates: jsonb("candidates").notNull().default(sql`'[]'::jsonb`),
+    /** Pasos para mostrar: [{at, text}]. */
+    log: jsonb("log").notNull().default(sql`'[]'::jsonb`),
+    createdAt: createdAt(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [index("coupon_hunts_user_idx").on(t.userId, t.createdAt.desc())],
+);

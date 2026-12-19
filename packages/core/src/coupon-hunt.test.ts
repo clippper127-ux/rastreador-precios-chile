@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import { HUNT_ANGLES, chileToday, huntPrompt, huntTarget, mergeHunt, normalizeCode, parseHuntAnswer, type HuntCandidate } from "./coupon-hunt";
+
+const TODAY = "2026-12-19";
+
+describe("normalizeCode", () => {
+  it("acepta códigos y limpia comillas", () => {
+    expect(normalizeCode(' "navidad15" ')).toBe("NAVIDAD15");
+    expect(normalizeCode("ENVIO-GRATIS")).toBe("ENVIO-GRATIS");
+  });
+  it("rechaza lo que no es un código", () => {
+    expect(normalizeCode("CUPON")).toBeUndefined();
+    expect(normalizeCode("12345")).toBeUndefined();
+    expect(normalizeCode("XXXXX")).toBeUndefined();
+    expect(normalizeCode("dos palabras")).toBeUndefined();
+    expect(normalizeCode(null)).toBeUndefined();
+  });
+});
+
+describe("parseHuntAnswer", () => {
+  const answer = {
+    cupones: [
+      { codigo: "PARIS10", tienda: "Paris", beneficio: "10% off", cita: "Usa el código PARIS10 en paris.cl", publicado: "2026-12-17", url: "https://paris.cl/bases", funciona: null },
+      // inventado: el código no aparece en la cita
+      { codigo: "FALSO99", tienda: "Paris", cita: "Descuentos en Paris", publicado: "2026-12-18" },
+      // fecha futura: se ignora la fecha
+      { codigo: "NAVI20", cita: "código navi20 para navidad", publicado: "2027-01-01", funciona: true },
+    ],
+  };
+  it("solo acepta códigos que aparecen en la cita", () => {
+    const r = parseHuntAnswer(answer, "oficial", TODAY, { defaultStore: "Paris" });
+    expect(r.map((c) => c.code)).toEqual(["PARIS10", "NAVI20"]);
+    expect(r[1]!.source.date).toBeUndefined();
+    expect(r[1]!.store).toBe("Paris");
+    expect(r[1]!.source.works).toBe(true);
+  });
+  it("acepta el código si está en el texto de una página que la IA abrió", () => {
+    const r = parseHuntAnswer({ cupones: [{ codigo: "FALSO99", cita: "" }] }, "web", TODAY, { pages: [{ url: "https://x.cl", content: "cupón FALSO99 válido" }] });
+    expect(r).toHaveLength(1);
+  });
+  it("tolera respuestas sin la forma esperada", () => {
+    expect(parseHuntAnswer(null, "web", TODAY)).toEqual([]);
+    expect(parseHuntAnswer({ cupones: "nada" }, "web", TODAY)).toEqual([]);
+  });
+});
+
+const cand = (code: string, over: Partial<HuntCandidate["source"]> = {}, extra: Partial<HuntCandidate> = {}): HuntCandidate => ({
+  code,
+  store: "Paris",
+  ...extra,
+  source: { kind: "web", title: "sitio", works: null, ...over },
+});
+
+describe("mergeHunt", () => {
+  it("junta el mismo código de varias fuentes y le sube la confianza", () => {
+    const r = mergeHunt(
+      [
+        cand("PARIS10", { kind: "oficial", title: "Paris", url: "https://paris.cl/a", date: "2026-12-18" }),
+        cand("PARIS10", { kind: "foro", title: "Reddit", url: "https://reddit.com/r/chile/1", date: "2026-12-19", works: true }),
+        cand("PARIS10", { kind: "redes", title: "Instagram", url: "https://instagram.com/p/1", date: "2026-12-16" }, { store: undefined }),
+      ],
+      TODAY,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]!.sources).toHaveLength(3);
+    expect(r[0]!.status).toBe("vigente");
+    expect(r[0]!.confidence).toBe("alta");
+    expect(r[0]!.lastSeen).toBe("2026-12-19");
+  });
+
+  it("marca vencido lo que ya venció o lo que la gente dice que no funciona", () => {
+    const r = mergeHunt(
+      [
+        cand("VIEJO5", { date: "2026-12-10" }, { validUntil: "2026-12-15" }),
+        cand("MUERTO", { title: "a", date: "2026-12-10", works: true }),
+        cand("MUERTO", { title: "b", url: "https://b.cl", date: "2026-12-18", works: false }),
+        cand("BUENO", { kind: "oficial", date: "2026-12-19" }, { validUntil: "2026-12-31" }),
+      ],
+      TODAY,
+    );
+    const by = Object.fromEntries(r.map((c) => [c.code, c]));
+    expect(by.VIEJO5!.status).toBe("vencido");
+    expect(by.MUERTO!.status).toBe("vencido");
+    expect(by.BUENO!.status).toBe("vigente");
+    expect(r[0]!.code).toBe("BUENO");
+  });
+
+  it("desconfía de lo que solo aparece en sitios de cupones sin fecha", () => {
+    const [c] = mergeHunt([cand("CUPONSITE", { kind: "sitio-cupones" })], TODAY);
+    expect(c!.status).toBe("dudoso");
+    expect(c!.confidence).toBe("baja");
+  });
+
+  it("no junta el mismo código de tiendas distintas", () => {
+    const r = mergeHunt([cand("ENVIOGRATIS", {}, { store: "Paris" }), cand("ENVIOGRATIS", {}, { store: "Ripley" })], TODAY);
+    expect(r).toHaveLength(2);
+  });
+});
+
+describe("prompts", () => {
+  it("cada frente nombra la tienda y pide JSON", () => {
+    const t = huntTarget("Paris", "zapatillas");
+    for (const a of HUNT_ANGLES) {
+      const p = huntPrompt(a, t, TODAY);
+      expect(p).toContain('"Paris"');
+      expect(p).toContain("zapatillas");
+      expect(p).toContain('"cupones"');
+    }
+  });
+  it("fecha de Chile", () => {
+    expect(chileToday(new Date("2026-12-19T02:00:00Z"))).toBe("2026-12-18");
+  });
+});
+
+describe("kindFromUrl", () => {
+  it("reconoce foros, redes y Telegram por el link", async () => {
+    const { kindFromUrl } = await import("./coupon-hunt");
+    expect(kindFromUrl("https://www.reddit.com/r/chile/x", "oficial")).toBe("foro");
+    expect(kindFromUrl("https://www.instagram.com/p/1", "web")).toBe("redes");
+    expect(kindFromUrl("https://t.me/s/ofertas/12", "web")).toBe("telegram");
+    expect(kindFromUrl("https://www.paris.cl/bases", "oficial")).toBe("oficial");
+    expect(kindFromUrl(undefined, "banco")).toBe("banco");
+  });
+});
+
+describe("fuentes repetidas", () => {
+  it("el mismo link visto desde varios frentes cuenta una vez", () => {
+    const [c] = mergeHunt(
+      [
+        cand("PARIS15", { kind: "oficial", url: "https://www.paris.cl/bases", date: "2026-12-18" }),
+        cand("PARIS15", { kind: "foro", url: "https://paris.cl/bases", date: "2026-12-18" }),
+        cand("PARIS15", { kind: "telegram", url: "https://t.me/canal1/5", date: "2026-12-18" }),
+        cand("PARIS15", { kind: "telegram", url: "https://t.me/canal2/9", date: "2026-12-18" }),
+      ],
+      TODAY,
+    );
+    expect(c!.sources.map((s) => s.kind).sort()).toEqual(["oficial", "telegram", "telegram"]);
+  });
+  it("el dominio de la tienda es fuente oficial", () => {
+    const r = parseHuntAnswer({ cupones: [{ codigo: "PARIS15", cita: "PARIS15", url: "https://www.paris.cl/x" }] }, "foro", TODAY, { defaultStore: "Paris" });
+    expect(r[0]!.source.kind).toBe("oficial");
+  });
+});
