@@ -141,3 +141,64 @@ describe("fuentes repetidas", () => {
     expect(r[0]!.source.kind).toBe("oficial");
   });
 });
+
+describe("campañas con tarjetas y bancos", () => {
+  it("acepta campañas cuya cita nombra el banco y un beneficio", async () => {
+    const { parsePromoAnswer } = await import("./coupon-hunt");
+    const r = parsePromoAnswer(
+      {
+        campanas: [
+          { banco: "Banco Santander", tienda: "Paris", beneficio: "20% de descuento", cita: "20% dcto. pagando con tarjetas Santander en Paris", vence: "2026-12-24", url: "https://banco.santander.cl/beneficios/paris" },
+          // inventada: la cita no nombra al banco
+          { banco: "BCI", tienda: "Paris", beneficio: "30% off", cita: "30% en Paris este fin de semana" },
+          // sin número
+          { banco: "Mach", beneficio: "descuento", cita: "Descuento con Mach" },
+        ],
+      },
+      "banco",
+      TODAY,
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]!.bank).toBe("Santander");
+    expect(r[0]!.validUntil).toBe("2026-12-24");
+  });
+
+  it("junta la misma campaña de varias fuentes y calcula su vigencia", async () => {
+    const { mergePromos } = await import("./coupon-hunt");
+    const promo = (over: object) => ({
+      type: "campana" as const,
+      bank: "Santander",
+      store: "Paris",
+      benefit: "20% de descuento",
+      source: { kind: "banco" as const, title: "Santander", url: "https://banco.santander.cl/x", date: "2026-12-18", works: null },
+      ...over,
+    });
+    const r = mergePromos(
+      [
+        promo({ validUntil: "2026-12-24" }),
+        promo({ benefit: "20% dcto con tarjetas", source: { kind: "redes", title: "IG", url: "https://instagram.com/paris", date: "2026-12-19", works: null } }),
+        promo({ bank: "BCI", benefit: "6 cuotas sin interés", validFrom: "2026-12-26", source: { kind: "web", title: "x", works: null } }),
+        promo({ bank: "Tenpo", benefit: "10% cashback", validUntil: "2026-12-01", source: { kind: "web", title: "y", works: null } }),
+        cand("NOESPROMO"),
+      ],
+      TODAY,
+    );
+    expect(r.map((p) => `${p.bank}:${p.status}`)).toEqual(["Santander:vigente", "BCI:proxima", "Tenpo:vencida"]);
+    expect(r[0]!.sources).toHaveLength(2);
+  });
+
+  it("detecta campañas en mensajes del Radar sin IA", async () => {
+    const { extractBankPromos } = await import("./coupon-hunt");
+    expect(extractBankPromos("🔥 Paris: 25% dcto pagando con tarjeta CMR\nEnvío gratis")).toEqual([{ bank: "Banco Falabella / CMR", benefit: "🔥 Paris: 25% dcto pagando con tarjeta CMR" }]);
+    expect(extractBankPromos("Zapatillas a $19.990")).toEqual([]);
+  });
+
+  it("el frente de campañas pide las dos listas", () => {
+    const a = HUNT_ANGLES.find((x) => x.id === "beneficios")!;
+    const p = huntPrompt(a, huntTarget("Paris"), TODAY);
+    expect(p).toContain('"campanas"');
+    expect(p).toContain('"cupones"');
+    expect(p).toContain('}],"campanas":[{');
+    expect(p.trimEnd().endsWith("}]}")).toBe(true);
+  });
+});

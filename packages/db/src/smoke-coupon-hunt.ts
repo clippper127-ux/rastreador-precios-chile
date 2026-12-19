@@ -1,4 +1,4 @@
-import { chileToday, mergeHunt, type HuntCandidate, type LlmProvider } from "@rastreador/core";
+import { chileToday, mergeHunt, mergePromos, type HuntCandidate, type HuntItem, type LlmProvider } from "@rastreador/core";
 import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./client";
@@ -28,9 +28,12 @@ const fakeFetch = (async (_url: string, init: RequestInit) => {
         { codigo: "INVENTADO1", tienda: "Paris", cita: "descuentos en paris", publicado: today },
         { codigo: "RIPLEY10", tienda: "Ripley", cita: "RIPLEY10 en ripley", publicado: today },
       ];
+  const campanas = prompt.includes('"campanas"')
+    ? [{ banco: "Santander", tienda: "Paris", beneficio: "20% de descuento", cita: "20% pagando con tarjetas Santander en Paris", vence: "2099-12-31", publicado: today, url: "https://banco.santander.cl/beneficios" }]
+    : [];
   return new Response(
     JSON.stringify({
-      candidates: [{ content: { parts: [{ text: "```json\n" + JSON.stringify({ cupones }) + "\n```" }] }, groundingMetadata: { groundingChunks: [{ web: { uri: "https://x.test/a", title: "x.test" } }] } }],
+      candidates: [{ content: { parts: [{ text: "```json\n" + JSON.stringify({ cupones, campanas }) + "\n```" }] }, groundingMetadata: { groundingChunks: [{ web: { uri: "https://x.test/a", title: "x.test" } }] } }],
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -40,6 +43,7 @@ try {
   // Mensaje del Radar con un cupón de Paris.
   const [ch] = await db.insert(schema.dealChannels).values({ id: "c:smoke_cupones", kind: "channel", handle: "smoke_cupones", title: "Canal de prueba" }).onConflictDoNothing().returning();
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 77, postedAt: new Date(), text: "Paris: cupón PARISVIP20 para 20% en zapatillas" }).onConflictDoNothing();
+  await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 78, postedAt: new Date(), text: "Paris: 25% dcto pagando con tarjeta CMR este finde" }).onConflictDoNothing();
 
   const id = await createHunt(db, userId, "Paris");
   await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 30_000, providers: [gemini], fetchImpl: fakeFetch });
@@ -51,6 +55,10 @@ try {
     "cupones:",
     merged.map((c) => `${c.code} ${c.status}/${c.confidence} fuentes=${c.sources.length}`),
   );
+  const promos = mergePromos(hunt!.candidates as HuntItem[], today);
+  console.log("campañas:", promos.map((p) => `${p.bank} ${p.benefit} ${p.status}/${p.confidence} fuentes=${p.sources.length}`));
+  if (!promos.some((p) => p.bank === "Santander" && p.status === "vigente")) throw new Error("falta la campaña de Santander");
+  if (!promos.some((p) => p.bank === "Banco Falabella / CMR")) throw new Error("falta la campaña del Radar");
   const codes = merged.map((c) => c.code);
   if (codes.includes("INVENTADO1") || codes.includes("RIPLEY10")) throw new Error("entró un código inventado o de otra tienda");
   if (!codes.includes("PARIS15") || !codes.includes("PARISVIP20")) throw new Error("faltan códigos");

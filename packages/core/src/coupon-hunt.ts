@@ -73,6 +73,8 @@ export interface HuntAngle {
   label: string;
   /** Qué y dónde buscar (va dentro del prompt). */
   where: (target: string) => string;
+  /** También pide campañas con tarjetas y bancos (descuentos sin código). */
+  promos?: boolean;
 }
 
 /** Frentes de búsqueda: cada uno es una consulta con búsqueda en internet. */
@@ -80,6 +82,7 @@ export const HUNT_ANGLES: HuntAngle[] = [
   {
     id: "oficial",
     kind: "oficial",
+    promos: true,
     label: "Sitio oficial y app",
     where: (t) =>
       `el sitio web oficial de ${t} en Chile: banners, página de promociones o "cupones", bases legales y términos y condiciones de promociones (ahí aparecen los códigos con su vigencia), correos de newsletter publicados y la app.`,
@@ -101,9 +104,18 @@ export const HUNT_ANGLES: HuntAngle[] = [
   {
     id: "bancos",
     kind: "banco",
+    promos: true,
     label: "Bancos, billeteras y apps",
     where: (t) =>
       `códigos de descuento para ${t} entregados por bancos, tarjetas, billeteras y medios de pago de Chile (Mach, Tenpo, Mercado Pago, BancoEstado, Santander, Banco de Chile, CMR, Ripley, Lider BCI, Copec Pay, etc.), programas de beneficios (Club La Tercera, Clan El Mercurio, cajas de compensación) y apps de delivery.`,
+  },
+  {
+    id: "beneficios",
+    kind: "banco",
+    label: "Campañas de bancos y tarjetas",
+    promos: true,
+    where: (t) =>
+      `las páginas de beneficios y descuentos de los bancos y tarjetas de Chile (Santander, Banco de Chile, BancoEstado, BCI, Scotiabank, Itaú, Security, Falabella/CMR, Ripley, Lider BCI, Cencosud Scotiabank, Tenpo, Mach, Mercado Pago, Copec Pay) con campañas vigentes en ${t}: porcentaje de descuento, días de la semana, cuotas sin interés, tope de descuento y vigencia.`,
   },
   {
     id: "telegram",
@@ -138,8 +150,23 @@ export function huntTarget(store: string, extra?: string): string {
 
 const JSON_SHAPE = `{"cupones":[{"codigo":"TEXTO EXACTO A ESCRIBIR EN LA CAJA","tienda":"","beneficio":"ej: 15% de descuento / $10.000 off","condiciones":"categorías, medio de pago, primera compra, tope...","compra_minima":número o null,"vence":"AAAA-MM-DD" o null,"publicado":"AAAA-MM-DD" o null,"fuente":"nombre del sitio, cuenta o foro","url":"link de la publicación","cita":"frase textual de la fuente donde aparece el código","funciona":true si alguien confirma que funcionó, false si dicen que ya no, null si no se sabe}]}`;
 
+const PROMO_SHAPE = `"campanas":[{"banco":"banco, tarjeta o medio de pago","tarjeta":"ej: Visa Signature, crédito, débito, o null","tienda":"","beneficio":"ej: 20% de descuento / 6 cuotas sin interés / $15.000 de descuento","condiciones":"días, tope de descuento, compra mínima, categorías, online o tienda física","desde":"AAAA-MM-DD" o null,"vence":"AAAA-MM-DD" o null,"publicado":"AAAA-MM-DD" o null,"fuente":"nombre del sitio","url":"link","cita":"frase textual de la fuente que nombra el banco o tarjeta y el beneficio"}]`;
+
 /** Prompt de un frente de búsqueda. */
 export function huntPrompt(angle: HuntAngle, target: string, today: string): string {
+  if (angle.promos) {
+    return [
+      `Hoy es ${today} (Chile). Eres un buscador de cupones y de campañas de descuento con tarjetas y bancos para compras en Chile.`,
+      `Busca en internet, a fondo y con varias búsquedas distintas, para ${target}: (a) códigos de descuento y (b) campañas con tarjetas, bancos o medios de pago (descuentos por pagar con cierta tarjeta, días con descuento, cuotas sin interés, cashback).`,
+      `Dónde buscar: ${angle.where(target)}`,
+      "Reglas:",
+      "- Solo lo que leíste en una fuente. NUNCA inventes códigos, porcentajes ni fechas. Si no encuentras nada, responde listas vacías.",
+      "- Campañas: solo las vigentes hoy o que empiezan en los próximos 14 días. Indica la vigencia exacta si la fuente la dice.",
+      '- "cita" debe contener el código (cupones) o el nombre del banco/tarjeta y el beneficio (campañas), tal como aparece en la fuente.',
+      "- Hasta 15 cupones y 15 campañas, los más recientes primero.",
+      `Responde SOLO con JSON (sin texto antes ni después), con esta forma: ${JSON_SHAPE.slice(0, -1)},${PROMO_SHAPE}}`,
+    ].join("\n");
+  }
   return [
     `Hoy es ${today} (Chile). Eres un buscador de cupones de descuento para compras en Chile.`,
     `Busca en internet, a fondo y con varias búsquedas distintas (en español, con palabras como "cupón", "código de descuento", "código promocional", "descuento", el mes y el año), cupones o códigos de descuento para ${target}.`,
@@ -296,9 +323,9 @@ const storeKey = (s?: string) => (s ? foldText(s).replace(/[^a-z0-9]/g, "") : ""
  * Junta los candidatos por código (y tienda) y calcula estado y confianza al día de `today`.
  * Orden: vigentes primero, después por puntaje.
  */
-export function mergeHunt(candidates: HuntCandidate[], today: string): HuntCoupon[] {
+export function mergeHunt(items: HuntItem[], today: string): HuntCoupon[] {
   const groups = new Map<string, HuntCandidate[]>();
-  for (const c of candidates) {
+  for (const c of items.filter((x): x is HuntCandidate => !isPromo(x))) {
     // Si el mismo código ya está con una tienda, el que viene sin tienda se suma a ese grupo.
     const withStore = [...groups.keys()].find((k) => k.startsWith(`${c.code}|`) && (!storeKey(c.store) || k === `${c.code}|${storeKey(c.store)}`));
     const key = withStore ?? `${c.code}|${storeKey(c.store)}`;
@@ -408,6 +435,204 @@ function scoreGroup(list: HuntCandidate[], today: string): HuntCoupon {
     lastSeen,
     status,
     confidence,
+    score,
+    reasons,
+  };
+}
+
+
+// ─── Campañas con tarjetas y bancos (descuentos sin código) ──────────────────
+
+export interface HuntPromoCandidate {
+  type: "campana";
+  bank: string;
+  card?: string;
+  store?: string;
+  benefit: string;
+  conditions?: string;
+  validFrom?: string;
+  validUntil?: string;
+  source: HuntSource;
+}
+
+/** Lo que se guarda de una búsqueda: códigos y campañas. */
+export type HuntItem = HuntCandidate | HuntPromoCandidate;
+
+export const isPromo = (x: HuntItem): x is HuntPromoCandidate => (x as HuntPromoCandidate).type === "campana";
+
+export type PromoStatus = "vigente" | "proxima" | "vencida" | "dudosa";
+
+export interface HuntPromo {
+  bank: string;
+  card?: string;
+  store?: string;
+  benefit: string;
+  conditions?: string;
+  validFrom?: string;
+  validUntil?: string;
+  sources: HuntSource[];
+  lastSeen?: string;
+  status: PromoStatus;
+  confidence: HuntConfidence;
+  score: number;
+  reasons: string[];
+}
+
+/** Bancos, tarjetas y medios de pago de Chile (nombre visible → variantes sin tildes). */
+const BANKS: [string, RegExp][] = [
+  ["Santander", /santander/],
+  ["Banco de Chile", /banco de chile|bancochile|banco edwards|\bedwards\b/],
+  ["BancoEstado", /banco ?estado|cuenta rut/],
+  ["BCI", /\bbci\b/],
+  ["Scotiabank", /scotia/],
+  ["Itaú", /\bitau\b/],
+  ["Security", /banco security|\bsecurity\b/],
+  ["Banco Falabella / CMR", /\bcmr\b|banco falabella/],
+  ["Banco Ripley", /banco ripley|tarjeta ripley|ripley mastercard/],
+  ["Lider BCI", /lider bci|tarjeta lider/],
+  ["Cencosud", /cencosud/],
+  ["Tenpo", /tenpo/],
+  ["Mach", /\bmach\b/],
+  ["Mercado Pago", /mercado ?pago/],
+  ["Copec Pay", /copec pay/],
+  ["BICE", /\bbice\b/],
+  ["Banco Consorcio", /consorcio/],
+  ["Coopeuch", /coopeuch/],
+  ["Prex", /\bprex\b/],
+  ["Visa", /\bvisa\b/],
+  ["Mastercard", /mastercard/],
+  ["American Express", /american express|\bamex\b/],
+];
+
+/** Nombre normalizado del banco o tarjeta (o el texto tal cual si no se conoce). */
+export function bankName(raw: string): string {
+  const f = foldText(raw);
+  return BANKS.find(([, re]) => re.test(f))?.[0] ?? raw.trim();
+}
+
+/** Respuesta de la IA → campañas válidas (la cita debe nombrar el banco y traer un beneficio con número). */
+export function parsePromoAnswer(json: unknown, kind: HuntSourceKind, today: string, opts: { defaultStore?: string } = {}): HuntPromoCandidate[] {
+  const list = (json as { campanas?: unknown })?.campanas;
+  if (!Array.isArray(list)) return [];
+  const out: HuntPromoCandidate[] = [];
+  for (const item of list.slice(0, 30)) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    const bankRaw = str(r.banco, 50);
+    const benefit = str(r.beneficio, 140);
+    const quote = str(r.cita, 300);
+    if (!bankRaw || !benefit || !quote) continue;
+    const bank = bankName(bankRaw);
+    const fq = foldText(quote);
+    // La cita debe nombrar el banco/tarjeta (cualquiera de sus variantes) y traer un número (%, $, cuotas).
+    const known = BANKS.find(([n]) => n === bank)?.[1];
+    if (!(known ? known.test(fq) : fq.includes(foldText(bankRaw)))) continue;
+    if (!/\d/.test(quote)) continue;
+    const url = httpUrl(r.url);
+    const store = str(r.tienda, 40) ?? opts.defaultStore;
+    const published = isoDate(r.publicado);
+    out.push({
+      type: "campana",
+      bank,
+      card: str(r.tarjeta, 50),
+      store: store || undefined,
+      benefit,
+      conditions: str(r.condiciones, 240),
+      validFrom: isoDate(r.desde),
+      validUntil: isoDate(r.vence),
+      source: {
+        kind: kindFromUrl(url, kind),
+        title: str(r.fuente, 60) ?? hostOf(url) ?? HUNT_KIND_LABEL[kind],
+        url,
+        date: published && published <= today ? published : undefined,
+        quote,
+        works: null,
+      },
+    });
+  }
+  return out;
+}
+
+/** Campañas en un mensaje de ofertas (sin IA): líneas que nombran un banco/tarjeta y un beneficio. */
+export function extractBankPromos(text: string): { bank: string; benefit: string }[] {
+  const out = new Map<string, { bank: string; benefit: string }>();
+  for (const line of text.replace(/https?:\/\/\S+/g, " ").split(/\n+/)) {
+    const f = foldText(line);
+    if (!/\d{1,2}\s?%|cuotas? sin inter|\$\s?\d/.test(f)) continue;
+    if (!/(tarjeta|banco|pagando|paga con|con tu|cuotas|dcto|descuento|cashback)/.test(f) && !/\b(cmr|mach|tenpo)\b/.test(f)) continue;
+    const hit = BANKS.find(([, re]) => re.test(f));
+    if (!hit) continue;
+    const benefit = line.replace(/[*_~`]/g, "").replace(/\s+/g, " ").trim().slice(0, 140);
+    if (!out.has(hit[0])) out.set(hit[0], { bank: hit[0], benefit });
+  }
+  return [...out.values()];
+}
+
+/** Números del beneficio ("20%", "6 cuotas") para saber si dos campañas son la misma. */
+const benefitKey = (b: string) =>
+  (foldText(b).match(/\d+(?:[.,]\d+)?\s?(?:%|cuotas?)/g) ?? [])
+    .map((x) => x.replace(/\s/g, ""))
+    .sort()
+    .join("+");
+
+/** Junta campañas repetidas (mismo banco, tienda y números del beneficio) y calcula su estado al día. */
+export function mergePromos(items: HuntItem[], today: string): HuntPromo[] {
+  const groups = new Map<string, HuntPromoCandidate[]>();
+  for (const p of items.filter(isPromo)) {
+    const key = `${foldText(p.bank)}|${storeKey(p.store)}|${benefitKey(p.benefit) || foldText(p.benefit).slice(0, 30)}`;
+    groups.set(key, [...(groups.get(key) ?? []), p]);
+  }
+  const rankP = (p: HuntPromo) => ({ vigente: 0, proxima: 1, dudosa: 2, vencida: 3 })[p.status];
+  return [...groups.values()].map((g) => scorePromo(g, today)).sort((a, b) => rankP(a) - rankP(b) || b.score - a.score);
+}
+
+function scorePromo(list: HuntPromoCandidate[], today: string): HuntPromo {
+  const byKey = new Map<string, HuntSource>();
+  for (const p of list) {
+    const k = sourceKey(p.source);
+    const prev = byKey.get(k);
+    if (!prev || (p.source.date ?? "") > (prev.date ?? "")) byKey.set(k, p.source);
+  }
+  const sources = [...byKey.values()].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+  const reasons: string[] = [];
+  let score = Math.min(sources.length, 4) * 2;
+  if (sources.length > 1) reasons.push(`aparece en ${sources.length} fuentes`);
+  if (sources.some((s) => s.kind === "oficial" || s.kind === "banco")) {
+    score += 3;
+    reasons.push("lo publica la tienda o el banco");
+  }
+  const lastSeen = sources.map((s) => s.date).find(Boolean);
+  if (lastSeen) {
+    const age = daysBetween(lastSeen, today);
+    score += age <= 7 ? 3 : age <= 30 ? 1 : age > 60 ? -3 : 0;
+    reasons.push(age <= 0 ? "visto hoy" : age === 1 ? "visto ayer" : `visto hace ${age} días`);
+  }
+  const validFrom = list.map((p) => p.validFrom).filter((d): d is string => !!d).sort()[0];
+  const validUntil = list
+    .map((p) => p.validUntil)
+    .filter((d): d is string => !!d)
+    .sort()
+    .at(-1);
+  let status: PromoStatus;
+  if (validUntil && validUntil < today) status = "vencida";
+  else if (validFrom && validFrom > today) status = "proxima";
+  else {
+    if (validUntil) score += 3;
+    status = score >= 5 ? "vigente" : "dudosa";
+  }
+  const best = list.find((p) => p.source.kind === "oficial" || p.source.kind === "banco") ?? list[0]!;
+  return {
+    bank: best.bank,
+    card: best.card ?? list.map((p) => p.card).find(Boolean),
+    store: best.store ?? list.map((p) => p.store).find(Boolean),
+    benefit: best.benefit,
+    conditions: best.conditions ?? list.map((p) => p.conditions).find(Boolean),
+    validFrom,
+    validUntil,
+    sources: sources.slice(0, 6),
+    lastSeen,
+    status,
+    confidence: status === "vencida" ? "baja" : score >= 9 ? "alta" : score >= 5 ? "media" : "baja",
     score,
     reasons,
   };

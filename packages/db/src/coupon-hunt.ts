@@ -5,17 +5,22 @@ import {
   chileToday,
   couponLooksDead,
   detectStore,
+  extractBankPromos,
   extractCoupons,
   extractJson,
   foldText,
+  isPromo,
   huntPrompt,
   huntTarget,
   llmProviders,
   mergeHunt,
   parseHuntAnswer,
+  parsePromoAnswer,
   verifyPrompt,
   webSearchProviders,
   type HuntCandidate,
+  type HuntItem,
+  type HuntPromoCandidate,
   type HuntSourceKind,
   type LlmProvider,
 } from "@rastreador/core";
@@ -80,7 +85,7 @@ export async function listHunts(db: Database, userId: string, limit = 10) {
 }
 
 /** Suma candidatos y una línea al registro, sin pisar lo que otra parte esté agregando a la vez. */
-async function append(db: Database, id: string, candidates: HuntCandidate[], text?: string, set: Partial<typeof schema.couponHunts.$inferInsert> = {}) {
+async function append(db: Database, id: string, candidates: HuntItem[], text?: string, set: Partial<typeof schema.couponHunts.$inferInsert> = {}) {
   const line: HuntLogLine[] = text ? [{ at: new Date().toISOString(), text: text.slice(0, 200) }] : [];
   await db
     .update(schema.couponHunts)
@@ -112,11 +117,11 @@ const lineWith = (text: string, code: string) =>
     .slice(0, 240);
 
 /** Cupones del Radar (todos los canales y grupos) que calzan con la tienda/búsqueda, últimos `days` días. */
-export async function searchRadar(db: Database, store: string, extra?: string, days = 30): Promise<HuntCandidate[]> {
+export async function searchRadar(db: Database, store: string, extra?: string, days = 30): Promise<HuntItem[]> {
   const since = new Date(Date.now() - days * 86_400_000);
   const terms = [store, extra].map((t) => t?.trim()).filter((t): t is string => !!t && t.length >= 2);
   const like = (col: AnyColumn) => (terms.length ? or(...terms.map((t) => sql`${col} ilike ${`%${t}%`}`)) : undefined);
-  const out: HuntCandidate[] = [];
+  const out: HuntItem[] = [];
 
   const coupons = await db
     .select({ c: schema.dealCoupons, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId, text: schema.dealPosts.text } })
@@ -169,11 +174,45 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
       });
     }
   }
+
+  // Campañas con tarjetas y bancos publicadas en los canales y grupos (últimos 14 días: duran poco).
+  const promoSince = new Date(Date.now() - Math.min(days, 14) * 86_400_000);
+  const promoPosts = await db
+    .select({ p: { externalId: schema.dealPosts.externalId, text: schema.dealPosts.text, postedAt: schema.dealPosts.postedAt, links: schema.dealPosts.links }, ch: schema.dealChannels })
+    .from(schema.dealPosts)
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealPosts.channelId))
+    .where(and(gte(schema.dealPosts.postedAt, promoSince), sql`${schema.dealPosts.text} ~* '(tarjeta|banco|cuotas|cashback|cmr|mach|tenpo)'`, like(schema.dealPosts.text)))
+    .orderBy(desc(schema.dealPosts.postedAt))
+    .limit(200);
+  for (const { p, ch } of promoPosts) out.push(...promosFrom(p.text, ch.title ?? ch.handle ?? "Telegram", linkOf(ch.handle, p.externalId), p.postedAt, store, p.links));
   return keepStore(out, store);
 }
 
+/** La tienda buscada, si el mensaje la nombra ("CMR" haría creer que es Falabella aunque diga "en Paris"). */
+function storeIn(text: string, store: string): string | undefined {
+  const want = foldText(store).trim();
+  return want.length >= 3 && foldText(text).includes(want) ? store : undefined;
+}
+
+function promosFrom(text: string, title: string, url: string | undefined, date: Date, store: string, links: string[] = []): HuntPromoCandidate[] {
+  return extractBankPromos(text).map((b) => ({
+    type: "campana" as const,
+    bank: b.bank,
+    store: storeIn(text, store) ?? detectStore(text, links) ?? (store || undefined),
+    benefit: anonymize(b.benefit),
+    source: { kind: "telegram" as HuntSourceKind, title: title.slice(0, 60), url, date: dateOf(date), quote: anonymize(b.benefit), works: null },
+  }));
+}
+
+function radarSummary(items: HuntItem[]): string {
+  const codes = new Set(items.filter((x): x is HuntCandidate => !isPromo(x)).map((c) => c.code)).size;
+  const promos = items.filter(isPromo).length;
+  if (!codes && !promos) return "nada en los últimos 30 días";
+  return `${[codes && `${codes} códigos`, promos && `${promos} campañas`].filter(Boolean).join(" y ")} en tus canales y grupos`;
+}
+
 /** Si se buscó una tienda, descarta los cupones que dicen ser de otra. */
-function keepStore(list: HuntCandidate[], store: string): HuntCandidate[] {
+function keepStore<T extends HuntItem>(list: T[], store: string): T[] {
   const want = foldText(store).replace(/[^a-z0-9]/g, "");
   if (!want) return list;
   return list.filter((c) => {
@@ -201,7 +240,7 @@ export async function runWebHunt(
   // El Radar primero: es instantáneo.
   if (!hunt.log || !(hunt.log as HuntLogLine[]).some((l) => l.text.startsWith("Radar:"))) {
     const radar = await searchRadar(db, hunt.store, hunt.extra ?? undefined).catch(() => []);
-    await append(db, id, radar, `Radar: ${radar.length ? `${new Set(radar.map((c) => c.code)).size} códigos en tus canales y grupos` : "nada en los últimos 30 días"}`);
+    await append(db, id, radar, `Radar: ${radarSummary(radar)}`);
   }
 
   const providers = opts.providers ?? (await huntProviders(db));
@@ -238,20 +277,24 @@ export async function runWebHunt(
       if (!answer) return append(db, id, [], `${angle.label}: ninguna IA respondió`);
       anyOk = true;
       let found: HuntCandidate[] = [];
+      let promos: HuntPromoCandidate[] = [];
       try {
-        found = keepStore(parseHuntAnswer(extractJson(answer.text), angle.kind, today, { pages: answer.sources, defaultStore: hunt.store }), hunt.store);
+        const json = extractJson(answer.text);
+        found = keepStore(parseHuntAnswer(json, angle.kind, today, { pages: answer.sources, defaultStore: hunt.store }), hunt.store);
+        if (angle.promos) promos = keepStore(parsePromoAnswer(json, angle.kind, today, { defaultStore: hunt.store }), hunt.store);
       } catch {
         /* la IA no devolvió JSON: cuenta como nada encontrado */
       }
       const p = answer.provider as LlmProvider & { keyId?: string };
       if (p.keyId) void markAiKey(db, p.keyId, null);
-      await append(db, id, found, `${angle.label}: ${found.length ? `${found.length} códigos` : "nada"} (${answer.provider.name}, ${answer.sources.length} páginas)`);
+      const what = [found.length && `${found.length} códigos`, promos.length && `${promos.length} campañas`].filter(Boolean).join(" y ") || "nada";
+      await append(db, id, [...found, ...promos], `${angle.label}: ${what} (${answer.provider.name}, ${answer.sources.length} páginas)`);
     }),
   );
 
   // Segunda vuelta: ¿siguen funcionando hoy? Solo los que no tienen confianza alta y no están vencidos.
   const fresh = await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id), columns: { candidates: true } });
-  const merged = mergeHunt((fresh?.candidates ?? []) as HuntCandidate[], today);
+  const merged = mergeHunt((fresh?.candidates ?? []) as HuntItem[], today);
   const toCheck = merged.filter((c) => c.status !== "vencido" && c.confidence !== "alta").slice(0, 8);
   if (anyOk && toCheck.length && remaining() > 15_000) {
     const answer = await askWebSearch(verifyPrompt(toCheck, today), {
@@ -328,8 +371,9 @@ const WORKED_RE = /(me\s+|nos\s+)?(funcion[oó]|sirvi[oó]|aplic[oó]|tom[oó]|p
 
 /** Convierte los mensajes de Telegram en candidatos y los suma a la búsqueda. */
 export async function finishTelegramHunt(db: Database, id: string, store: string, hits: TelegramHit[], note?: string): Promise<number> {
-  const out: HuntCandidate[] = [];
+  const out: HuntItem[] = [];
   for (const h of hits) {
+    out.push(...promosFrom(h.text, h.chatTitle, linkOf(h.handle ?? null, h.messageId), h.date, store));
     for (const k of extractCoupons(h.text)) {
       const replies = (h.replies ?? []).map((r) => foldText(r));
       const dead = couponLooksDead(h.text, k.code) || replies.some((r) => couponLooksDead(r, k.code) && !WORKED_RE.test(r));
@@ -351,7 +395,7 @@ export async function finishTelegramHunt(db: Database, id: string, store: string
     }
   }
   const kept = keepStore(out, store);
-  await append(db, id, kept, note ?? `Telegram (cuenta dedicada): ${kept.length ? `${new Set(kept.map((c) => c.code)).size} códigos en ${new Set(hits.map((h) => h.chatTitle)).size} chats` : "nada nuevo"}`, {
+  await append(db, id, kept, note ?? `Telegram (cuenta dedicada): ${kept.length ? `${kept.length} hallazgos (códigos y campañas) en ${new Set(hits.map((h) => h.chatTitle)).size} chats` : "nada nuevo"}`, {
     telegramStatus: "done",
   });
   return kept.length;

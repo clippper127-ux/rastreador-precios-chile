@@ -1,6 +1,6 @@
-import { chileToday, formatCLP, HUNT_KIND_LABEL, mergeHunt, type HuntCandidate, type HuntCoupon } from "@rastreador/core";
+import { chileToday, formatCLP, HUNT_KIND_LABEL, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
-import { CheckCircle2, CircleDashed, ExternalLink, History, Loader2, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, XCircle } from "lucide-react";
+import { CalendarRange, CheckCircle2, CircleDashed, CreditCard, ExternalLink, History, Loader2, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, XCircle } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
@@ -26,7 +26,7 @@ export default async function BuscarCuponesPage({ searchParams }: { searchParams
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Cupones"
-        description="El buscador profundo revisa internet (sitio de la tienda, redes sociales, foros, bancos, sitios de cupones), lo que ya leyó tu Radar y Telegram con la cuenta dedicada. Junta cada código con sus fuentes y te dice qué tan probable es que funcione hoy."
+        description="El buscador profundo revisa internet (sitio de la tienda, redes sociales, foros, bancos, sitios de cupones), lo que ya leyó tu Radar y Telegram con la cuenta dedicada. Encuentra códigos de descuento y campañas con tarjetas y bancos, con sus fuentes y qué tan probable es que funcionen hoy."
       />
       <CouponTabs current="buscar" />
       <CouponHuntForm defaultStore={hunt?.store ?? ""} />
@@ -62,6 +62,7 @@ export default async function BuscarCuponesPage({ searchParams }: { searchParams
 function HowItWorks() {
   const steps = [
     ["Internet", "Varias búsquedas a la vez con IA: sitio y bases legales de la tienda, Instagram, TikTok, Facebook, X, YouTube, Reddit y foros, bancos y billeteras, Telegram público y sitios de cupones."],
+    ["Tarjetas y bancos", "Campañas vigentes o que vienen: descuentos pagando con cierta tarjeta, días con descuento, cuotas sin interés y cashback, desde las páginas de beneficios de bancos y billeteras."],
     ["Revisión", "Una segunda vuelta busca cada código encontrado para ver si alguien dice que funcionó o que expiró."],
     ["Tu Radar", "Los códigos que aparecieron en todos los canales y grupos del Radar en los últimos 30 días."],
     ["Telegram", "La cuenta dedicada busca en sus chats y en canales públicos de cupones (sin unirse). Tarda unos minutos."],
@@ -86,7 +87,11 @@ function HowItWorks() {
 type Hunt = NonNullable<Awaited<ReturnType<typeof getHunt>>>;
 
 function HuntResults({ hunt }: { hunt: Hunt }) {
-  const coupons = mergeHunt(hunt.candidates as HuntCandidate[], chileToday());
+  const items = hunt.candidates as HuntItem[];
+  const coupons = mergeHunt(items, chileToday());
+  const promos = mergePromos(items, chileToday());
+  const livePromos = promos.filter((p) => p.status !== "vencida");
+  const deadPromos = promos.filter((p) => p.status === "vencida");
   const log = (hunt.log as HuntLogLine[]) ?? [];
   const web = hunt.webStatus as HuntPart;
   const tg = hunt.telegramStatus as HuntPart;
@@ -128,20 +133,39 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
         )}
       </div>
 
-      {!coupons.length ? (
+      {!coupons.length && !promos.length ? (
         <p className="text-sm text-muted-foreground">
-          {active ? "Buscando… los códigos van apareciendo aquí." : "No se encontraron códigos. Prueba con otro nombre de tienda o sin la categoría."}
+          {active ? "Buscando… los códigos y campañas van apareciendo aquí." : "No se encontraron códigos ni campañas. Prueba con otro nombre de tienda o sin la categoría."}
         </p>
       ) : (
         <>
-          {good.length > 0 && <CouponGroup title="Probablemente funcionan" coupons={good} />}
-          {doubtful.length > 0 && <CouponGroup title="Por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
-          {dead.length > 0 && (
+          {good.length > 0 && <CouponGroup title="Códigos que probablemente funcionan" coupons={good} />}
+          {livePromos.length > 0 && (
+            <div className="flex flex-col gap-3">
+              <div>
+                <h3 className="flex items-center gap-1.5 font-medium">
+                  <CreditCard aria-hidden className="size-4" />
+                  Campañas con tarjetas y bancos <span className="text-muted-foreground">({livePromos.length})</span>
+                </h3>
+                <p className="text-xs text-muted-foreground">Sin código: el descuento se aplica al pagar con ese banco o tarjeta. Revisa días, tope y condiciones en la fuente.</p>
+              </div>
+              <ul className="grid gap-3 md:grid-cols-2">
+                {livePromos.map((p, i) => (
+                  <PromoCard key={i} p={p} />
+                ))}
+              </ul>
+            </div>
+          )}
+          {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
+          {dead.length + deadPromos.length > 0 && (
             <details className="rounded-xl border bg-muted/40 p-3">
-              <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length})</summary>
+              <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length + deadPromos.length})</summary>
               <ul className="mt-3 grid gap-3 md:grid-cols-2">
                 {dead.map((c) => (
                   <HuntCard key={`${c.code}|${c.store ?? ""}`} c={c} />
+                ))}
+                {deadPromos.map((p, i) => (
+                  <PromoCard key={`p${i}`} p={p} />
                 ))}
               </ul>
             </details>
@@ -224,32 +248,85 @@ function HuntCard({ c }: { c: HuntCoupon }) {
       </div>
       {c.reasons.length > 0 && <p className="text-xs text-muted-foreground">{c.reasons.join(" · ")}</p>}
       {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic">“{quote}”</blockquote>}
-      <footer className="mt-auto border-t pt-3">
-        <p className="mb-1.5 text-xs font-medium text-muted-foreground">Fuentes ({c.sources.length})</p>
-        <ul className="flex flex-col gap-1 text-xs">
-          {c.sources.map((s, i) => (
-            <li key={i} className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              {s.works === true ? (
-                <ThumbsUp aria-label="dice que funcionó" className="size-3.5 shrink-0 text-deal" />
-              ) : s.works === false ? (
-                <ThumbsDown aria-label="dice que ya no funciona" className="size-3.5 shrink-0 text-danger" />
-              ) : (
-                <span aria-hidden className="size-3.5 shrink-0" />
-              )}
-              <span className="shrink-0">{HUNT_KIND_LABEL[s.kind]}:</span>
-              {s.url ? (
-                <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex min-w-0 items-center gap-1 hover:text-foreground">
-                  <span className="truncate">{s.title}</span>
-                  <ExternalLink aria-hidden className="size-3 shrink-0" />
-                </a>
-              ) : (
+      <Sources sources={c.sources} />
+    </li>
+  );
+}
+
+function Sources({ sources }: { sources: HuntSource[] }) {
+  return (
+    <footer className="mt-auto border-t pt-3">
+      <p className="mb-1.5 text-xs font-medium text-muted-foreground">Fuentes ({sources.length})</p>
+      <ul className="flex flex-col gap-1 text-xs">
+        {sources.map((s, i) => (
+          <li key={i} className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            {s.works === true ? (
+              <ThumbsUp aria-label="dice que funcionó" className="size-3.5 shrink-0 text-deal" />
+            ) : s.works === false ? (
+              <ThumbsDown aria-label="dice que ya no funciona" className="size-3.5 shrink-0 text-danger" />
+            ) : (
+              <span aria-hidden className="size-3.5 shrink-0" />
+            )}
+            <span className="shrink-0">{HUNT_KIND_LABEL[s.kind]}:</span>
+            {s.url ? (
+              <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex min-w-0 items-center gap-1 hover:text-foreground">
                 <span className="truncate">{s.title}</span>
-              )}
-              {s.date && <span className="shrink-0">· {fmtDay(s.date)}</span>}
-            </li>
-          ))}
-        </ul>
-      </footer>
+                <ExternalLink aria-hidden className="size-3 shrink-0" />
+              </a>
+            ) : (
+              <span className="truncate">{s.title}</span>
+            )}
+            {s.date && <span className="shrink-0">· {fmtDay(s.date)}</span>}
+          </li>
+        ))}
+      </ul>
+    </footer>
+  );
+}
+
+function PromoCard({ p }: { p: HuntPromo }) {
+  const dead = p.status === "vencida";
+  const conf = { alta: "deal", media: "caution", baja: "outline" } as const;
+  const window =
+    p.validFrom && p.validUntil
+      ? `Del ${fmtDay(p.validFrom)} al ${fmtDay(p.validUntil)}`
+      : p.validUntil
+        ? `${dead ? "Venció" : "Hasta"} el ${fmtDay(p.validUntil)}`
+        : p.validFrom
+          ? `Desde el ${fmtDay(p.validFrom)}`
+          : undefined;
+  const quote = p.sources.find((s) => s.quote)?.quote;
+  return (
+    <li className={cn("flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-soft", dead && "opacity-70")}>
+      <div className="min-w-0">
+        <p className={cn("text-lg font-semibold", dead && "line-through")}>{p.benefit}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm">
+          <CreditCard aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          <span className="font-medium">{p.bank}</span>
+          {p.card && <span className="text-muted-foreground">· {p.card}</span>}
+          {p.store && <span className="text-muted-foreground">· en {p.store}</span>}
+        </p>
+      </div>
+      {p.conditions && <p className="text-xs text-muted-foreground">{p.conditions}</p>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {p.status === "proxima" && <Badge variant="brand">Próximamente</Badge>}
+        {p.status === "dudosa" && <Badge variant="outline">Por confirmar</Badge>}
+        {!dead && p.status !== "proxima" && (
+          <Badge variant={conf[p.confidence]}>
+            <ShieldCheck aria-hidden />
+            Confianza {p.confidence}
+          </Badge>
+        )}
+        {window && (
+          <Badge variant={dead ? "danger" : "outline"} className="tabular">
+            <CalendarRange aria-hidden />
+            {window}
+          </Badge>
+        )}
+      </div>
+      {p.reasons.length > 0 && <p className="text-xs text-muted-foreground">{p.reasons.join(" · ")}</p>}
+      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic">“{quote}”</blockquote>}
+      <Sources sources={p.sources} />
     </li>
   );
 }

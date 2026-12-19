@@ -16,7 +16,8 @@ import { Api, type TelegramClient } from "telegram";
 const PAUSE_MS = 1_200;
 const DAYS = 30;
 const MAX_PUBLIC_CHATS = 10;
-const COUPON_WORD = /cup[oó]n|c[oó]digo|code|dcto|descuento/i;
+// Cupones y también campañas con tarjetas y bancos.
+const COUPON_WORD = /cup[oó]n|c[oó]digo|code|dcto|descuento|tarjeta|banco|cuotas|cashback/i;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
