@@ -31,14 +31,33 @@ try {
   }
   for (const p of llmProviders()) {
     if (p.kind !== "gemini") continue;
-    for (const model of [p.model, "gemini-flash-latest", "gemini-2.5-flash"]) {
-      const r = await fetch(`${p.url}/${model}:generateContent`, {
+    for (const model of [p.model, "gemini-3.5-flash-lite", "gemini-3.5-flash"]) {
+      for (const search of [false, true]) {
+        const r = await fetch(`${p.url}/${model}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Responde solo: ok" }] }], ...(search && { tools: [{ google_search: {} }] }) }),
+        });
+        const body = (await r.text()).replaceAll(p.key!, "***").replace(/\s+/g, " ");
+        console.log(`Gemini ${model} ${search ? "CON" : "sin"} búsqueda: ${r.status} ${r.ok ? "" : body.slice(0, 300)}`);
+      }
+    }
+  }
+  // Groq: búsqueda web integrada de los modelos gpt-oss ("browser_search").
+  for (const p of providers.filter((x) => x.id === "groq")) {
+    for (const model of ["openai/gpt-oss-20b", "openai/gpt-oss-120b"]) {
+      const r = await fetch(p.url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
-        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Responde solo: ok" }] }], tools: [{ google_search: {} }] }),
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: "Busca en internet un cupón de descuento vigente para la tienda Paris Chile y dime el código y la fuente." }],
+          tools: [{ type: "browser_search" }],
+          max_tokens: 2048,
+        }),
       });
       const body = (await r.text()).replaceAll(p.key!, "***").replace(/\s+/g, " ");
-      console.log(`Gemini ${model} con búsqueda: ${r.status} ${r.ok ? "" : body.slice(0, 900)}`);
+      console.log(`Groq ${model} browser_search: ${r.status} ${body.slice(0, 1500)}`);
     }
   }
   if (process.env.ONLY_MODELS) process.exit(0);

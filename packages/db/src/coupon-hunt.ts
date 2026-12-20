@@ -295,7 +295,9 @@ export async function runWebHunt(
   const target = huntTarget(hunt.store, hunt.extra ?? undefined);
   const onError = (p: LlmProvider & { keyId?: string }, msg: string) => {
     console.warn(`[cupones] ${msg}`);
-    if (p.keyId && !/vacía/.test(msg)) void markAiKey(db, p.keyId, msg);
+    // En Ajustes solo se anota si la CLAVE fue rechazada (401/403). Un modelo de búsqueda que no existe o el límite
+    // del plan gratis no significan que la IA esté rota para lo demás (resúmenes, imágenes).
+    if (p.keyId && /respondió 40[13]\b/.test(msg)) void markAiKey(db, p.keyId, msg);
   };
   const remaining = () => opts.budgetMs - (Date.now() - started);
   let anyOk = false;
@@ -321,8 +323,6 @@ export async function runWebHunt(
       } catch {
         /* la IA no devolvió JSON: cuenta como nada encontrado */
       }
-      const p = answer.provider as LlmProvider & { keyId?: string };
-      if (p.keyId) void markAiKey(db, p.keyId, null);
       const what = [found.length && `${found.length} códigos`, promos.length && `${promos.length} campañas`].filter(Boolean).join(" y ") || "nada";
       await append(db, id, [...found, ...promos], `${angle.label}: ${what} (${answer.provider.name}, ${answer.sources.length} páginas)`);
     }),
