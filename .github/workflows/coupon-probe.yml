@@ -1,0 +1,32 @@
+name: Diagnóstico buscador de cupones
+
+# A mano (Actions → Diagnóstico buscador de cupones → Run workflow): corre el buscador con las IAs reales y
+# muestra qué respondió cada una. No escribe en la base y no imprime claves.
+on:
+  workflow_dispatch:
+    inputs:
+      store:
+        description: Tienda a buscar
+        default: Paris
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rastreador/worker coupon:probe "$STORE"
+        env:
+          STORE: ${{ inputs.store }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}
