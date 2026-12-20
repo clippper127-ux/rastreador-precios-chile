@@ -90,16 +90,16 @@ export const HUNT_ANGLES: HuntAngle[] = [
   {
     id: "redes",
     kind: "redes",
-    label: "Instagram, TikTok, Facebook, X y YouTube",
+    label: "Redes sociales y Telegram",
     where: (t) =>
-      `publicaciones recientes en Instagram, TikTok, Facebook, X (Twitter) y YouTube (también descripciones de videos) de ${t} o de influencers y creadores chilenos que entregan códigos de descuento para ${t}.`,
+      `publicaciones recientes en Instagram, TikTok, Facebook, X (Twitter) y YouTube (también descripciones de videos) de ${t} o de influencers y creadores chilenos con códigos para ${t}; y canales públicos de Telegram (páginas t.me/s/...) y de WhatsApp de ofertas de Chile.`,
   },
   {
     id: "foros",
     kind: "foro",
-    label: "Foros y comentarios",
+    label: "Foros, comentarios y sitios de cupones",
     where: (t) =>
-      `foros y comentarios: Reddit (r/chile, r/RepublicaDeChile y otros de Chile), comentarios en blogs y sitios de ofertas chilenos, hilos de "códigos que funcionan" y respuestas donde la gente dice si un código de ${t} le funcionó o no.`,
+      `foros y comentarios: Reddit (r/chile, r/RepublicaDeChile y otros de Chile), blogs y sitios de ofertas chilenos, hilos de "códigos que funcionan" y respuestas donde la gente dice si un código de ${t} le funcionó o no; y sitios de cupones con fecha de verificación (muchos publican códigos viejos o falsos: anota la fecha).`,
   },
   {
     id: "bancos",
@@ -116,20 +116,6 @@ export const HUNT_ANGLES: HuntAngle[] = [
     promos: true,
     where: (t) =>
       `las páginas de beneficios y descuentos de los bancos y tarjetas de Chile (Santander, Banco de Chile, BancoEstado, BCI, Scotiabank, Itaú, Security, Falabella/CMR, Ripley, Lider BCI, Cencosud Scotiabank, Tenpo, Mach, Mercado Pago, Copec Pay) con campañas vigentes en ${t}: porcentaje de descuento, días de la semana, cuotas sin interés, tope de descuento y vigencia.`,
-  },
-  {
-    id: "telegram",
-    kind: "telegram",
-    label: "Telegram y WhatsApp públicos",
-    where: (t) =>
-      `canales públicos de Telegram (páginas t.me/s/...) y canales de WhatsApp de ofertas de Chile que publicaron códigos para ${t}.`,
-  },
-  {
-    id: "cupones",
-    kind: "sitio-cupones",
-    label: "Sitios de cupones",
-    where: (t) =>
-      `sitios de cupones que publican códigos de ${t} para Chile con fecha de verificación (muchos publican códigos viejos o falsos: anota la fecha y si dicen "verificado").`,
   },
 ];
 

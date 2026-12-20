@@ -358,10 +358,14 @@ export function webSearchProviders(list: LlmProvider[], env: Env = processEnv())
   for (const p of list) {
     if (p.kind === "gemini") out.push(p);
     // Groq: los gpt-oss buscan con su herramienta "browser_search" (las cuentas nuevas no tienen los "compound").
-    else if (p.id === "groq") out.push({ ...p, model: v(env, "GROQ_SEARCH_MODEL") ?? "openai/gpt-oss-120b" });
+    // Cada modelo tiene su propio tope diario de tokens: se usan los dos (si uno se agota, sigue el otro).
+    else if (p.id === "groq") {
+      const models = v(env, "GROQ_SEARCH_MODEL")?.split(/[\s,]+/).filter(Boolean) ?? ["openai/gpt-oss-120b", "openai/gpt-oss-20b"];
+      for (const model of models) out.push({ ...p, name: `${p.name} ${model.replace(/^openai\//, "")}`, model });
+    }
   }
   // Sin repetir la misma clave (puede estar en el .env y en Ajustes).
-  return out.filter((p, i) => out.findIndex((q) => q.id === p.id && q.key === p.key) === i);
+  return out.filter((p, i) => out.findIndex((q) => q.id === p.id && q.key === p.key && q.model === p.model) === i);
 }
 
 async function searchOne(p: LlmProvider, prompt: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<Omit<WebAnswer, "provider">> {
