@@ -22,12 +22,22 @@ import { ensureTracked, takeRateLimit } from "./track";
 const API = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
 
 async function tg<T>(token: string, method: string, body?: unknown): Promise<T> {
-  const res = await fetch(API(token, method), {
-    method: body ? "POST" : "GET",
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(20_000),
-  });
+  // Cortes de red momentáneos ("fetch failed"): hasta 3 intentos. Los errores que responde Telegram no se reintentan.
+  let res: Response | undefined;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await fetch(API(token, method), {
+        method: body ? "POST" : "GET",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(20_000),
+      });
+      break;
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 2_000));
+    }
+  }
   const json = (await res.json()) as { ok: boolean; result: T; description?: string };
   if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
   return json.result;
@@ -307,11 +317,11 @@ export function makeTemporaryPassword(len = 16): string {
 /**
  * /clave: pone una contraseña temporal nueva a la cuenta vinculada a este chat. Devuelve el mensaje con las
  * instrucciones y, aparte, la contraseña (se manda sola, en formato de código, para copiarla con un toque).
- * Solo funciona desde el chat vinculado (el mismo donde llegan las alertas). Máx. 3 por día.
+ * Solo funciona desde el chat vinculado (el mismo donde llegan las alertas). Máx. 5 por día.
  * La contraseña se guarda con bcrypt (el mismo formato de Supabase Auth); no queda escrita en ningún log.
  */
 export async function temporaryPassword(db: Database, userId: string, appUrl?: string): Promise<{ text: string; password?: string }> {
-  if (!(await takeRateLimit(db, `tg-clave:${userId}`, 3, 86_400))) return { text: "Ya pediste 3 contraseñas hoy. Prueba mañana o entra con el link del correo." };
+  if (!(await takeRateLimit(db, `tg-clave:${userId}`, 5, 86_400))) return { text: "Ya pediste 5 contraseñas hoy. Prueba mañana o entra con el link del correo." };
   const password = makeTemporaryPassword();
   try {
     const rows = (await db.execute(sql`
