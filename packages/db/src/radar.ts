@@ -3,6 +3,7 @@ import {
   blockedByFilters,
   couponLooksDead,
   detectStore,
+  extractBins,
   extractCoupons,
   channelHandle,
   chatBuzz,
@@ -719,6 +720,8 @@ export async function scoreHotPosts(db: Database): Promise<number> {
 
 /** Guarda los cupones del mensaje (uno por código y tienda; si se repite, se actualiza cuándo se vio). */
 export async function saveCoupons(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
+  // BIN de descuentos bancarios ("tarjetas que empiecen con 4567 89") del mismo mensaje.
+  await saveBins(db, postId, channelId, text, links).catch(() => 0);
   // "KARY10 ya no funciona": si el mensaje dice que un código conocido murió, se marca como no disponible.
   const words = [...new Set((text.match(/[A-Za-z0-9][A-Za-z0-9_-]{3,23}/g) ?? []).map((w) => w.toUpperCase()))].filter(
     (w) => /\d/.test(w) || w.length >= 6,
@@ -764,6 +767,42 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
       });
   }
   return coupons.length;
+}
+
+/** Guarda los BIN del mensaje (uno por BIN y tienda; si se repite, se actualiza cuándo se vio y el beneficio). */
+export async function saveBins(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
+  const bins = extractBins(text);
+  if (!bins.length) return 0;
+  const store = detectStore(text, links) ?? null;
+  for (const b of bins) {
+    await db
+      .insert(schema.dealBins)
+      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, postId, channelId })
+      .onConflictDoUpdate({
+        target: [schema.dealBins.bin, schema.dealBins.storeKey],
+        set: {
+          lastSeenAt: new Date(),
+          postId,
+          channelId,
+          bank: sql`coalesce(excluded.bank, ${schema.dealBins.bank})`,
+          benefit: sql`coalesce(excluded.benefit, ${schema.dealBins.benefit})`,
+        },
+      });
+  }
+  return bins.length;
+}
+
+/** La primera vez (tabla vacía): BIN de los mensajes ya guardados de los últimos 14 días. */
+export async function backfillBinsOnce(db: Database): Promise<number> {
+  const [any] = await db.select({ id: schema.dealBins.id }).from(schema.dealBins).limit(1);
+  if (any) return 0;
+  const posts = await db
+    .select({ id: schema.dealPosts.id, channelId: schema.dealPosts.channelId, text: schema.dealPosts.text, links: schema.dealPosts.links })
+    .from(schema.dealPosts)
+    .where(and(gte(schema.dealPosts.postedAt, new Date(Date.now() - 14 * 86_400_000)), sql`${schema.dealPosts.text} ~ '[0-9]{4}[ .-]?[0-9]{2}'`));
+  let n = 0;
+  for (const p of posts) n += await saveBins(db, p.id, p.channelId, p.text, p.links);
+  return n;
 }
 
 /** Recorre mensajes ya guardados (para llenar la pestaña con lo de los últimos días). */

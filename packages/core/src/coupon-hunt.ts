@@ -446,6 +446,8 @@ function scoreGroup(list: HuntCandidate[], today: string): HuntCoupon {
 export interface HuntPromoCandidate {
   type: "campana";
   bank: string;
+  /** BIN (6 primeros dígitos) de las tarjetas que aplican, si alguien los publicó. */
+  bins?: string[];
   card?: string;
   store?: string;
   benefit: string;
@@ -464,6 +466,7 @@ export type PromoStatus = "vigente" | "proxima" | "vencida" | "dudosa";
 
 export interface HuntPromo {
   bank: string;
+  bins: string[];
   card?: string;
   store?: string;
   benefit: string;
@@ -623,6 +626,7 @@ function scorePromo(list: HuntPromoCandidate[], today: string): HuntPromo {
   const best = list.find((p) => p.source.kind === "oficial" || p.source.kind === "banco") ?? list[0]!;
   return {
     bank: best.bank,
+    bins: [...new Set(list.flatMap((p) => p.bins ?? []).filter((b) => /^\d{6}$/.test(b)))].sort().slice(0, 30),
     card: best.card ?? list.map((p) => p.card).find(Boolean),
     store: best.store ?? list.map((p) => p.store).find(Boolean),
     benefit: best.benefit,

@@ -6,6 +6,7 @@ import {
   couponLooksDead,
   detectStore,
   extractBankPromos,
+  extractBins,
   extractCoupons,
   extractJson,
   foldText,
@@ -181,10 +182,31 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .select({ p: { externalId: schema.dealPosts.externalId, text: schema.dealPosts.text, postedAt: schema.dealPosts.postedAt, links: schema.dealPosts.links }, ch: schema.dealChannels })
     .from(schema.dealPosts)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealPosts.channelId))
-    .where(and(gte(schema.dealPosts.postedAt, promoSince), sql`${schema.dealPosts.text} ~* '(tarjeta|banco|cuotas|cashback|cmr|mach|tenpo)'`, like(schema.dealPosts.text)))
+    .where(and(gte(schema.dealPosts.postedAt, promoSince), sql`${schema.dealPosts.text} ~* '(tarjeta|banco|cuotas|cashback|cmr|mach|tenpo|bin|empiecen|comiencen)'`, like(schema.dealPosts.text)))
     .orderBy(desc(schema.dealPosts.postedAt))
     .limit(200);
   for (const { p, ch } of promoPosts) out.push(...promosFrom(p.text, ch.title ?? ch.handle ?? "Telegram", linkOf(ch.handle, p.externalId), p.postedAt, store, p.links));
+
+  // BIN de descuentos bancarios ya guardados por el Radar (30 días).
+  const bins = await db
+    .select({ b: schema.dealBins, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId } })
+    .from(schema.dealBins)
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
+    .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealBins.postId))
+    .where(and(gte(schema.dealBins.lastSeenAt, since), terms.length ? or(like(schema.dealBins.store), like(schema.dealBins.benefit), sql`${schema.dealBins.store} is null`) : undefined))
+    .orderBy(desc(schema.dealBins.lastSeenAt))
+    .limit(100);
+  for (const { b, ch, post } of bins) {
+    const benefit = b.benefit ?? "Descuento bancario";
+    out.push({
+      type: "campana",
+      bank: b.bank ?? "Tarjetas por BIN",
+      bins: [b.bin],
+      store: b.store ?? (store || undefined),
+      benefit,
+      source: { kind: "telegram", title: (ch.title ?? ch.handle ?? "Telegram").slice(0, 60), url: linkOf(ch.handle, post?.externalId), date: dateOf(b.lastSeenAt), quote: benefit, works: null },
+    });
+  }
   return keepStore(out, store);
 }
 
@@ -195,13 +217,27 @@ function storeIn(text: string, store: string): string | undefined {
 }
 
 function promosFrom(text: string, title: string, url: string | undefined, date: Date, store: string, links: string[] = []): HuntPromoCandidate[] {
-  return extractBankPromos(text).map((b) => ({
+  const where = storeIn(text, store) ?? detectStore(text, links) ?? (store || undefined);
+  const source = (quote: string) => ({ kind: "telegram" as HuntSourceKind, title: title.slice(0, 60), url, date: dateOf(date), quote: anonymize(quote), works: null });
+  const bins = extractBins(text);
+  const promos: HuntPromoCandidate[] = extractBankPromos(text).map((b) => ({
     type: "campana" as const,
     bank: b.bank,
-    store: storeIn(text, store) ?? detectStore(text, links) ?? (store || undefined),
+    // BIN del mismo banco (o sin banco nombrado en su línea).
+    bins: bins.filter((x) => !x.bank || x.bank === b.bank).map((x) => x.bin),
+    store: where,
     benefit: anonymize(b.benefit),
-    source: { kind: "telegram" as HuntSourceKind, title: title.slice(0, 60), url, date: dateOf(date), quote: anonymize(b.benefit), works: null },
+    source: source(b.benefit),
   }));
+  // BIN publicados sin una línea de campaña reconocible: igual se guardan como campaña de ese banco.
+  const loose = bins.filter((x) => !promos.some((p) => p.bins?.includes(x.bin)));
+  const byBank = new Map<string, typeof loose>();
+  for (const x of loose) byBank.set(x.bank ?? "Tarjetas por BIN", [...(byBank.get(x.bank ?? "Tarjetas por BIN") ?? []), x]);
+  for (const [bank, list] of byBank) {
+    const benefit = list.find((x) => x.benefit)?.benefit ?? "Descuento bancario";
+    promos.push({ type: "campana", bank, bins: list.map((x) => x.bin), store: where, benefit: anonymize(benefit), source: source(benefit) });
+  }
+  return promos;
 }
 
 function radarSummary(items: HuntItem[]): string {

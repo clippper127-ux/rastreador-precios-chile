@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
+import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -75,6 +75,8 @@ async function main() {
     chats = new Map((await listChats(client)).map((c) => [c.info.chatId, c]));
   };
   await refreshChats();
+  const bins = await backfillBinsOnce(db).catch(() => 0);
+  if (bins) log(`BIN de descuentos bancarios recuperados de mensajes anteriores: ${bins}`);
   log(`Vigilando ${chats.size} grupos y canales (cada ${POLL_MS / 1000} s).`);
 
   // Avisos: se agrupan unos segundos para no recalcular por cada mensaje de una conversación rápida.

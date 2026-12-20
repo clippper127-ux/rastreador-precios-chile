@@ -2,6 +2,7 @@ import { chileToday, mergeHunt, mergePromos, type HuntCandidate, type HuntItem, 
 import { config } from "dotenv";
 import { fileURLToPath } from "node:url";
 import { createDb } from "./client";
+import { saveBins } from "./radar";
 import { claimTelegramHunts, createHunt, finishTelegramHunt, getHunt, huntsNeedingWeb, runWebHunt } from "./coupon-hunt";
 import * as schema from "./schema";
 
@@ -43,6 +44,15 @@ try {
   // Mensaje del Radar con un cupón de Paris.
   const [ch] = await db.insert(schema.dealChannels).values({ id: "c:smoke_cupones", kind: "channel", handle: "smoke_cupones", title: "Canal de prueba" }).onConflictDoNothing().returning();
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 77, postedAt: new Date(), text: "Paris: cupón PARISVIP20 para 20% en zapatillas" }).onConflictDoNothing();
+  const [binPost] = await db
+    .insert(schema.dealPosts)
+    .values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 79, postedAt: new Date(), text: "Paris: 30% dcto con tarjetas Santander que empiecen con 4567 89\nNo aplica: 4567 8912 3456 7890" })
+    .onConflictDoNothing()
+    .returning();
+  if (binPost) await saveBins(db, binPost.id, binPost.channelId, binPost.text, []);
+  const stored = await db.select().from(schema.dealBins);
+  console.log("BIN guardados:", stored.map((b) => `${b.bin} ${b.bank} ${b.store}`));
+  if (stored.some((b) => b.bin.length !== 6)) throw new Error("se guardó algo que no es un BIN de 6 dígitos");
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 78, postedAt: new Date(), text: "Paris: 25% dcto pagando con tarjeta CMR este finde" }).onConflictDoNothing();
 
   const id = await createHunt(db, userId, "Paris");
@@ -59,6 +69,7 @@ try {
   console.log("campañas:", promos.map((p) => `${p.bank} ${p.benefit} ${p.status}/${p.confidence} fuentes=${p.sources.length}`));
   if (!promos.some((p) => p.bank === "Santander" && p.status === "vigente")) throw new Error("falta la campaña de Santander");
   if (!promos.some((p) => p.bank === "Banco Falabella / CMR")) throw new Error("falta la campaña del Radar");
+  if (!promos.some((p) => p.bank === "Santander" && p.bins.includes("456789"))) throw new Error("falta el BIN en la campaña de Santander");
   const codes = merged.map((c) => c.code);
   if (codes.includes("INVENTADO1") || codes.includes("RIPLEY10")) throw new Error("entró un código inventado o de otra tienda");
   if (!codes.includes("PARIS15") || !codes.includes("PARISVIP20")) throw new Error("faltan códigos");

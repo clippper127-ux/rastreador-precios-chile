@@ -598,3 +598,27 @@ export const couponHunts = pgTable(
   },
   (t) => [index("coupon_hunts_user_idx").on(t.userId, t.createdAt.desc())],
 );
+
+/**
+ * BIN (6 primeros dígitos) que los grupos publican para decir qué tarjetas aplican a un descuento bancario.
+ * Solo identifica banco y tipo de tarjeta; nunca se guardan más de 6 dígitos (ver core/radar/bins.ts).
+ */
+export const dealBins = pgTable(
+  "deal_bins",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    bin: text("bin").notNull(),
+    bank: text("bank"),
+    store: text("store"),
+    /** Para la unicidad (store o ""). */
+    storeKey: text("store_key").notNull().default(""),
+    benefit: text("benefit"),
+    postId: bigint("post_id", { mode: "number" }).references(() => dealPosts.id, { onDelete: "set null" }),
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => dealChannels.id, { onDelete: "cascade" }),
+    firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
+    lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("deal_bins_bin_store_uq").on(t.bin, t.storeKey), index("deal_bins_seen_idx").on(t.lastSeenAt.desc())],
+);

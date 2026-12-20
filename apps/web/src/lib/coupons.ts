@@ -95,3 +95,41 @@ export async function userCanSeeCoupon(userId: string, couponId: number): Promis
     .limit(1);
   return !!row;
 }
+
+export interface BinRow {
+  bin: string;
+  bank: string | null;
+  store: string | null;
+  benefit: string | null;
+  lastSeenAt: Date;
+  channelTitle: string;
+  messageUrl: string | null;
+}
+
+/** BIN de descuentos bancarios de los canales y grupos que el usuario tiene activos en el Radar (últimos `days` días). */
+export async function getBins(userId: string, days = 30): Promise<BinRow[]> {
+  const d = db();
+  const subs = await d
+    .select({ id: schema.dealSubscriptions.channelId })
+    .from(schema.dealSubscriptions)
+    .where(and(eq(schema.dealSubscriptions.userId, userId), eq(schema.dealSubscriptions.enabled, true)));
+  const channelIds = subs.map((s) => s.id);
+  if (!channelIds.length) return [];
+  const rows = await d
+    .select({ b: schema.dealBins, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId } })
+    .from(schema.dealBins)
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
+    .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealBins.postId))
+    .where(and(inArray(schema.dealBins.channelId, channelIds), gte(schema.dealBins.lastSeenAt, new Date(Date.now() - days * 86_400_000))))
+    .orderBy(desc(schema.dealBins.lastSeenAt))
+    .limit(200);
+  return rows.map(({ b, ch, post }) => ({
+    bin: b.bin,
+    bank: b.bank,
+    store: b.store,
+    benefit: b.benefit,
+    lastSeenAt: b.lastSeenAt,
+    channelTitle: ch.title ?? ch.handle ?? "Telegram",
+    messageUrl: ch.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
+  }));
+}

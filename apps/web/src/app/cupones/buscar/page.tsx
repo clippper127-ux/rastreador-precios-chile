@@ -4,6 +4,7 @@ import { CalendarRange, CheckCircle2, CircleDashed, CreditCard, ExternalLink, Hi
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
+import { BinChecker } from "@/components/bin-checker";
 import { CouponHuntForm, HuntAutoRefresh } from "@/components/coupon-hunt-forms";
 import { CouponTabs } from "@/components/coupon-tabs";
 import { PageHeader } from "@/components/page-header";
@@ -154,6 +155,14 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
                   <PromoCard key={i} p={p} />
                 ))}
               </ul>
+              {livePromos.some((p) => p.bins.length) && (
+                <BinChecker
+                  title="BIN publicados para estas campañas"
+                  items={livePromos.flatMap((p) =>
+                    p.bins.map((bin) => ({ bin, bank: p.bank, store: p.store, benefit: p.benefit, seen: p.lastSeen ? fmtDay(p.lastSeen) : undefined, url: p.sources[0]?.url })),
+                  )}
+                />
+              )}
             </div>
           )}
           {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
@@ -308,6 +317,12 @@ function PromoCard({ p }: { p: HuntPromo }) {
         </p>
       </div>
       {p.conditions && <p className="text-xs text-muted-foreground">{p.conditions}</p>}
+      {p.bins.length > 0 && (
+        <p className="text-xs">
+          <span className="text-muted-foreground">Tarjetas que empiezan con: </span>
+          <span className="font-mono font-medium tracking-wide">{p.bins.map((b) => `${b.slice(0, 4)} ${b.slice(4)}`).join(" · ")}</span>
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {p.status === "proxima" && <Badge variant="brand">Próximamente</Badge>}
         {p.status === "dudosa" && <Badge variant="outline">Por confirmar</Badge>}

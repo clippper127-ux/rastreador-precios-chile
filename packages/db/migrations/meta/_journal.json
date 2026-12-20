@@ -155,6 +155,13 @@
       "when": 1797716954238,
       "tag": "0021_coupon_hunts",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797787963941,
+      "tag": "0022_deal_bins",
+      "breakpoints": true
     }
   ]
 }

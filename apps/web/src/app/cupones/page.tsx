@@ -3,6 +3,7 @@ import { Ban, CalendarClock, ExternalLink, MessagesSquare, RotateCcw, Search, Ti
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
+import { BinChecker } from "@/components/bin-checker";
 import { CouponTabs } from "@/components/coupon-tabs";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
@@ -10,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { setCouponAvailable } from "@/app/coupon-actions";
-import { getCoupons, NO_STORE, type CouponRow } from "@/lib/coupons";
+import { getBins, getCoupons, NO_STORE, type CouponRow } from "@/lib/coupons";
 import { requireUser } from "@/lib/supabase/server";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -21,7 +22,7 @@ export default async function CuponesPage({ searchParams }: { searchParams: Prom
   const user = await requireUser("/cupones");
   const { tienda, q } = await searchParams;
   const query = q?.trim().slice(0, 40) || undefined;
-  const { coupons, stores } = await getCoupons(user.id, { store: tienda, q: query });
+  const [{ coupons, stores }, bins] = await Promise.all([getCoupons(user.id, { store: tienda, q: query }), getBins(user.id)]);
   const available = coupons.filter((c) => !c.expiredAt);
   const expired = coupons.filter((c) => c.expiredAt);
   const href = (t?: string) => {
@@ -98,6 +99,19 @@ export default async function CuponesPage({ searchParams }: { searchParams: Prom
             </details>
           )}
         </>
+      )}
+      {bins.length > 0 && (
+        <BinChecker
+          items={bins.map((b) => ({
+            bin: b.bin,
+            bank: b.bank,
+            store: b.store,
+            benefit: b.benefit,
+            seen: fmtDate(b.lastSeenAt),
+            channel: b.channelTitle,
+            url: b.messageUrl,
+          }))}
+        />
       )}
       <p className="text-xs text-muted-foreground">
         Los códigos se detectan automáticamente en los mensajes: si alguno no es un cupón real o la tienda no corresponde, revisa el

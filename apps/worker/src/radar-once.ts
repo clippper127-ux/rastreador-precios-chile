@@ -1,6 +1,6 @@
 import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { notifyDealMatches, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
+import { backfillBinsOnce, notifyDealMatches, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -18,6 +18,9 @@ async function main() {
   try {
     let bot = { processed: 0 };
     if (env.telegramToken) bot = await processTelegramUpdates(db, { token: env.telegramToken, appUrl: env.appUrl });
+    // BIN de descuentos bancarios: la primera vez se rellenan con los mensajes de los últimos 14 días.
+    const bins = await backfillBinsOnce(db).catch(() => 0);
+    if (bins) console.log(`BIN de descuentos bancarios recuperados de mensajes anteriores: ${bins}`);
     // Radar en pausa para todos (Ajustes): no se leen canales ni grupos.
     const wanted = await radarWanted(db);
     const polled = wanted ? await pollPublicChannels(db) : { channels: 0, newPosts: 0, errors: 0 };
