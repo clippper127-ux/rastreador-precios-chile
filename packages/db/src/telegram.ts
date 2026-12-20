@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { disableGroupRadar, enableGroupRadar, ingestGroupMessage } from "./radar";
-import { ensureTracked } from "./track";
+import { ensureTracked, takeRateLimit } from "./track";
 
 /*
  * Bot de Telegram SIN webhook: se leen los mensajes con getUpdates (en cada pasada del worker
@@ -15,6 +15,7 @@ import { ensureTracked } from "./track";
  * Comandos:
  *   /start <código>  vincula el chat con tu cuenta (código de Ajustes, vence en 15 min)
  *   /stop            desvincula
+ *   /clave           contraseña temporal nueva para entrar a la app (si no llega el correo o la olvidaste)
  *   cualquier mensaje con links de tiendas (p. ej. reenviado desde un grupo de ofertas) → los sigue
  */
 
@@ -253,6 +254,14 @@ export async function processTelegramUpdates(
         await sendTelegram(cfg.token, chatId, "Listo, ya no te enviaré avisos. Puedes volver a vincularme desde Ajustes.");
         continue;
       }
+      if (/^\/(clave|contrase[nñ]a|password)\b/i.test(text)) {
+        if (!owner) {
+          await sendTelegram(cfg.token, chatId, "Este chat no está vinculado a ninguna cuenta.");
+          continue;
+        }
+        await sendTelegram(cfg.token, chatId, await temporaryPassword(db, owner.id, cfg.appUrl));
+        continue;
+      }
       const urls = urlsInMessage(msg);
       if (!owner) {
         await sendTelegram(cfg.token, chatId, "Primero vincula tu cuenta: app → Ajustes → Telegram → Vincular.");
@@ -278,4 +287,48 @@ export async function processTelegramUpdates(
       .onConflictDoUpdate({ target: schema.botState.id, set: { lastUpdateId: last, updatedAt: sql`now()` } });
   }
   return { processed: updates.length, linked, tracked };
+}
+
+// ─── Recuperar acceso sin correo ─────────────────────────────────────────────
+
+/** Sin letras ni números que se confunden (0/O, 1/l/I). */
+const PASS_CHARS = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function makeTemporaryPassword(len = 16): string {
+  const bytes = randomBytes(len);
+  let out = "";
+  for (const b of bytes) out += PASS_CHARS[b % PASS_CHARS.length];
+  // En grupos de 4 para leerla y escribirla fácil.
+  return out.match(/.{1,4}/g)!.join("-");
+}
+
+/**
+ * /clave: pone una contraseña temporal nueva a la cuenta vinculada a este chat y la devuelve en el mensaje.
+ * Solo funciona desde el chat vinculado (el mismo donde llegan las alertas). Máx. 3 por día.
+ * La contraseña se guarda con bcrypt (el mismo formato de Supabase Auth); no queda escrita en ningún log.
+ */
+export async function temporaryPassword(db: Database, userId: string, appUrl?: string): Promise<string> {
+  if (!(await takeRateLimit(db, `tg-clave:${userId}`, 3, 86_400))) return "Ya pediste 3 contraseñas hoy. Prueba mañana o entra con el link del correo.";
+  const password = makeTemporaryPassword();
+  try {
+    const rows = (await db.execute(sql`
+      update auth.users
+      set encrypted_password = extensions.crypt(${password}, extensions.gen_salt('bf', 10)), updated_at = now()
+      where id = ${userId}::uuid and deleted_at is null
+      returning id
+    `)) as unknown as { id: string }[];
+    if (!rows.length) return "No encontré tu cuenta para cambiarle la contraseña.";
+  } catch (err) {
+    console.warn("Telegram /clave:", (err as Error).message.slice(0, 160));
+    return "No pude cambiar la contraseña (error de la base). Avísale a quien mantiene la app.";
+  }
+  const login = appUrl ? `${appUrl.replace(/\/+$/, "")}/login` : "la app";
+  return [
+    "🔑 Contraseña temporal nueva:",
+    "",
+    password,
+    "",
+    `Entra en ${login} con tu correo y esta contraseña (los guiones son parte de ella). Después cámbiala en Ajustes → Contraseña y borra este mensaje.`,
+    "Si no fuiste tú, escribe /clave de nuevo para cambiarla y desvincula el bot con /stop.",
+  ].join("\n");
 }
