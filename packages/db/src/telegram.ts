@@ -56,8 +56,8 @@ export async function unlinkTelegram(db: Database, userId: string) {
   await db.update(schema.profiles).set({ telegramChatId: null, telegramLinkCode: null }).where(eq(schema.profiles.id, userId));
 }
 
-export async function sendTelegram(token: string, chatId: number, text: string) {
-  await tg(token, "sendMessage", { chat_id: chatId, text, disable_web_page_preview: true });
+export async function sendTelegram(token: string, chatId: number, text: string, opts: { html?: boolean } = {}) {
+  await tg(token, "sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, ...(opts.html && { parse_mode: "HTML" }) });
 }
 
 // ─── Links en mensajes (grupos de ofertas) ──────────────────────────────────
@@ -259,7 +259,10 @@ export async function processTelegramUpdates(
           await sendTelegram(cfg.token, chatId, "Este chat no está vinculado a ninguna cuenta.");
           continue;
         }
-        await sendTelegram(cfg.token, chatId, await temporaryPassword(db, owner.id, cfg.appUrl));
+        const r = await temporaryPassword(db, owner.id, cfg.appUrl);
+        await sendTelegram(cfg.token, chatId, r.text);
+        // La contraseña sola y en formato de código: en Telegram se copia con un toque.
+        if (r.password) await sendTelegram(cfg.token, chatId, `<code>${r.password}</code>`, { html: true });
         continue;
       }
       const urls = urlsInMessage(msg);
@@ -298,17 +301,17 @@ export function makeTemporaryPassword(len = 16): string {
   const bytes = randomBytes(len);
   let out = "";
   for (const b of bytes) out += PASS_CHARS[b % PASS_CHARS.length];
-  // En grupos de 4 para leerla y escribirla fácil.
-  return out.match(/.{1,4}/g)!.join("-");
+  return out;
 }
 
 /**
- * /clave: pone una contraseña temporal nueva a la cuenta vinculada a este chat y la devuelve en el mensaje.
+ * /clave: pone una contraseña temporal nueva a la cuenta vinculada a este chat. Devuelve el mensaje con las
+ * instrucciones y, aparte, la contraseña (se manda sola, en formato de código, para copiarla con un toque).
  * Solo funciona desde el chat vinculado (el mismo donde llegan las alertas). Máx. 3 por día.
  * La contraseña se guarda con bcrypt (el mismo formato de Supabase Auth); no queda escrita en ningún log.
  */
-export async function temporaryPassword(db: Database, userId: string, appUrl?: string): Promise<string> {
-  if (!(await takeRateLimit(db, `tg-clave:${userId}`, 3, 86_400))) return "Ya pediste 3 contraseñas hoy. Prueba mañana o entra con el link del correo.";
+export async function temporaryPassword(db: Database, userId: string, appUrl?: string): Promise<{ text: string; password?: string }> {
+  if (!(await takeRateLimit(db, `tg-clave:${userId}`, 3, 86_400))) return { text: "Ya pediste 3 contraseñas hoy. Prueba mañana o entra con el link del correo." };
   const password = makeTemporaryPassword();
   try {
     const rows = (await db.execute(sql`
@@ -317,18 +320,19 @@ export async function temporaryPassword(db: Database, userId: string, appUrl?: s
       where id = ${userId}::uuid and deleted_at is null
       returning id
     `)) as unknown as { id: string }[];
-    if (!rows.length) return "No encontré tu cuenta para cambiarle la contraseña.";
+    if (!rows.length) return { text: "No encontré tu cuenta para cambiarle la contraseña." };
   } catch (err) {
     console.warn("Telegram /clave:", (err as Error).message.slice(0, 160));
-    return "No pude cambiar la contraseña (error de la base). Avísale a quien mantiene la app.";
+    return { text: "No pude cambiar la contraseña (error de la base). Avísale a quien mantiene la app." };
   }
   const login = appUrl ? `${appUrl.replace(/\/+$/, "")}/login` : "la app";
-  return [
-    "🔑 Contraseña temporal nueva:",
-    "",
+  return {
     password,
-    "",
-    `Entra en ${login} con tu correo y esta contraseña (los guiones son parte de ella). Después cámbiala en Ajustes → Contraseña y borra este mensaje.`,
-    "Si no fuiste tú, escribe /clave de nuevo para cambiarla y desvincula el bot con /stop.",
-  ].join("\n");
+    text: [
+      "🔑 Contraseña temporal nueva: va en el mensaje de abajo. Tócala una vez y queda copiada.",
+      "",
+      `Entra en ${login} con tu correo y esa contraseña. Después cámbiala en Ajustes → Contraseña y borra estos mensajes.`,
+      "Si no fuiste tú, escribe /clave de nuevo para cambiarla y desvincula el bot con /stop.",
+    ].join("\n"),
+  };
 }
