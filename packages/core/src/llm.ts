@@ -357,7 +357,8 @@ export function webSearchProviders(list: LlmProvider[], env: Env = processEnv())
   const out: LlmProvider[] = [];
   for (const p of list) {
     if (p.kind === "gemini") out.push(p);
-    else if (p.id === "groq") out.push({ ...p, model: v(env, "GROQ_SEARCH_MODEL") ?? "groq/compound" });
+    // Groq: los gpt-oss buscan con su herramienta "browser_search" (las cuentas nuevas no tienen los "compound").
+    else if (p.id === "groq") out.push({ ...p, model: v(env, "GROQ_SEARCH_MODEL") ?? "openai/gpt-oss-120b" });
   }
   // Sin repetir la misma clave (puede estar en el .env y en Ajustes).
   return out.filter((p, i) => out.findIndex((q) => q.id === p.id && q.key === p.key) === i);
@@ -394,26 +395,43 @@ async function searchOne(p: LlmProvider, prompt: string, fetchImpl: typeof fetch
   const res = await fetchImpl(p.url, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(p.key && { Authorization: `Bearer ${p.key}` }) },
-    body: JSON.stringify({ model: p.model, temperature: 0.1, max_tokens: 4096, messages: [{ role: "user", content: prompt }] }),
+    body: JSON.stringify({
+      model: p.model,
+      temperature: 0.1,
+      // Los gpt-oss "piensan" y leen páginas antes de responder: necesitan margen.
+      max_tokens: 8192,
+      messages: [{ role: "user", content: prompt }],
+      // "compound" busca solo; los demás modelos de Groq usan la herramienta browser_search.
+      ...(!/^groq\/compound/.test(p.model) && { tools: [{ type: "browser_search" }] }),
+    }),
     signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw await failure(p, res);
-  const data = (await res.json()) as {
-    choices?: {
-      message?: {
-        content?: string;
-        executed_tools?: { search_results?: { results?: { url?: string; title?: string; content?: string }[] } }[];
-      };
-    }[];
-  };
+  const data = (await res.json()) as { choices?: { message?: { content?: string; executed_tools?: unknown[] } }[] };
   const m = data.choices?.[0]?.message;
-  return {
-    text: m?.content ?? "",
-    sources: (m?.executed_tools ?? [])
-      .flatMap((t) => t.search_results?.results ?? [])
-      .map((r) => ({ url: r.url ?? "", title: r.title, content: r.content?.slice(0, 1500) }))
-      .filter((s) => /^https?:\/\//.test(s.url)),
-  };
+  return { text: m?.content ?? "", sources: toolSources(m?.executed_tools ?? []) };
+}
+
+/**
+ * Páginas que leyó la herramienta de búsqueda de Groq. Formato "compound": search_results.results[] con url/title/
+ * content; formato "browser_search": texto libre en output. Se toma lo que haya: links y el texto leído (sirve
+ * para comprobar que un código aparece de verdad en una página).
+ */
+export function toolSources(tools: unknown[]): WebSource[] {
+  const out: WebSource[] = [];
+  for (const t of tools) {
+    const tool = t as { search_results?: { results?: { url?: string; title?: string; content?: string }[] }; output?: unknown };
+    for (const r of tool.search_results?.results ?? []) {
+      if (r.url && /^https?:\/\//.test(r.url)) out.push({ url: r.url, title: r.title, content: r.content?.slice(0, 3000) });
+    }
+    const text = typeof tool.output === "string" ? tool.output : tool.output ? JSON.stringify(tool.output) : "";
+    if (text) {
+      const urls = [...new Set(text.match(/https?:\/\/[^\s"'<>)\]【】†]+/g) ?? [])];
+      out.push({ url: urls[0] ?? "https://groq.com/browser-search", title: "Páginas leídas", content: text.slice(0, 20_000) });
+      for (const u of urls.slice(1, 15)) out.push({ url: u });
+    }
+  }
+  return out;
 }
 
 /**

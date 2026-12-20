@@ -302,17 +302,34 @@ export async function runWebHunt(
   const remaining = () => opts.budgetMs - (Date.now() - started);
   let anyOk = false;
 
-  // Todos los frentes a la vez, repartidos entre las IAs disponibles.
-  await Promise.all(
-    HUNT_ANGLES.map(async (angle, i) => {
+  // IAs que se quedaron sin cuota de búsqueda (429) en esta búsqueda: no se les vuelve a preguntar.
+  const exhausted = new Set<LlmProvider>();
+  const alive = () => providers.filter((p) => !exhausted.has(p));
+  const log0 = ((await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id), columns: { log: true } }))?.log ?? []) as HuntLogLine[];
+  // Si la búsqueda se retoma (la web se cortó por tiempo), se saltan los frentes ya hechos.
+  const pending = HUNT_ANGLES.filter((a) => !log0.some((l) => l.text.startsWith(`${a.label}:`) && !l.text.includes("ninguna IA respondió")));
+  if (pending.length < HUNT_ANGLES.length) anyOk = true;
+  // De a 2 frentes a la vez: los planes gratis limitan los tokens por minuto (las páginas leídas cuentan).
+  let next = 0;
+  const worker = async () => {
+    while (next < pending.length) {
+      if (remaining() < 20_000 || !alive().length) return; // se retoma después (radar)
+      const i = next++;
+      const angle = pending[i]!;
       const answer = await askWebSearch(huntPrompt(angle, target, today), {
-        providers,
+        providers: alive(),
         start: i,
         fetchImpl: opts.fetchImpl,
-        timeoutMs: Math.max(10_000, Math.min(45_000, remaining() - 5_000)),
-        onError: (p, m) => onError(p, m),
+        timeoutMs: Math.max(15_000, Math.min(55_000, remaining() - 5_000)),
+        onError: (p, m) => {
+          if (/respondió 429/.test(m)) exhausted.add(p);
+          onError(p, m);
+        },
       });
-      if (!answer) return append(db, id, [], `${angle.label}: ninguna IA respondió`);
+      if (!answer) {
+        await append(db, id, [], `${angle.label}: ninguna IA respondió`);
+        continue;
+      }
       anyOk = true;
       let found: HuntCandidate[] = [];
       let promos: HuntPromoCandidate[] = [];
@@ -325,16 +342,23 @@ export async function runWebHunt(
       }
       const what = [found.length && `${found.length} códigos`, promos.length && `${promos.length} campañas`].filter(Boolean).join(" y ") || "nada";
       await append(db, id, [...found, ...promos], `${angle.label}: ${what} (${answer.provider.name}, ${answer.sources.length} páginas)`);
-    }),
-  );
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  if (next < pending.length) {
+    // No alcanzó el tiempo o la IA llegó a su límite por minuto: la parte de internet queda "running" y el radar
+    // termina los frentes que faltan unos minutos después (huntsNeedingWeb).
+    await append(db, id, [], alive().length ? "Internet: sigue en segundo plano (faltan frentes; los termina el radar)." : "Internet: las IAs llegaron a su límite gratis por ahora; el radar reintenta en unos minutos.");
+    return;
+  }
 
   // Segunda vuelta: ¿siguen funcionando hoy? Solo los que no tienen confianza alta y no están vencidos.
   const fresh = await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id), columns: { candidates: true } });
   const merged = mergeHunt((fresh?.candidates ?? []) as HuntItem[], today);
   const toCheck = merged.filter((c) => c.status !== "vencido" && c.confidence !== "alta").slice(0, 8);
-  if (anyOk && toCheck.length && remaining() > 15_000) {
+  if (anyOk && toCheck.length && alive().length && remaining() > 20_000) {
     const answer = await askWebSearch(verifyPrompt(toCheck, today), {
-      providers,
+      providers: alive(),
       start: 1,
       fetchImpl: opts.fetchImpl,
       timeoutMs: Math.min(40_000, remaining() - 3_000),

@@ -106,3 +106,15 @@ describe("askLlmJson", () => {
     expect(extractJson('```json\n{"a":1}\n```')).toEqual({ a: 1 });
   });
 });
+
+describe("toolSources (páginas leídas por Groq)", () => {
+  it("lee el formato compound y el de browser_search", async () => {
+    const { toolSources } = await import("./llm");
+    const r = toolSources([
+      { search_results: { results: [{ url: "https://a.cl/x", title: "A", content: "código PARIS10" }] } },
+      { type: "browser.search", output: "【0†Cupones Paris†https://www.paris.cl/cupones】 usa PARIS15 hoy https://reddit.com/r/chile/1" },
+    ]);
+    expect(r.map((s) => s.url)).toEqual(["https://a.cl/x", "https://www.paris.cl/cupones", "https://reddit.com/r/chile/1"]);
+    expect(r[1]!.content).toContain("PARIS15");
+  });
+});
