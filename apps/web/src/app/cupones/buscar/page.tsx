@@ -256,7 +256,7 @@ function HuntCard({ c }: { c: HuntCoupon }) {
         )}
       </div>
       {c.reasons.length > 0 && <p className="text-xs text-muted-foreground">{c.reasons.join(" · ")}</p>}
-      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic">“{quote}”</blockquote>}
+      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic [overflow-wrap:anywhere]">“{quote}”</blockquote>}
       <Sources sources={c.sources} />
     </li>
   );
@@ -340,7 +340,7 @@ function PromoCard({ p }: { p: HuntPromo }) {
         )}
       </div>
       {p.reasons.length > 0 && <p className="text-xs text-muted-foreground">{p.reasons.join(" · ")}</p>}
-      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic">“{quote}”</blockquote>}
+      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic [overflow-wrap:anywhere]">“{quote}”</blockquote>}
       <Sources sources={p.sources} />
     </li>
   );

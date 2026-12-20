@@ -8,6 +8,9 @@ on:
       store:
         description: Tienda a buscar
         default: Paris
+      only_models:
+        description: Solo listar modelos y probar las claves (sin buscar)
+        default: ""
 
 permissions:
   contents: read
@@ -30,3 +33,4 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           LLM_MODEL: ${{ vars.LLM_MODEL }}
+          ONLY_MODELS: ${{ inputs.only_models }}

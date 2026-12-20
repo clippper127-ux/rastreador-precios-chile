@@ -5,6 +5,8 @@ import {
   extractJson,
   huntPrompt,
   huntTarget,
+  listModels,
+  llmProviders,
   parseHuntAnswer,
   parsePromoAnswer,
 } from "@rastreador/core";
@@ -22,6 +24,24 @@ const db = createDb(env.databaseUrl, { max: 1 });
 try {
   const providers = await huntProviders(db);
   console.log(`IAs que buscan en internet: ${providers.map((p) => `${p.name} (${p.model})`).join(", ") || "NINGUNA"}`);
+  // Modelos disponibles en cada cuenta (para ver cuál busca en internet) y si la clave responde sin búsqueda.
+  for (const p of providers) {
+    const models = await listModels(p).catch(() => [] as string[]);
+    console.log(`Modelos de ${p.name}: ${models.filter((m) => /compound|search|flash|pro|gpt-oss|llama-4|kimi/i.test(m)).join(", ") || "(no se pudo listar)"}`);
+  }
+  for (const p of llmProviders()) {
+    if (p.kind !== "gemini") continue;
+    for (const model of [p.model, "gemini-flash-latest", "gemini-2.5-flash"]) {
+      const r = await fetch(`${p.url}/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Responde solo: ok" }] }], tools: [{ google_search: {} }] }),
+      });
+      const body = (await r.text()).replaceAll(p.key!, "***").replace(/\s+/g, " ");
+      console.log(`Gemini ${model} con búsqueda: ${r.status} ${r.ok ? "" : body.slice(0, 900)}`);
+    }
+  }
+  if (process.env.ONLY_MODELS) process.exit(0);
   const today = chileToday();
   for (const [i, angle] of HUNT_ANGLES.entries()) {
     const errors: string[] = [];

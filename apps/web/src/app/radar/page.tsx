@@ -48,7 +48,7 @@ export default async function RadarPage() {
         </p>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         {/* Mensajes */}
         <section aria-labelledby="mensajes" className="order-2 flex flex-col gap-3 lg:order-1">
           {/* Conversaciones resumidas con IA */}
@@ -95,7 +95,7 @@ export default async function RadarPage() {
                   <h3 className="mt-2 font-medium">{s.title}</h3>
                   <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm">
                     {s.bullets.map((b) => (
-                      <li key={b}>{b}</li>
+                      <li key={b} className="[overflow-wrap:anywhere]">{b}</li>
                     ))}
                   </ul>
                   <p className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
@@ -158,7 +158,7 @@ export default async function RadarPage() {
                     ))}
                   </ul>
                 )}
-                <p className="mt-2 line-clamp-6 text-sm whitespace-pre-line">{p.text || "(sin texto)"}</p>
+                <p className="mt-2 line-clamp-6 text-sm whitespace-pre-line [overflow-wrap:anywhere]">{p.text || "(sin texto)"}</p>
                 {(p.prices.length > 0 || p.flags.length > 0 || p.discountPct || p.categories.length > 0) && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
                     {p.flags.map((f) => (
