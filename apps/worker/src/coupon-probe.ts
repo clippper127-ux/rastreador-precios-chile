@@ -1,17 +1,14 @@
 import {
-  HUNT_ANGLES,
-  askWebSearch,
   chileToday,
-  extractJson,
-  huntPrompt,
-  huntTarget,
   listModels,
   llmProviders,
-  parseHuntAnswer,
-  parsePromoAnswer,
+  mergeHunt,
+  mergePromos,
+  type HuntItem,
 } from "@rastreador/core";
-import { createDb } from "@rastreador/db";
-import { huntProviders } from "@rastreador/db/coupon-hunt";
+import { createDb, schema } from "@rastreador/db";
+import { createHunt, huntProviders, runWebHunt } from "@rastreador/db/coupon-hunt";
+import { eq } from "drizzle-orm";
 import { env } from "./env";
 
 /*
@@ -23,11 +20,15 @@ const store = process.argv[2] ?? "Paris";
 const db = createDb(env.databaseUrl, { max: 1 });
 try {
   const providers = await huntProviders(db);
-  console.log(`IAs que buscan en internet: ${providers.map((p) => `${p.name} (${p.model})`).join(", ") || "NINGUNA"}`);
+  console.log(
+    `IAs que buscan en internet: ${providers.map((p) => `${p.name} (${p.model})`).join(", ") || "NINGUNA"}`,
+  );
   // Modelos disponibles en cada cuenta (para ver cuál busca en internet) y si la clave responde sin búsqueda.
   for (const p of providers) {
     const models = await listModels(p).catch(() => [] as string[]);
-    console.log(`Modelos de ${p.name}: ${models.filter((m) => /compound|search|flash|pro|gpt-oss|llama-4|kimi/i.test(m)).join(", ") || "(no se pudo listar)"}`);
+    console.log(
+      `Modelos de ${p.name}: ${models.filter((m) => /compound|search|flash|pro|gpt-oss|llama-4|kimi/i.test(m)).join(", ") || "(no se pudo listar)"}`,
+    );
   }
   for (const p of llmProviders()) {
     if (p.kind !== "gemini") continue;
@@ -36,10 +37,15 @@ try {
         const r = await fetch(`${p.url}/${model}:generateContent`, {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-goog-api-key": p.key! },
-          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Responde solo: ok" }] }], ...(search && { tools: [{ google_search: {} }] }) }),
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: "Responde solo: ok" }] }],
+            ...(search && { tools: [{ google_search: {} }] }),
+          }),
         });
         const body = (await r.text()).replaceAll(p.key!, "***").replace(/\s+/g, " ");
-        console.log(`Gemini ${model} ${search ? "CON" : "sin"} búsqueda: ${r.status} ${r.ok ? "" : body.slice(0, 300)}`);
+        console.log(
+          `Gemini ${model} ${search ? "CON" : "sin"} búsqueda: ${r.status} ${r.ok ? "" : body.slice(0, 300)}`,
+        );
       }
     }
   }
@@ -51,7 +57,13 @@ try {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
         body: JSON.stringify({
           model,
-          messages: [{ role: "user", content: "Busca en internet un cupón de descuento vigente para la tienda Paris Chile y dime el código y la fuente." }],
+          messages: [
+            {
+              role: "user",
+              content:
+                "Busca en internet un cupón de descuento vigente para la tienda Paris Chile y dime el código y la fuente.",
+            },
+          ],
           tools: [{ type: "browser_search" }],
           max_tokens: 2048,
         }),
@@ -61,33 +73,26 @@ try {
     }
   }
   if (process.env.ONLY_MODELS) process.exit(0);
-  const today = chileToday();
-  for (const [i, angle] of HUNT_ANGLES.entries()) {
-    const errors: string[] = [];
-    const answer = await askWebSearch(huntPrompt(angle, huntTarget(store), today), {
-      providers,
-      start: i,
-      timeoutMs: 60_000,
-      onError: (_p, m) => errors.push(m),
-    });
-    console.log(`\n== ${angle.label}`);
-    for (const e of errors) console.log(`  error: ${e}`);
-    if (!answer) {
-      console.log("  ninguna IA respondió");
-      continue;
-    }
-    console.log(`  ${answer.provider.name} (${answer.provider.model}) · ${answer.sources.length} páginas · ${answer.text.length} caracteres`);
-    console.log(`  respuesta: ${answer.text.replace(/\s+/g, " ").slice(0, 700)}`);
-    try {
-      const json = extractJson(answer.text);
-      const raw = (json as { cupones?: unknown[] }).cupones?.length ?? 0;
-      const rawP = (json as { campanas?: unknown[] }).campanas?.length ?? 0;
-      const codes = parseHuntAnswer(json, angle.kind, today, { pages: answer.sources, defaultStore: store });
-      const promos = angle.promos ? parsePromoAnswer(json, angle.kind, today, { defaultStore: store }) : [];
-      console.log(`  JSON ok: ${raw} cupones (${codes.length} válidos), ${rawP} campañas (${promos.length} válidas)`);
-    } catch (e) {
-      console.log(`  JSON inválido: ${(e as Error).message}`);
-    }
+  // El camino real del buscador (Tavily + IA, o IA que busca sola), con una búsqueda de prueba que se borra al final.
+  const id = await createHunt(db, "00000000-0000-4000-8000-00000000c0de", store);
+  try {
+    await runWebHunt(db, id, { ifNoAi: "skip", budgetMs: 280_000 });
+    const hunt = await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id) });
+    console.log("\nRegistro:");
+    for (const l of (hunt?.log ?? []) as { text: string }[]) console.log(`  ${l.text}`);
+    const items = (hunt?.candidates ?? []) as HuntItem[];
+    console.log("\nCódigos:");
+    for (const c of mergeHunt(items, chileToday()))
+      console.log(
+        `  ${c.code} · ${c.store ?? "?"} · ${c.status}/${c.confidence} · ${c.sources.map((x) => x.url ?? x.title).join(" ")}`,
+      );
+    console.log("Campañas:");
+    for (const p of mergePromos(items, chileToday()))
+      console.log(
+        `  ${p.bank} · ${p.benefit} · ${p.status} · ${p.sources.map((x) => x.url ?? x.title).join(" ")}`,
+      );
+  } finally {
+    await db.delete(schema.couponHunts).where(eq(schema.couponHunts.id, id));
   }
 } finally {
   await db.$client.end();

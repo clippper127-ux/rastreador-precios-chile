@@ -113,6 +113,16 @@ export async function moveAiKey(db: Database, userId: string, id: string, dir: -
  * Las de todas las personas con la IA activa (sin pausa en Ajustes).
  */
 export async function storedAiProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
+  // Tavily se guarda aquí, pero no es una IA: no se usa para resumir ni leer imágenes.
+  return (await storedProviders(db)).filter((p) => p.kind !== "tavily");
+}
+
+/** Buscadores de internet guardados en Ajustes (Tavily). */
+export async function storedSearchProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
+  return (await storedProviders(db)).filter((p) => p.kind === "tavily");
+}
+
+async function storedProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
   const rows = (await db.execute(sql`
     select k.id, k.provider, k.model, k.base_url, k.label, s.decrypted_secret as key
     from ai_keys k

@@ -16,7 +16,8 @@
 export interface LlmProvider {
   id: string;
   name: string;
-  kind: "gemini" | "openai";
+  /** "tavily" no es una IA: es el buscador de internet (se guarda igual que una clave de IA, en Ajustes). */
+  kind: "gemini" | "openai" | "tavily";
   /** Endpoint completo (Gemini: base; OpenAI: .../chat/completions). */
   url: string;
   key?: string;
@@ -32,6 +33,8 @@ export const AI_PROVIDER_INFO = [
   { id: "mistral", name: "Mistral", keyUrl: "https://console.mistral.ai/api-keys", defaultModel: "mistral-small-latest" },
   { id: "openrouter", name: "OpenRouter", keyUrl: "https://openrouter.ai/keys", defaultModel: "meta-llama/llama-3.3-70b-instruct:free" },
   { id: "custom", name: "Otra (compatible con OpenAI)", keyUrl: "", defaultModel: "" },
+  // No es una IA: buscador de internet para el buscador de cupones (1.000 búsquedas gratis al mes, sin tarjeta).
+  { id: "tavily", name: "Tavily (buscador de internet)", keyUrl: "https://app.tavily.com", defaultModel: "basic" },
 ] as const;
 export type AiProviderId = (typeof AI_PROVIDER_INFO)[number]["id"];
 
@@ -52,6 +55,10 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
   const model = s.model?.trim() || info.defaultModel;
   if (s.provider === "gemini")
     return { id: "gemini", name: info.name, kind: "gemini", url: "https://generativelanguage.googleapis.com/v1beta/models", key: s.key, model };
+  if (s.provider === "tavily") {
+    if (model !== "basic" && model !== "advanced") return 'En Tavily el modelo es "basic" (1 crédito por búsqueda) o "advanced" (2 créditos).';
+    return { id: "tavily", name: "Tavily", kind: "tavily", url: TAVILY_URL, key: s.key, model };
+  }
   if (s.provider === "openrouter" && !model.endsWith(":free")) return 'En OpenRouter solo se aceptan modelos gratis (terminan en ":free").';
   if (s.provider === "custom") {
     const base = s.baseUrl?.trim() ?? "";
@@ -68,6 +75,8 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
   }
   return { id: info.id, name: info.name, kind: "openai", url: OPENAI_URLS[info.id]!, key: s.key, model };
 }
+
+const TAVILY_URL = "https://api.tavily.com/search";
 
 type Env = Record<string, string | undefined>;
 const v = (env: Env, k: string) => env[k]?.trim() || undefined;
@@ -273,6 +282,17 @@ export type KeyCheck = { ok: true; model: string; note?: string } | { ok: false;
  * busca uno disponible en la cuenta y lo usa. Un 429 (límite) igual prueba que la clave es válida.
  */
 export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<KeyCheck> {
+  if (p.kind === "tavily") {
+    try {
+      await tavilySearch(p, "cupones de descuento Chile", { maxResults: 1, fetchImpl });
+      return { ok: true, model: p.model };
+    } catch (e) {
+      const err = e instanceof LlmError ? e : undefined;
+      if (err && (err.status === 401 || err.status === 403)) return { ok: false, error: `Tavily dice que la clave no es válida (${err.detail || err.status}).` };
+      if (err?.status === 429 || err?.status === 432) return { ok: true, model: p.model, note: "Tavily aceptó la clave, pero llegaste al límite de tu plan este mes." };
+      return { ok: false, error: `No se pudo conectar con Tavily: ${(e as Error).message}`.slice(0, 220) };
+    }
+  }
   const ping = (model: string) => callOne({ ...p, model }, "Responde solo: ok", "ok", 16, fetchImpl, false);
   try {
     await ping(p.model);
@@ -458,4 +478,79 @@ export async function askWebSearch(
     }
   }
   return null;
+}
+
+
+// ─── Tavily: buscador de internet (no es una IA) ─────────────────────────────
+
+/** Tavily desde el .env (opcional; normalmente la clave se pega en Ajustes). */
+export function tavilyFromEnv(env: Env = processEnv()): LlmProvider | undefined {
+  const key = v(env, "TAVILY_API_KEY");
+  return key ? { id: "tavily", name: "Tavily", kind: "tavily", url: TAVILY_URL, key, model: v(env, "TAVILY_DEPTH") === "advanced" ? "advanced" : "basic" } : undefined;
+}
+
+export interface TavilyPage extends WebSource {
+  /** Fecha de publicación (AAAA-MM-DD), si Tavily la sabe. */
+  published?: string;
+}
+
+/**
+ * Una búsqueda en Tavily: páginas con su texto (el resumen relevante y, si hay, el texto completo recortado).
+ * "basic" gasta 1 crédito; "advanced" 2. Errores con el código HTTP (401 clave, 432/429 límite del plan).
+ */
+export async function tavilySearch(
+  p: LlmProvider,
+  query: string,
+  opts: { maxResults?: number; days?: number; fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+): Promise<TavilyPage[]> {
+  const res = await (opts.fetchImpl ?? fetch)(p.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}` },
+    body: JSON.stringify({
+      query: query.slice(0, 380),
+      search_depth: p.model === "advanced" ? "advanced" : "basic",
+      max_results: opts.maxResults ?? 8,
+      include_raw_content: true,
+      include_answer: false,
+      country: "chile",
+      ...(opts.days && { days: opts.days }),
+    }),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
+  });
+  if (!res.ok) throw await failure(p, res);
+  const data = (await res.json()) as { results?: { url?: string; title?: string; content?: string; raw_content?: string | null; published_date?: string }[] };
+  return (data.results ?? [])
+    .filter((r) => r.url && /^https?:\/\//.test(r.url))
+    .map((r) => {
+      const published = r.published_date ? new Date(r.published_date) : undefined;
+      return {
+        url: r.url!,
+        title: r.title?.slice(0, 120),
+        // Resumen + texto completo recortado alrededor de las palabras que importan (cupón, código, %, banco...).
+        content: [r.content ?? "", focusText(r.raw_content ?? "")].filter(Boolean).join("\n…\n").slice(0, 6_000),
+        published: published && !Number.isNaN(published.getTime()) ? published.toISOString().slice(0, 10) : undefined,
+      };
+    });
+}
+
+/** Trozos del texto de una página alrededor de cupones, códigos y descuentos (para no mandarle a la IA páginas enteras). */
+export function focusText(text: string, max = 4_000): string {
+  if (!text) return "";
+  const t = text.replace(/\s+/g, " ");
+  if (t.length <= max) return t;
+  const re = /cup[oó]n|c[oó]digo|code|descuento|dcto|%|cuotas|tarjeta|banco|bin\b|v[aá]lido|vence|vigencia/gi;
+  const parts: string[] = [];
+  let used = 0;
+  let last = -1;
+  for (const m of t.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i < last) continue;
+    const from = Math.max(0, i - 200);
+    const to = Math.min(t.length, i + 300);
+    parts.push(t.slice(from, to));
+    used += to - from;
+    last = to;
+    if (used >= max) break;
+  }
+  return (parts.length ? parts.join(" … ") : t.slice(0, max)).slice(0, max);
 }

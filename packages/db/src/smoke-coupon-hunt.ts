@@ -56,7 +56,7 @@ try {
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 78, postedAt: new Date(), text: "Paris: 25% dcto pagando con tarjeta CMR este finde" }).onConflictDoNothing();
 
   const id = await createHunt(db, userId, "Paris");
-  await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 30_000, providers: [gemini], fetchImpl: fakeFetch });
+  await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 60_000, providers: [gemini], engines: [], fetchImpl: fakeFetch });
   const hunt = await getHunt(db, userId, id);
   const merged = mergeHunt(hunt!.candidates as HuntCandidate[], today);
   console.log("llamadas a la IA:", calls, "· estado internet:", hunt!.webStatus);
@@ -75,9 +75,55 @@ try {
   if (!codes.includes("PARIS15") || !codes.includes("PARISVIP20")) throw new Error("faltan códigos");
   if (merged.find((c) => c.code === "PARIS15")!.confidence !== "alta") throw new Error("PARIS15 debería tener confianza alta");
 
+  // Tavily + IA que extrae: solo entra el código que está en la página (INVENTADO2 no aparece en ninguna).
+  const tavily: LlmProvider = { id: "tavily", name: "Tavily", kind: "tavily", url: "https://tavily.test/search", key: "t", model: "basic" };
+  let tavilyCalls = 0;
+  const fetchT = (async (url: string, init: RequestInit) => {
+    if (url.startsWith("https://tavily.test")) {
+      tavilyCalls++;
+      return new Response(
+        JSON.stringify({ results: [{ url: "https://www.reddit.com/r/chile/2", title: "Cupones Paris", content: "Me funcionó PARISNAV25 ayer en paris.cl", published_date: "2026-12-18T10:00:00Z" }] }),
+        { status: 200 },
+      );
+    }
+    const prompt = String(JSON.parse(String(init.body)).contents[0].parts[0].text);
+    const campanas = prompt.includes('"campanas"') ? [] : undefined;
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    cupones: [
+                      { codigo: "PARISNAV25", tienda: "Paris", cita: "Me funcionó PARISNAV25 ayer", url: "https://www.reddit.com/r/chile/2", funciona: true },
+                      { codigo: "INVENTADO2", tienda: "Paris", cita: "usa INVENTADO2", url: "https://www.reddit.com/r/chile/2" },
+                    ],
+                    campanas,
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+  const idT = await createHunt(db, userId, "Paris");
+  await runWebHunt(db, idT, { ifNoAi: "skip", budgetMs: 60_000, providers: [], engines: [tavily], extractors: [gemini], fetchImpl: fetchT });
+  const ht = await getHunt(db, userId, idT);
+  const mt = mergeHunt(ht!.candidates as HuntCandidate[], today);
+  console.log("Tavily:", tavilyCalls, "búsquedas ·", (ht!.log as { text: string }[]).map((l) => l.text).filter((t) => t.includes("Tavily")).slice(0, 2));
+  console.log("Tavily cupones:", mt.map((c) => `${c.code} ${c.status} ${c.sources.map((x) => x.date).join(",")}`));
+  if (!mt.some((c) => c.code === "PARISNAV25" && c.sources.some((x) => x.date === "2026-12-18"))) throw new Error("falta PARISNAV25 con la fecha de la página");
+  if (mt.some((c) => c.code === "INVENTADO2")) throw new Error("entró un código que no está en la página");
+  await db.delete(schema.couponHunts).where(sqlIn([idT]));
+
   // Sin IA en la web: queda para el radar.
   const id2 = await createHunt(db, userId, "Ripley");
-  await runWebHunt(db, id2, { ifNoAi: "wait", budgetMs: 10_000, providers: [] });
+  await runWebHunt(db, id2, { ifNoAi: "wait", budgetMs: 10_000, providers: [], engines: [] });
   if (!(await huntsNeedingWeb(db)).includes(id2)) throw new Error("la búsqueda sin IA debería quedar para el radar");
 
   // Parte de Telegram.

@@ -77,6 +77,57 @@ export interface HuntAngle {
   promos?: boolean;
 }
 
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/**
+ * Búsquedas en un buscador (Tavily) para cada frente: 2 por frente. `store` vacío = todas las tiendas.
+ * Se busca con el mes y el año para traer lo reciente.
+ */
+export function huntQueries(angleId: string, store: string, extra: string | undefined, today: string): string[] {
+  const s = store.trim() || "tiendas Chile";
+  const x = extra?.trim() ? ` ${extra.trim()}` : "";
+  const month = `${MONTHS[Number(today.slice(5, 7)) - 1]} ${today.slice(0, 4)}`;
+  const q: Record<string, string[]> = {
+    oficial: [`${s}${x} cupón código de descuento ${month}`, `${s} bases legales promoción código descuento ${today.slice(0, 4)}`],
+    redes: [`${s}${x} código descuento instagram tiktok ${month}`, `${s} cupón telegram ofertas chile`],
+    foros: [`${s}${x} cupón funciona reddit chile`, `cupones ${s} chile verificados ${month}`],
+    bancos: [`${s}${x} descuento pagando con tarjeta banco ${month}`, `${s} cuotas sin interés tarjeta ${month}`],
+    beneficios: [`beneficios ${s} descuento Santander Banco de Chile BCI Scotiabank ${month}`, `${s} descuento Mach Tenpo Mercado Pago BancoEstado ${month}`],
+  };
+  return q[angleId] ?? [`${s}${x} cupón descuento ${month}`];
+}
+
+/**
+ * Prompt para EXTRAER (sin buscar) códigos y campañas de páginas ya leídas por el buscador.
+ * La IA solo puede usar el texto entregado: así los códigos siempre se pueden comprobar contra la página.
+ */
+export function extractPrompt(angle: HuntAngle, target: string, today: string): string {
+  return [
+    `Hoy es ${today} (Chile). Te paso páginas que encontró un buscador al buscar cupones de descuento para ${target}.`,
+    angle.promos
+      ? "Extrae (a) códigos de descuento y (b) campañas con tarjetas, bancos o medios de pago (descuento al pagar con cierta tarjeta, días con descuento, cuotas sin interés, cashback)."
+      : "Extrae los códigos de descuento.",
+    "Reglas:",
+    "- Usa SOLO el texto de las páginas de abajo. NUNCA inventes ni completes códigos, porcentajes ni fechas.",
+    '- "cita" debe ser una frase copiada textual de la página, que contenga el código (o el banco y el beneficio).',
+    '- "url" debe ser la URL de la página de donde sacaste el dato; "publicado", la fecha de esa página si aparece.',
+    "- Descarta lo vencido y lo que no sea para Chile. Solo códigos para escribir al pagar (no referidos de personas).",
+    "- Si no hay nada útil, responde listas vacías.",
+    `Responde SOLO con JSON: ${angle.promos ? `${JSON_SHAPE.slice(0, -1)},${PROMO_SHAPE}}` : JSON_SHAPE}`,
+  ].join("\n");
+}
+
+/** Páginas → texto para la IA (cada una con su URL, título y fecha). */
+export function pagesText(pages: { url: string; title?: string; content?: string; published?: string }[], max = 24_000): string {
+  let out = "";
+  for (const [i, p] of pages.entries()) {
+    const block = `\n### Página ${i + 1}\nURL: ${p.url}\nTítulo: ${p.title ?? ""}\nFecha: ${p.published ?? "desconocida"}\n${p.content ?? ""}\n`;
+    if (out.length + block.length > max) break;
+    out += block;
+  }
+  return out;
+}
+
 /** Frentes de búsqueda: cada uno es una consulta con búsqueda en internet. */
 export const HUNT_ANGLES: HuntAngle[] = [
   {
@@ -225,7 +276,7 @@ export function parseHuntAnswer(
   json: unknown,
   kind: HuntSourceKind,
   today: string,
-  opts: { pages?: { url: string; content?: string }[]; defaultStore?: string } = {},
+  opts: { pages?: { url: string; content?: string }[]; defaultStore?: string; requirePage?: boolean } = {},
 ): HuntCandidate[] {
   const list = (json as { cupones?: unknown })?.cupones;
   if (!Array.isArray(list)) return [];
@@ -237,7 +288,7 @@ export function parseHuntAnswer(
     if (!code) continue;
     const quote = str(r.cita, 300);
     const inPage = (opts.pages ?? []).some((p) => p.content && quoteHasCode(p.content, code));
-    if (!(quote && quoteHasCode(quote, code)) && !inPage) continue;
+    if (opts.requirePage ? !inPage : !(quote && quoteHasCode(quote, code)) && !inPage) continue;
     const published = isoDate(r.publicado);
     const min = typeof r.compra_minima === "number" && r.compra_minima > 0 && r.compra_minima < 100_000_000 ? Math.round(r.compra_minima) : undefined;
     const url = httpUrl(r.url);

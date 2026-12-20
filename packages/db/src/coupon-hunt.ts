@@ -1,6 +1,7 @@
 import {
   HUNT_ANGLES,
   anonymize,
+  askLlmJson,
   askWebSearch,
   chileToday,
   couponLooksDead,
@@ -9,14 +10,19 @@ import {
   extractBins,
   extractCoupons,
   extractJson,
+  extractPrompt,
   foldText,
   isPromo,
   huntPrompt,
+  huntQueries,
   huntTarget,
   llmProviders,
   mergeHunt,
   parseHuntAnswer,
+  pagesText,
   parsePromoAnswer,
+  tavilyFromEnv,
+  tavilySearch,
   verifyPrompt,
   webSearchProviders,
   type HuntCandidate,
@@ -24,9 +30,10 @@ import {
   type HuntPromoCandidate,
   type HuntSourceKind,
   type LlmProvider,
+  type WebSource,
 } from "@rastreador/core";
 import { and, desc, eq, gte, inArray, lt, or, sql, type AnyColumn } from "drizzle-orm";
-import { markAiKey, storedAiProviders } from "./ai-keys";
+import { markAiKey, storedAiProviders, storedSearchProviders } from "./ai-keys";
 import type { Database } from "./client";
 import * as schema from "./schema";
 
@@ -259,14 +266,55 @@ function keepStore<T extends HuntItem>(list: T[], store: string): T[] {
 
 // ─── 1. Internet ─────────────────────────────────────────────────────────────
 
+/** Una respuesta de un frente: el JSON de la IA y las páginas que se leyeron (para comprobar los códigos). */
+interface AngleAnswer {
+  json: unknown;
+  pages: (WebSource & { published?: string })[];
+  via: string;
+}
+
+/** IAs para EXTRAER datos de páginas ya leídas (sin buscar): las del .env y las de Ajustes. */
+async function extractorProviders(db: Database): Promise<(LlmProvider & { keyId?: string })[]> {
+  const stored = await storedAiProviders(db).catch(() => []);
+  const env = llmProviders();
+  return [...env, ...stored.filter((s) => !env.some((e) => e.id === s.id && e.key === s.key))];
+}
+
+/** Buscador de internet: Tavily del .env o de Ajustes. */
+async function searchEngines(db: Database): Promise<(LlmProvider & { keyId?: string })[]> {
+  const env = tavilyFromEnv();
+  const stored = await storedSearchProviders(db).catch(() => []);
+  return [...(env ? [env] : []), ...stored.filter((s) => s.key !== env?.key)];
+}
+
+/** Completa la fecha de cada fuente con la de su página (si la IA no la puso). */
+function withPageDates<T extends HuntItem>(items: T[], pages: AngleAnswer["pages"]): T[] {
+  for (const it of items) {
+    if (it.source.date || !it.source.url) continue;
+    const page = pages.find((p) => p.url === it.source.url);
+    if (page?.published) it.source.date = page.published;
+  }
+  return items;
+}
+
 /**
- * Corre la parte de internet. `ifNoAi`: qué hacer si no hay ninguna IA que busque ("wait" = dejarla para el
- * radar, que tiene las claves del .env; "skip" = saltarla). `budgetMs`: tiempo total disponible.
+ * Corre la parte de internet. Camino principal: Tavily busca y lee las páginas, y una IA (Gemini, Groq...) solo
+ * EXTRAE de ese texto (un código entra solo si aparece en la página). Respaldo, si no hay Tavily o se agotó:
+ * IAs que buscan solas (Groq gpt-oss con browser_search, Gemini con Google Search).
+ * `ifNoAi`: qué hacer si no hay con qué buscar ("wait" = dejarla para el radar; "skip" = saltarla).
+ * `budgetMs`: tiempo total disponible; lo que no alcance lo termina el radar.
  */
 export async function runWebHunt(
   db: Database,
   id: string,
-  opts: { ifNoAi: "wait" | "skip"; budgetMs: number; fetchImpl?: typeof fetch; providers?: (LlmProvider & { keyId?: string })[] },
+  opts: {
+    ifNoAi: "wait" | "skip";
+    budgetMs: number;
+    fetchImpl?: typeof fetch;
+    providers?: (LlmProvider & { keyId?: string })[];
+    engines?: (LlmProvider & { keyId?: string })[];
+    extractors?: (LlmProvider & { keyId?: string })[];
+  },
 ): Promise<void> {
   const started = Date.now();
   const hunt = await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id) });
@@ -280,12 +328,16 @@ export async function runWebHunt(
   }
 
   const providers = opts.providers ?? (await huntProviders(db));
-  if (!providers.length) {
+  const engines = opts.engines ?? (await searchEngines(db));
+  const extractors = engines.length ? (opts.extractors ?? (await extractorProviders(db))) : [];
+  if (!providers.length && !(engines.length && extractors.length)) {
     await append(
       db,
       id,
       [],
-      opts.ifNoAi === "wait" ? "Internet: la web no tiene una IA que busque; lo hace el radar en unos minutos." : "Internet: no hay ninguna IA que busque en la web (Gemini o Groq).",
+      opts.ifNoAi === "wait"
+        ? "Internet: la web no tiene con qué buscar; lo hace el radar en unos minutos."
+        : "Internet: no hay buscador (Tavily en Ajustes) ni IA que busque en la web.",
       { webStatus: opts.ifNoAi === "wait" ? "pending" : "skipped" },
     );
     return;
@@ -293,6 +345,7 @@ export async function runWebHunt(
   await db.update(schema.couponHunts).set({ webStatus: "running", webStartedAt: new Date() }).where(eq(schema.couponHunts.id, id));
 
   const target = huntTarget(hunt.store, hunt.extra ?? undefined);
+  const fetchImpl = opts.fetchImpl ?? fetch;
   const onError = (p: LlmProvider & { keyId?: string }, msg: string) => {
     console.warn(`[cupones] ${msg}`);
     // En Ajustes solo se anota si la CLAVE fue rechazada (401/403). Un modelo de búsqueda que no existe o el límite
@@ -302,78 +355,117 @@ export async function runWebHunt(
   const remaining = () => opts.budgetMs - (Date.now() - started);
   let anyOk = false;
 
-  // IAs que se quedaron sin cuota de búsqueda (429) en esta búsqueda: no se les vuelve a preguntar.
+  // Lo que se quedó sin cuota (429/432) en esta búsqueda: no se le vuelve a preguntar.
   const exhausted = new Set<LlmProvider>();
-  const alive = () => providers.filter((p) => !exhausted.has(p));
+  const alive = (list: LlmProvider[]) => list.filter((p) => !exhausted.has(p));
+  const failed = (p: LlmProvider & { keyId?: string }, m: string) => {
+    if (/respondió 4(29|32)/.test(m)) exhausted.add(p);
+    onError(p, m);
+  };
+  const canSearch = () => alive(providers).length > 0 || (alive(engines).length > 0 && alive(extractors).length > 0);
+
+  /** Tavily: 2 búsquedas → páginas → la IA extrae. null si no se pudo (sin cuota, sin IA). */
+  const viaTavily = async (prompt: string, queries: string[]): Promise<AngleAnswer | null> => {
+    const engine = alive(engines)[0];
+    if (!engine || !alive(extractors).length) return null;
+    const pages: AngleAnswer["pages"] = [];
+    for (const q of queries) {
+      try {
+        for (const pg of await tavilySearch(engine, q, { maxResults: 6, days: 60, fetchImpl, timeoutMs: Math.min(25_000, Math.max(8_000, remaining() - 10_000)) }))
+          if (!pages.some((x) => x.url === pg.url)) pages.push(pg);
+      } catch (e) {
+        failed(engine, (e as Error).message);
+        if (exhausted.has(engine)) return null;
+      }
+    }
+    if (!pages.length) return { json: { cupones: [], campanas: [] }, pages, via: "Tavily" };
+    const answer = await askLlmJson(prompt, pagesText(pages), {
+      providers: alive(extractors),
+      maxTokens: 3000,
+      fetchImpl,
+      onError: (msg) => {
+        const p = extractors.find((x) => msg.startsWith(`${x.name}:`));
+        if (p) failed(p, msg);
+      },
+    });
+    return answer ? { json: answer.json, pages, via: `Tavily + ${answer.provider.name}` } : null;
+  };
+
+  /** Respaldo: la IA busca sola. */
+  const viaAi = async (prompt: string, i: number): Promise<AngleAnswer | null> => {
+    if (!alive(providers).length) return null;
+    const answer = await askWebSearch(prompt, {
+      providers: alive(providers),
+      start: i,
+      fetchImpl,
+      timeoutMs: Math.max(15_000, Math.min(55_000, remaining() - 5_000)),
+      onError: failed,
+    });
+    if (!answer) return null;
+    try {
+      return { json: extractJson(answer.text), pages: answer.sources, via: answer.provider.name };
+    } catch {
+      return { json: {}, pages: answer.sources, via: `${answer.provider.name} (sin JSON)` };
+    }
+  };
+
   const log0 = ((await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id), columns: { log: true } }))?.log ?? []) as HuntLogLine[];
   // Si la búsqueda se retoma (la web se cortó por tiempo), se saltan los frentes ya hechos.
   const pending = HUNT_ANGLES.filter((a) => !log0.some((l) => l.text.startsWith(`${a.label}:`) && !l.text.includes("ninguna IA respondió")));
   if (pending.length < HUNT_ANGLES.length) anyOk = true;
-  // De a 2 frentes a la vez: los planes gratis limitan los tokens por minuto (las páginas leídas cuentan).
+  // De a 2 frentes a la vez: los planes gratis limitan cuántas consultas por minuto aceptan.
   let next = 0;
   const worker = async () => {
     while (next < pending.length) {
-      if (remaining() < 20_000 || !alive().length) return; // se retoma después (radar)
+      if (remaining() < 20_000 || !canSearch()) return; // se retoma después (radar)
       const i = next++;
       const angle = pending[i]!;
-      const answer = await askWebSearch(huntPrompt(angle, target, today), {
-        providers: alive(),
-        start: i,
-        fetchImpl: opts.fetchImpl,
-        timeoutMs: Math.max(15_000, Math.min(55_000, remaining() - 5_000)),
-        onError: (p, m) => {
-          if (/respondió 429/.test(m)) exhausted.add(p);
-          onError(p, m);
-        },
-      });
+      const answer =
+        (await viaTavily(extractPrompt(angle, target, today), huntQueries(angle.id, hunt.store, hunt.extra ?? undefined, today))) ??
+        (await viaAi(huntPrompt(angle, target, today), i));
       if (!answer) {
         await append(db, id, [], `${angle.label}: ninguna IA respondió`);
         continue;
       }
       anyOk = true;
-      let found: HuntCandidate[] = [];
-      let promos: HuntPromoCandidate[] = [];
-      try {
-        const json = extractJson(answer.text);
-        found = keepStore(parseHuntAnswer(json, angle.kind, today, { pages: answer.sources, defaultStore: hunt.store }), hunt.store);
-        if (angle.promos) promos = keepStore(parsePromoAnswer(json, angle.kind, today, { defaultStore: hunt.store }), hunt.store);
-      } catch {
-        /* la IA no devolvió JSON: cuenta como nada encontrado */
-      }
+      // Con páginas leídas por Tavily, el código tiene que estar en una de ellas (no basta la cita de la IA).
+      const strict = answer.via.startsWith("Tavily");
+      const found = withPageDates(
+        keepStore(parseHuntAnswer(answer.json, angle.kind, today, { pages: answer.pages, defaultStore: hunt.store, requirePage: strict }), hunt.store),
+        answer.pages,
+      );
+      const promos = angle.promos ? withPageDates(keepStore(parsePromoAnswer(answer.json, angle.kind, today, { defaultStore: hunt.store }), hunt.store), answer.pages) : [];
       const what = [found.length && `${found.length} códigos`, promos.length && `${promos.length} campañas`].filter(Boolean).join(" y ") || "nada";
-      await append(db, id, [...found, ...promos], `${angle.label}: ${what} (${answer.provider.name}, ${answer.sources.length} páginas)`);
+      await append(db, id, [...found, ...promos], `${angle.label}: ${what} (${answer.via}, ${answer.pages.length} páginas)`);
     }
   };
   await Promise.all([worker(), worker()]);
   if (next < pending.length) {
-    // No alcanzó el tiempo o la IA llegó a su límite por minuto: la parte de internet queda "running" y el radar
+    // No alcanzó el tiempo o se llegó al límite por minuto: la parte de internet queda "running" y el radar
     // termina los frentes que faltan unos minutos después (huntsNeedingWeb).
-    await append(db, id, [], alive().length ? "Internet: sigue en segundo plano (faltan frentes; los termina el radar)." : "Internet: las IAs llegaron a su límite gratis por ahora; el radar reintenta en unos minutos.");
+    await append(db, id, [], canSearch() ? "Internet: sigue en segundo plano (faltan frentes; los termina el radar)." : "Internet: se llegó al límite gratis por ahora; el radar reintenta en unos minutos.");
     return;
   }
 
   // Segunda vuelta: ¿siguen funcionando hoy? Solo los que no tienen confianza alta y no están vencidos.
   const fresh = await db.query.couponHunts.findFirst({ where: eq(schema.couponHunts.id, id), columns: { candidates: true } });
   const merged = mergeHunt((fresh?.candidates ?? []) as HuntItem[], today);
-  const toCheck = merged.filter((c) => c.status !== "vencido" && c.confidence !== "alta").slice(0, 8);
-  if (anyOk && toCheck.length && alive().length && remaining() > 20_000) {
-    const answer = await askWebSearch(verifyPrompt(toCheck, today), {
-      providers: alive(),
-      start: 1,
-      fetchImpl: opts.fetchImpl,
-      timeoutMs: Math.min(40_000, remaining() - 3_000),
-      onError: (p, m) => onError(p, m),
-    });
-    let found: HuntCandidate[] = [];
-    if (answer) {
-      try {
-        const wanted = new Set(toCheck.map((c) => c.code));
-        found = parseHuntAnswer(extractJson(answer.text), "web", today, { pages: answer.sources, defaultStore: hunt.store }).filter((c) => wanted.has(c.code));
-      } catch {
-        /* sin JSON */
-      }
-    }
-    await append(db, id, found, `Revisión de vigencia: ${answer ? `${found.length} reportes sobre ${toCheck.length} códigos` : "ninguna IA respondió"}`);
+  const toCheck = merged.filter((c) => c.status !== "vencido" && c.confidence !== "alta").slice(0, 4);
+  if (anyOk && toCheck.length && canSearch() && remaining() > 20_000) {
+    const prompt = verifyPrompt(toCheck, today);
+    const answer =
+      (await viaTavily(`${prompt}\nUsa SOLO el texto de las páginas que te paso.`, toCheck.map((c) => `"${c.code}" ${c.store ?? hunt.store} cupón`))) ??
+      (await viaAi(prompt, 1));
+    const wanted = new Set(toCheck.map((c) => c.code));
+    const found = answer
+      ? withPageDates(
+          parseHuntAnswer(answer.json, "web", today, { pages: answer.pages, defaultStore: hunt.store, requirePage: answer.via.startsWith("Tavily") }).filter((c) =>
+            wanted.has(c.code),
+          ),
+          answer.pages,
+        )
+      : [];
+    await append(db, id, found, `Revisión de vigencia: ${answer ? `${found.length} reportes sobre ${toCheck.length} códigos (${answer.via})` : "ninguna IA respondió"}`);
   }
   await append(db, id, [], undefined, { webStatus: anyOk ? "done" : "error" });
 }
