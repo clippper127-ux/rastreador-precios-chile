@@ -90,7 +90,7 @@ try {
 
 // La página publicada (Vercel sale a internet por otra red: una tienda puede responder distinto que a GitHub).
 const APP = process.env.APP_URL ?? "https://rastreador-precios-chile.vercel.app";
-for (const raw of ["freidora de aire", "audifonos sony"]) {
+for (const raw of ["polera froens oversize", "iphone 15 128gb"]) {
   const t = Date.now();
   const r = await fetch(`${APP}/buscar?q=${encodeURIComponent(raw)}`, { signal: AbortSignal.timeout(40_000) });
   const text = (await r.text()).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
