@@ -122,6 +122,15 @@ const SYNONYMS: Record<string, string> = {
   console: "consola",
   headphone: "audifono",
   celular: "smartphone",
+  // Colores: "polera negra" también es "Polera Mujer Negro".
+  negra: "negro",
+  blanca: "blanco",
+  roja: "rojo",
+  amarilla: "amarillo",
+  morada: "morado",
+  rosada: "rosado",
+  dorada: "dorado",
+  plateada: "plateado",
   // Género ("hombres" queda "hombr" al pasar a singular).
   hombr: "hombre",
   caballero: "hombre",

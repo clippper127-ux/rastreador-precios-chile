@@ -67,13 +67,17 @@ export async function searchServerStores(q: ParsedQuery): Promise<StoreSearchOut
     ...[falabellaSearch, ...OPEN_SHOPS].filter((s) => all.find((x) => x.id === s.id)?.enabled !== false),
   ];
 
+  // Shopify corta (429) a la cuarta búsqueda seguida entre todas sus tiendas: un solo turno por búsqueda, 3 por minuto.
+  let shopify: Promise<boolean> | undefined;
+  const poolTurn = () => (shopify ??= takeRateLimit(d, "search:pool:shopify", 3, 60));
+
   return Promise.all(
     searchable.map(async (a): Promise<StoreSearchOutcome> => {
       const base = { storeId: a.id, storeName: a.name };
       const key = `${a.id}|${queryKey(q)}`;
       const hit = cache.get(key);
       if (hit && Date.now() - hit.at < CACHE_MS) return { ...base, status: "cached", results: hit.results };
-      if (!(await takeRateLimit(d, `search:${a.id}`, 6, 60))) return { ...base, status: "limited", results: [] };
+      if (a.pool || a.id === "vans" ? !(await poolTurn()) : !(await takeRateLimit(d, `search:${a.id}`, 6, 60))) return { ...base, status: "limited", results: [] };
 
       const url = new URL(a.searchUrl(q.raw));
       if (!isAllowed(await robotsFor(url.origin), url.pathname + url.search)) return { ...base, status: "blocked", results: [] };

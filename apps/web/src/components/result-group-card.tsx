@@ -126,7 +126,7 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">{storeNames[i.storeId] ?? i.storeId}</p>
                 <div className="mt-0.5 flex flex-wrap gap-1.5">
-                  {i.sellerType === "third_party" && <Badge variant="outline">Vendedor tercero{i.seller ? `: ${i.seller}` : ""}</Badge>}
+                  {i.sellerType === "third_party" && <Badge variant="outline" className="block max-w-full truncate" title={i.seller}>{i.seller ? `Vende: ${i.seller}` : "Vendedor externo"}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
                   {isGoogleResult(i) && <span className="text-xs text-muted-foreground">vía Google Shopping</span>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}

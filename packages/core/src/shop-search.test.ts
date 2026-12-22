@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { providerFromKey, type LlmProvider } from "./llm";
+import { matchesQuery, parseQuery } from "./search";
 import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseWooSearch, shoppingPrice } from "./shop-search";
 
 const item = JSON.parse(readFileSync(new URL("./capture/__fixtures__/falabella-cmr-search-item.json", import.meta.url), "utf8")) as Record<string, unknown>;
@@ -55,4 +56,9 @@ describe("Google Shopping", () => {
     const e = await googleShopping(p, "x", bad).catch((x: Error) => x);
     expect((e as Error).message).not.toContain("secreta123");
   });
+});
+
+it("«polera negra» calza con «Polera Mujer Negro»", () => {
+  expect(matchesQuery(parseQuery("polera negra"), "Polera Algodón Mujer Negro")).toBe(true);
+  expect(matchesQuery(parseQuery("polera negra"), "Polera Algodón Mujer Blanca")).toBe(false);
 });

@@ -57,7 +57,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title={`“${q.raw}”`} description="Resultados agrupados por producto, de menor a mayor precio." />
+      <PageHeader title={`“${q.raw}”`} description="Precios por producto y tienda." />
       {fromEan && /^\d{8,14}$/.test(fromEan) && (
         <p role="status" className="flex items-center gap-2 rounded-xl bg-accent p-3 text-sm text-accent-foreground">
           <Barcode aria-hidden className="size-4 shrink-0" />
@@ -99,7 +99,7 @@ async function Results({
 }) {
   const [stores, solotodo, google] = await Promise.all([searchServerStores(q), searchSoloTodo(q), userId ? searchGoogle(userId, q) : undefined]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
-  const small = new Set(OPEN_SHOPS.map((s) => s.id));
+  const small = new Set(["vans", ...OPEN_SHOPS.map((s) => s.id)]);
   const server = [...stores.filter((s) => !small.has(s.storeId)), solotodo, ...(google ? [google] : [])];
   // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
   // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
@@ -184,7 +184,7 @@ async function Results({
           {userId && !google && (
             <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">
               ¿Quieres comparar más tiendas (Paris, Ripley, Mercado Libre…)? Activa Google Shopping gratis en{" "}
-              <Link href="/ajustes#ias" className="font-medium text-brand underline-offset-4 hover:underline">
+              <Link href="/configuracion#ias" className="font-medium text-brand underline-offset-4 hover:underline">
                 Ajustes
               </Link>
               .

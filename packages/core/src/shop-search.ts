@@ -18,6 +18,8 @@ export interface SearchSource {
   name: string;
   searchUrl(query: string): string;
   search(query: string, ctx: AdapterContext): Promise<SearchResult[]>;
+  /** Fuentes que comparten un mismo límite por minuto (Shopify cuenta todas sus tiendas juntas). */
+  pool?: string;
 }
 
 async function textOf(res: Response, id: string): Promise<string> {
@@ -109,7 +111,7 @@ export function parseWooSearch(json: string, storeId: string): SearchResult[] {
 const shopify = (domain: string, name: string): SearchSource => {
   const a = createShopifyAdapter({ id: siteStoreId(domain), name, domain });
   const url = (q: string) => `https://www.${domain}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=10`;
-  return { id: a.id, name, searchUrl: url, search: (q, ctx) => a.search!(q, ctx) };
+  return { id: a.id, name, searchUrl: url, search: (q, ctx) => a.search!(q, ctx), pool: "shopify" };
 };
 const woo = (domain: string, name: string): SearchSource => {
   const id = siteStoreId(domain);
@@ -127,9 +129,6 @@ export const OPEN_SHOPS: SearchSource[] = [
   shopify("aufbau.cl", "Aufbau"),
   shopify("mashini.cl", "Mashini"),
   shopify("crossmountain.cl", "Cross Mountain"),
-  shopify("lafetechocolat.com", "La Fête"),
-  woo("infosep.cl", "Infosep"),
-  woo("centralgamer.cl", "Central Gamer"),
   woo("clubdeperrosygatos.cl", "Club de Perros y Gatos"),
 ];
 
