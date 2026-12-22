@@ -15,6 +15,7 @@ import {
   dealId,
   HOT_LEVELS,
   historyCheck,
+  hotGate,
   hotScore,
   isRepeatDeal,
   formatCLP,
@@ -745,11 +746,10 @@ export async function scoreHotPosts(db: Database): Promise<number> {
         ),
       );
     const seen = new Set(recent.map((r) => r.fingerprint));
-    const perChannel = new Map<string, number>();
-    for (const m of recent) {
-      if (m.at.getTime() >= Date.now() - HOT_WINDOW_MS) perChannel.set(m.channelId, (perChannel.get(m.channelId) ?? 0) + 1);
-    }
+    const channel1h = new Map<string, number>();
+    for (const m of recent) if (m.at.getTime() >= Date.now() - 3_600_000) channel1h.set(m.channelId, (channel1h.get(m.channelId) ?? 0) + 1);
     let used = recent.length;
+    let used6h = recent.filter((m) => m.at.getTime() >= Date.now() - 6 * 3_600_000).length;
     let own = users.get(sub.userId);
     if (!own) {
       own = { recent: await recentlyNotified(db, sub.userId), taste: await tasteOf(db, sub.userId, profile.radarKeywords) };
@@ -770,23 +770,18 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       .map((p) => {
         const links = (p.storeLinks as { url: string }[]).map((l) => l.url);
         const mins = links.map((u) => histMin.get(u)).filter((n): n is number => !!n);
-        const r = hotScore(
-          {
-            text: p.text,
-            prices: p.prices,
-            discountPct: p.discountPct,
-            flags: p.flags,
-            reactions: p.reactions,
-            replies: p.replies,
-            historicalMin: mins.length ? Math.min(...mins) : null,
-            buzz: buzz.get(p.id),
-            linkAsks: asks.get(p.id),
-            hasLink: p.links.length > 0 || (p.storeLinks as unknown[]).length > 0,
-          },
-          profile.radarHotWords,
-        );
+        const base = {
+          text: p.text,
+          prices: p.prices,
+          discountPct: p.discountPct,
+          flags: p.flags,
+          historicalMin: mins.length ? Math.min(...mins) : null,
+          hasLink: p.links.length > 0 || (p.storeLinks as unknown[]).length > 0,
+        };
+        const r = hotScore({ ...base, reactions: p.reactions, replies: p.replies, buzz: buzz.get(p.id), linkAsks: asks.get(p.id) }, profile.radarHotWords);
+        const born = hotScore(base, profile.radarHotWords).score;
         const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length);
-        return { p, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
+        return { p, born: born > 0 ? born + t.score : born, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
       })
       // Solo mensajes con link para comprar: sin link es una conversación (o el aviso no te sirve para comprar).
       .filter((c) => (c.p.links.length > 0 || (c.p.storeLinks as unknown[]).length > 0) && c.score >= level.minScore)
@@ -794,12 +789,12 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       .sort((a, b) => b.score - a.score);
 
     for (const c of candidates) {
-      if (used >= level.dailyCap) break;
       if (c.p.fingerprint && seen.has(c.p.fingerprint)) continue;
       const id = idOf(c.p);
       if (isRepeatDeal(id, notified)) continue;
-      // Máx. 2 por grupo en la ventana: un canal que publica en lote no copa los avisos.
-      if ((perChannel.get(c.p.channelId) ?? 0) >= 2) continue;
+      const ageMin = (Date.now() - c.p.postedAt.getTime()) / 60_000;
+      const inChannel = channel1h.get(c.p.channelId) ?? 0;
+      if (!hotGate({ ageMin, score: c.score, bornScore: c.born, level, used24h: used, used6h, channel1h: inChannel })) continue;
       const rows = await db
         .insert(schema.dealMatches)
         .values({ userId: sub.userId, postId: c.p.id, reasons: [`🔥 Oferta destacada: ${c.reasons.join(" · ")}`], hot: true })
@@ -808,9 +803,10 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       if (rows.length) {
         marked++;
         used++;
+        used6h++;
         if (c.p.fingerprint) seen.add(c.p.fingerprint);
         notified.push(id);
-        perChannel.set(c.p.channelId, (perChannel.get(c.p.channelId) ?? 0) + 1);
+        channel1h.set(c.p.channelId, inChannel + 1);
       }
     }
   }

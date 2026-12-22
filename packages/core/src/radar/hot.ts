@@ -22,6 +22,35 @@ export const HOT_LEVELS: Record<Exclude<HotLevel, 0>, { label: string; minScore:
   3: { label: "Muchas", minScore: 4, dailyCap: 20 },
 };
 
+/** Minutos de vida: la que ya era buena al salir, y la que recién destacó por las reacciones del grupo. */
+export const FRESH_MIN = 45;
+const CROWD_MIN = 180;
+
+export interface HotGateInput {
+  ageMin: number;
+  /** Puntaje ahora, y el que tenía al salir (sin reacciones ni conversación). */
+  score: number;
+  bornScore: number;
+  level: { minScore: number; dailyCap: number };
+  /** Avisos ya enviados: últimas 24 h, últimas 6 h, y de este grupo en la última hora. */
+  used24h: number;
+  used6h: number;
+  channel1h: number;
+}
+
+/**
+ * ¿Se avisa AHORA? Los topes descartan, nunca dejan en fila: antes una oferta esperaba horas a que se liberara
+ * un cupo y llegaba agotada. Las excepcionales pasan aunque el tope esté lleno (hasta 5 extra al día).
+ */
+export function hotGate(g: HotGateInput): boolean {
+  const { minScore, dailyCap } = g.level;
+  if (g.score < minScore) return false;
+  if (g.ageMin > (g.bornScore >= minScore ? FRESH_MIN : CROWD_MIN)) return false;
+  if (g.score >= minScore + 3) return g.used24h < dailyCap + 5 && g.channel1h < 4;
+  // Repartidas en el día: que la madrugada no gaste los avisos de la tarde.
+  return g.used24h < dailyCap && g.used6h < Math.ceil(dailyCap * 0.4) && g.channel1h < 2;
+}
+
 /** Palabras que suelen acompañar una oferta muy buena (se suman a las del usuario). */
 export const HOT_WORDS = [
   "regalado",

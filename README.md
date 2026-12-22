@@ -178,10 +178,10 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Filtros por categoría** (Radar → Qué avisarte): "Nunca avisarme de" (p. ej. Ropa interior), "Avisarme solo de"
   y palabras bloqueadas. Se aplican a destacadas y errores de precio; lo que sigues y tus palabras a vigilar llegan igual.
   Las categorías se detectan por palabras del mensaje (`packages/core/src/radar/categories.ts`).
-- **Frecuencia:** el workflow `Radar` corre cada 10 min (repo público) (`pnpm radar:once`). Si tu PC está prendido, el
+- **Frecuencia:** el workflow `Radar` corre cada 5 min (repo público) (`pnpm radar:once`). Si tu PC está prendido, el
   **radar del PC** pregunta cada minuto por mensajes nuevos y avisa al tiro; mientras está activo (latido en
   `/api/health` → `radarLive`), GitHub se salta sus pasadas para no gastar minutos.
-  - **Despertador:** GitHub atrasa (o se salta) los cron, así que Supabase lanza el workflow cada 10 min con
+  - **Despertador:** GitHub atrasa (o se salta) los cron, así que Supabase lanza el workflow cada 5 min con
     `pg_cron` + `pg_net` (job `radar-despertador`). Usa un token *fine-grained* de GitHub solo con **Actions: Read and
     write** sobre este repo, guardado cifrado en Supabase Vault (`gh_dispatch_token`); en `.env` va como
     `GH_DISPATCH_TOKEN` solo para cargarlo. El token actual **vence el 25-11-2027**. Si vence: regenerarlo en GitHub, pegarlo en `.env` y volver a

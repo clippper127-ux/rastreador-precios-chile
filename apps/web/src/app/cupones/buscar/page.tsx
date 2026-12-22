@@ -129,7 +129,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
         )}
         {running(tg) && (
           <p className="text-xs text-muted-foreground">
-            La parte de Telegram la hace el radar (tu PC si está prendido, si no GitHub cada ~10 min). Esta página se actualiza sola.
+            La parte de Telegram la hace el radar (tu PC si está prendido, si no GitHub cada ~5 min). Esta página se actualiza sola.
           </p>
         )}
       </div>

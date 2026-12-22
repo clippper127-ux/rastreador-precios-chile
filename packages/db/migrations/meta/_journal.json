@@ -176,6 +176,13 @@
       "when": 1797905950274,
       "tag": "0024_revoke_public_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797921447056,
+      "tag": "0025_radar_cada_5_min",
+      "breakpoints": true
     }
   ]
 }

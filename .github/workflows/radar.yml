@@ -1,8 +1,8 @@
 name: Radar
 
-# Radar de ofertas de Telegram cada 10 min (repo público: minutos ilimitados). Lee canales, grupos de la
+# Radar de ofertas de Telegram cada 5 min (repo público: minutos ilimitados). Lee canales, grupos de la
 # cuenta dedicada y mensajes del bot. Si el radar del PC está activo (latido < 3 min), la pasada se salta.
-# GitHub atrasa los cron: un despertador en Supabase (pg_cron) también la lanza por workflow_dispatch.
+# GitHub atrasa los cron: un despertador en Supabase (pg_cron) la lanza cada 5 min por workflow_dispatch.
 on:
   schedule:
     - cron: "*/10 * * * *"
