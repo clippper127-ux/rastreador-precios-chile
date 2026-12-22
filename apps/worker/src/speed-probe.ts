@@ -18,12 +18,12 @@ if (ref) {
   console.log(`# SESIÓN claves asimétricas=${keys.length} ${keys.map((k) => k.alg).join(",")}`);
 }
 
-for (const path of ["/", "/login", "/cupones", "/radar", "/cupones", "/login"]) {
+for (const path of ["/", "/login", "/buscar?q=mochila", "/cupones/tarjetas", "/estado", "/buscar?q=mochila", "/login"]) {
   const t = performance.now();
   const r = await fetch(APP + path, { redirect: "manual" });
   const first = Math.round(performance.now() - t);
-  await r.text();
-  console.log(`# WEB ${path}: ${r.status} primer byte ${first} ms, total ${Math.round(performance.now() - t)} ms, región ${r.headers.get("x-vercel-id")?.split("::").slice(0, -1).join("→")}, caché ${r.headers.get("x-vercel-cache")}`);
+  const body = await r.text();
+  console.log(`# WEB ${path}: ${r.status} primer byte ${first} ms, total ${Math.round(performance.now() - t)} ms, región ${r.headers.get("x-vercel-id")?.split("::").slice(0, -1).join("→")}, caché ${r.headers.get("x-vercel-cache")}, nueva=${body.includes("nav-progress") || body.includes("Buscando en")}, id=${r.headers.get("x-vercel-id")?.replace(/-[^:]*$/, "")}`);
 }
 
 const db = createDb(env.databaseUrl, { max: 1 });
