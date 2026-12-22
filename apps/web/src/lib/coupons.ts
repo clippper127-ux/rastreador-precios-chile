@@ -2,6 +2,7 @@ import "server-only";
 import { anonymize, detectStore, extractBankPromos, type CardTier, type CardType } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { unstable_cache } from "next/cache";
 import { db } from "./db";
 
 export interface CouponRow {
@@ -38,7 +39,7 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
   const base = and(inArray(schema.dealCoupons.channelId, channelIds), gte(schema.dealCoupons.lastSeenAt, since));
   const all = d.select({ store: schema.dealCoupons.store }).from(schema.dealCoupons).where(base);
   const found = d
-    .select({ c: schema.dealCoupons, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId } })
+    .select({ c: schema.dealCoupons, ch: { title: schema.dealChannels.title, handle: schema.dealChannels.handle }, post: { externalId: schema.dealPosts.externalId } })
     .from(schema.dealCoupons)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealCoupons.channelId))
     .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealCoupons.postId))
@@ -136,7 +137,7 @@ async function getBins(userId: string, channelIds: string[], days = 30): Promise
   const rows = await db()
     .select({
       b: schema.dealBins,
-      ch: schema.dealChannels,
+      ch: { title: schema.dealChannels.title, handle: schema.dealChannels.handle },
       post: { externalId: schema.dealPosts.externalId },
       yes: sql<number>`(select count(*)::int from ${v} where ${v.binId} = ${schema.dealBins.id} and ${v.works})`,
       no: sql<number>`(select count(*)::int from ${v} where ${v.binId} = ${schema.dealBins.id} and not ${v.works})`,
@@ -181,8 +182,16 @@ export interface PromoRow {
   messageUrl: string | null;
 }
 
-/** Descuentos con tarjetas y bancos publicados en los grupos (duran poco: 14 días). */
+/** Descuentos con tarjetas y bancos publicados en los grupos (14 días). Lee muchos mensajes: se guarda 1 h para no gastar tráfico de la base. */
 async function getPromos(channelIds: string[]): Promise<PromoRow[]> {
+  const rows = await cachedPromos([...channelIds].sort());
+  // La caché guarda texto: las fechas vuelven como string.
+  return rows.map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
+}
+
+const cachedPromos = unstable_cache(readPromos, ["promos-tarjetas-v1"], { revalidate: 3_600 });
+
+async function readPromos(channelIds: string[]): Promise<PromoRow[]> {
   const p = schema.dealPosts;
   const rows = await db()
     .select({ text: p.text, links: p.links, externalId: p.externalId, postedAt: p.postedAt, title: schema.dealChannels.title, handle: schema.dealChannels.handle })
@@ -197,7 +206,7 @@ async function getPromos(channelIds: string[]): Promise<PromoRow[]> {
       ),
     )
     .orderBy(desc(p.postedAt))
-    .limit(400);
+    .limit(250);
   const out = new Map<string, PromoRow>();
   for (const r of rows)
     for (const x of extractBankPromos(r.text)) {

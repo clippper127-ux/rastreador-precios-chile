@@ -1,12 +1,11 @@
-import { extractBins } from "@rastreador/core";
-import { shoppingProvider } from "@rastreador/db/ai-keys";
-import { createDb, schema } from "@rastreador/db";
-import { gte, sql } from "drizzle-orm";
+import { createDb } from "@rastreador/db";
+import { sql } from "drizzle-orm";
 import { env } from "./env";
 
 /*
  * Diagnóstico de velocidad y de BIN (`pnpm --filter @rastreador/worker speed:probe`).
  * Los registros son públicos: solo tiempos, regiones y totales; nunca mensajes, grupos ni números.
+ * Todo se calcula en la base: bajar los mensajes gasta el tráfico gratis de Supabase (5 GB al mes).
  */
 const url = new URL(env.databaseUrl!);
 console.log(`# BASE región=${url.hostname.match(/[a-z]{2}-[a-z]+-\d/)?.[0] ?? "directa"} puerto=${url.port}`);
@@ -37,10 +36,6 @@ try {
   await plan("mensajes 7 días", sql`select * from deal_posts p where p.posted_at > now() - interval '7 days' order by p.posted_at desc limit 200`);
   const [n] = (await db.execute(sql`select (select count(*) from deal_posts)::int posts, (select count(*) from deal_coupons)::int coupons, (select count(*) from deal_bins)::int bins, (select count(*) from deal_bins where last_seen_at > now() - interval '30 days')::int bins30`)) as unknown as Record<string, number>[];
   console.log(`# TOTALES ${JSON.stringify(n)}`);
-  const posts = await db.select({ text: schema.dealPosts.text }).from(schema.dealPosts).where(gte(schema.dealPosts.postedAt, new Date(Date.now() - 30 * 86_400_000)));
-  const six = posts.filter((p) => /(?<!\d)[2-6]\d{3}[\s.-]?\d{2}(?![\s.-]?\d)/.test(p.text));
-  const named = posts.filter((p) => /\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i.test(p.text));
-  console.log(`# BIN mensajes 30 días=${posts.length}, con 6 dígitos=${six.length}, que hablan de BIN=${named.length}, ambas=${named.filter((p) => six.includes(p)).length}, reconocidos=${posts.filter((p) => extractBins(p.text).length).length}`);
   // Atraso de las ofertas (publicada → avisada) por día.
   const lag = (await db.execute(sql`
     select (m.created_at at time zone 'America/Santiago')::date::text dia, count(*)::int n,
@@ -50,23 +45,7 @@ try {
     from deal_matches m join deal_posts p on p.id = m.post_id
     where m.hot and m.notified_at is not null and m.created_at > now() - interval '6 days' group by 1 order by 1`)) as unknown as Record<string, unknown>[];
   for (const l of lag) console.log(`# ATRASO ${JSON.stringify(l)}`);
-  // Ficha de Google → link directo de la tienda (consulta genérica; solo nombres de campos y dominios).
-  const [k] = await db.select().from(schema.aiKeys).where(sql`${schema.aiKeys.provider} = 'serpapi'`).limit(1);
-  const p = k && (await shoppingProvider(db, k.userId));
-  if (p) {
-    const get = async (q: Record<string, string>) => (await (await fetch(`${p.url}?${new URLSearchParams({ ...q, api_key: p.key ?? "" })}`, { signal: AbortSignal.timeout(25_000) })).json()) as Record<string, unknown>;
-    const list = ((await get({ engine: "google_shopping", q: "audifonos sony wh-ch720n", gl: "cl", hl: "es", google_domain: "google.cl" })).shopping_results ?? []) as Record<string, string>[];
-    console.log(`# GOOGLE campos: ${Object.keys(list[0] ?? {}).join(",")}`);
-    const token = list[0]?.immersive_product_page_token;
-    if (token) {
-      const d = await get({ engine: "google_immersive_product", page_token: token, gl: "cl", hl: "es" });
-      const pr = d.product_results as { stores?: Record<string, string>[] } | undefined;
-      console.log(`# GOOGLE ficha: ${Object.keys(d).join(",")} · ${Object.keys(pr ?? {}).join(",")} · error=${String(d.error ?? "no").slice(0, 80)}`);
-      console.log(`# GOOGLE tienda campos: ${Object.keys(pr?.stores?.[0] ?? {}).join(",")}`);
-      for (const s of pr?.stores ?? []) console.log(`# GOOGLE tienda: ${s.name} ${s.price} ${s.link && URL.canParse(s.link) ? new URL(s.link).hostname + new URL(s.link).pathname.slice(0, 70) : "sin link"}`);
-    }
-  }
-  const [stored] = (await db.execute(sql`select count(*)::int total, count(bank)::int con_banco, count(store)::int con_tienda, count(benefit)::int con_beneficio, count(card_type)::int con_tipo, count(card_tier)::int con_categoria, count(*) filter (where store = 'Varsovienne')::int ejemplo, count(*) filter (where last_seen_at > now() - interval '3 days')::int ultimos_3_dias from deal_bins`)) as unknown as Record<string, number>[];
+  const [stored] = (await db.execute(sql`select count(*)::int total, count(bank)::int con_banco, count(*) filter (where cardinality(stores) > 0)::int con_tienda, count(benefit)::int con_beneficio, count(card_type)::int con_tipo, count(card_tier)::int con_categoria, count(*) filter (where 'Varsovienne' = any(stores))::int ejemplo, count(*) filter (where last_seen_at > now() - interval '3 days')::int ultimos_3_dias from deal_bins`)) as unknown as Record<string, number>[];
   console.log(`# BIN GUARDADOS ${JSON.stringify(stored)}`);
 } finally {
   await db.$client.end();

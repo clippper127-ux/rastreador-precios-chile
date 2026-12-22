@@ -62,7 +62,21 @@ export async function getRadar(userId: string) {
   const ids = sources.filter((s) => s.enabled).map((s) => s.id);
   const rows = ids.length
     ? await d
-        .select({ post: schema.dealPosts, channel: schema.dealChannels, match: schema.dealMatches })
+        // Solo lo que se muestra: el plan gratis de Supabase cobra por lo que se baja.
+        .select({
+          post: {
+            id: schema.dealPosts.id,
+            externalId: schema.dealPosts.externalId,
+            postedAt: schema.dealPosts.postedAt,
+            text: schema.dealPosts.text,
+            storeLinks: schema.dealPosts.storeLinks,
+            prices: schema.dealPosts.prices,
+            discountPct: schema.dealPosts.discountPct,
+            flags: schema.dealPosts.flags,
+          },
+          channel: { title: schema.dealChannels.title, handle: schema.dealChannels.handle },
+          match: { reasons: schema.dealMatches.reasons },
+        })
         .from(schema.dealPosts)
         .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealPosts.channelId))
         .leftJoin(

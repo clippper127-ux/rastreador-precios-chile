@@ -22,8 +22,8 @@ const nextConfig: NextConfig = {
   },
   transpilePackages: ["@rastreador/core", "@rastreador/db"],
   // Búsqueda por foto: la imagen ya viene reducida (~1280 px), pero se deja margen.
-  // Menú y pestañas al instante: lo adelantado sirve 3 min y lo ya visitado 1 min (guardar algo lo refresca al tiro).
-  experimental: { serverActions: { bodySizeLimit: "2mb" }, staleTimes: { dynamic: 60, static: 180 } },
+  // Menú y pestañas al instante: lo adelantado sirve 5 min (menos tráfico de la base) y lo ya visitado 1 min (guardar algo lo refresca al tiro).
+  experimental: { serverActions: { bodySizeLimit: "2mb" }, staleTimes: { dynamic: 60, static: 300 } },
   images: {
     // Imágenes de producto de las tiendas. Se amplía al agregar adaptadores.
     remotePatterns: [
