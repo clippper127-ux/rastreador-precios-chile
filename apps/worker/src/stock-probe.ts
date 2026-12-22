@@ -18,6 +18,16 @@ const print = (name: string, m: Map<string, number>) => {
 };
 try {
   const posts = await db.select().from(schema.dealPosts).where(sql`${schema.dealPosts.postedAt} > now() - interval '5 days'`).orderBy(desc(schema.dealPosts.postedAt)).limit(400);
+  // Atraso desde que se publica hasta que se avisa: en guardarse, en decidir avisar y en enviarse (minutos).
+  const lag = (await db.execute(sql`
+    select m.hot, p.channel_id like 'u:%' as cuenta, count(*)::int as n,
+      percentile_cont(array[0.5, 0.9]) within group (order by extract(epoch from m.created_at - p.posted_at) / 60) as decidir,
+      percentile_cont(array[0.5, 0.9]) within group (order by extract(epoch from m.notified_at - m.created_at) / 60) as enviar,
+      percentile_cont(array[0.5, 0.9]) within group (order by extract(epoch from m.notified_at - p.posted_at) / 60) as total
+    from deal_matches m join deal_posts p on p.id = m.post_id
+    where m.notified_at is not null and m.created_at > now() - interval '5 days' group by 1, 2`)) as unknown as Record<string, unknown>[];
+  const mins = (v: unknown) => (v as number[]).map((x) => Math.round(x)).join(" / ");
+  for (const l of lag) console.log(`# Atraso (mitad / 90 %, min) destacada=${l.hot} cuenta=${l.cuenta} n=${l.n}: decidir ${mins(l.decidir)} · enviar ${mins(l.enviar)} · total ${mins(l.total)}`);
   const kinds = new Map<string, number>();
   const results = new Map<string, number>();
   const until = Date.now() + 80_000;
