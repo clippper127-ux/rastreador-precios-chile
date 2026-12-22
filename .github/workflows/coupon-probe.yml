@@ -13,7 +13,7 @@ on:
         default: ""
 
       stock:
-        description: 'si = revisión de stock; buscador = fuentes del buscador de productos; vacío = cupones'
+        description: 'si = revisión de stock; buscador = fuentes del buscador de productos; velocidad = tiempos y BIN; vacío = cupones'
         default: ""
 
 permissions:
@@ -33,6 +33,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - if: ${{ inputs.stock == 'buscador' }}
         run: pnpm --filter @rastreador/worker search:probe
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - if: ${{ inputs.stock == 'velocidad' }}
+        run: pnpm --filter @rastreador/worker speed:probe
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - if: ${{ inputs.stock == 'si' }}
