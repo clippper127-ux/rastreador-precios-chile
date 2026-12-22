@@ -1,4 +1,5 @@
 import { extractBins } from "@rastreador/core";
+import { shoppingProvider } from "@rastreador/db/ai-keys";
 import { createDb, schema } from "@rastreador/db";
 import { gte, sql } from "drizzle-orm";
 import { env } from "./env";
@@ -16,29 +17,6 @@ if (ref) {
   const r = await fetch(`https://${ref}.supabase.co/auth/v1/.well-known/jwks.json`).catch(() => undefined);
   const keys = r?.ok ? ((await r.json()) as { keys?: { alg?: string }[] }).keys ?? [] : [];
   console.log(`# SESIÓN claves asimétricas=${keys.length} ${keys.map((k) => k.alg).join(",")}`);
-}
-
-for (const path of ["/login", "/buscar?q=polera%20froens%20oversize", "/buscar?q=iphone%2015%20128gb", "/buscar?q=lavadora%20samsung", "/buscar?q=mochila%20nike", "/estado", "/login", "/estado"]) {
-  const t = performance.now();
-  const ms = () => Math.round(performance.now() - t);
-  try {
-    const r = await fetch(APP + path, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
-    const first = ms();
-    // Los trozos llegan a medida que la página los tiene listos.
-    const chunks: string[] = [];
-    let body = "";
-    try {
-      for await (const c of r.body!) {
-        body += Buffer.from(c).toString();
-        chunks.push(`${ms()}`);
-      }
-    } catch {
-      chunks.push("CORTADA");
-    }
-    console.log(`# WEB ${path}: ${r.status} primer byte ${first} ms, total ${ms()} ms, trozos ${chunks.slice(0, 3).join(",")}…${chunks.slice(-2).join(",")}, ${r.headers.get("x-vercel-id")?.replace(/-[^:]*$/, "")} ${body.replace(/<[^>]+>/g, " ").match(/\d+\s+productos?\s+en\s+\d+/)?.[0] ?? ""}`);
-  } catch (e) {
-    console.log(`# WEB ${path}: ${(e as Error).name} a los ${ms()} ms`);
-  }
 }
 
 const db = createDb(env.databaseUrl, { max: 1 });
@@ -64,6 +42,31 @@ try {
   const six = posts.filter((p) => /(?<!\d)[2-6]\d{3}[\s.-]?\d{2}(?![\s.-]?\d)/.test(p.text));
   const named = posts.filter((p) => /\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i.test(p.text));
   console.log(`# BIN mensajes 30 días=${posts.length}, con 6 dígitos=${six.length}, que hablan de BIN=${named.length}, ambas=${named.filter((p) => six.includes(p)).length}, reconocidos=${posts.filter((p) => extractBins(p.text).length).length}`);
+  // Atraso de las ofertas (publicada → avisada) por día.
+  const lag = (await db.execute(sql`
+    select (m.created_at at time zone 'America/Santiago')::date::text dia, count(*)::int n,
+      round(percentile_cont(0.5) within group (order by extract(epoch from m.notified_at - p.posted_at) / 60))::int mitad,
+      round(percentile_cont(0.9) within group (order by extract(epoch from m.notified_at - p.posted_at) / 60))::int noventa,
+      count(*) filter (where m.notified_at - p.posted_at < interval '15 minutes')::int en_15_min
+    from deal_matches m join deal_posts p on p.id = m.post_id
+    where m.hot and m.notified_at is not null and m.created_at > now() - interval '6 days' group by 1 order by 1`)) as unknown as Record<string, unknown>[];
+  for (const l of lag) console.log(`# ATRASO ${JSON.stringify(l)}`);
+  // Ficha de Google → link directo de la tienda (consulta genérica; solo nombres de campos y dominios).
+  const [k] = await db.select().from(schema.aiKeys).where(sql`${schema.aiKeys.provider} = 'serpapi'`).limit(1);
+  const p = k && (await shoppingProvider(db, k.userId));
+  if (p) {
+    const get = async (q: Record<string, string>) => (await (await fetch(`${p.url}?${new URLSearchParams({ ...q, api_key: p.key ?? "" })}`, { signal: AbortSignal.timeout(25_000) })).json()) as Record<string, unknown>;
+    const list = ((await get({ engine: "google_shopping", q: "audifonos sony wh-ch720n", gl: "cl", hl: "es", google_domain: "google.cl" })).shopping_results ?? []) as Record<string, string>[];
+    console.log(`# GOOGLE campos: ${Object.keys(list[0] ?? {}).join(",")}`);
+    const token = list[0]?.immersive_product_page_token;
+    if (token) {
+      const d = await get({ engine: "google_immersive_product", page_token: token, gl: "cl", hl: "es" });
+      const pr = d.product_results as { stores?: Record<string, string>[] } | undefined;
+      console.log(`# GOOGLE ficha: ${Object.keys(d).join(",")} · ${Object.keys(pr ?? {}).join(",")} · error=${String(d.error ?? "no").slice(0, 80)}`);
+      console.log(`# GOOGLE tienda campos: ${Object.keys(pr?.stores?.[0] ?? {}).join(",")}`);
+      for (const s of pr?.stores ?? []) console.log(`# GOOGLE tienda: ${s.name} ${s.price} ${s.link && URL.canParse(s.link) ? new URL(s.link).hostname + new URL(s.link).pathname.slice(0, 70) : "sin link"}`);
+    }
+  }
   const [stored] = (await db.execute(sql`select count(*)::int total, count(bank)::int con_banco, count(store)::int con_tienda, count(benefit)::int con_beneficio, count(card_type)::int con_tipo, count(card_tier)::int con_categoria, count(*) filter (where store = 'Varsovienne')::int ejemplo, count(*) filter (where last_seen_at > now() - interval '3 days')::int ultimos_3_dias from deal_bins`)) as unknown as Record<string, number>[];
   console.log(`# BIN GUARDADOS ${JSON.stringify(stored)}`);
 } finally {
