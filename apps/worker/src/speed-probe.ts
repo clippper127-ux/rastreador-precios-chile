@@ -49,6 +49,13 @@ try {
   const six = posts.filter((p) => /(?<!\d)[2-6]\d{3}[\s.-]?\d{2}(?![\s.-]?\d)/.test(p.text));
   const named = posts.filter((p) => /\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i.test(p.text));
   console.log(`# BIN mensajes 30 días=${posts.length}, con 6 dígitos=${six.length}, que hablan de BIN=${named.length}, ambas=${named.filter((p) => six.includes(p)).length}, reconocidos=${posts.filter((p) => extractBins(p.text).length).length}`);
+  const count = (re: RegExp) => posts.filter((p) => re.test(p.text)).length;
+  console.log(`# BIN otros formatos: con X/*=${count(/(?<!\d)[2-6]\d{3}[\s.-]?\d{2}[\s-]?[xX*•]{2}/)}, 8 dígitos junto a tarjeta=${count(/(tarjeta|visa|master|banco)[^\n]{0,40}(?<!\d)[45]\d{7}(?!\d)/i)}, 4 dígitos junto a tarjeta=${count(/(empie|comien|inici|bin)[^\n]{0,25}(?<!\d)[45]\d{3}(?!\d)/i)}, tarjeta o banco con descuento=${count(/(tarjeta|banco|cmr|tenpo|mach|santander|bci|itau|scotiabank)[\s\S]{0,80}\d{1,2}\s?%|\d{1,2}\s?%[\s\S]{0,80}(tarjeta|banco|cmr|tenpo|mach|santander|bci|itau|scotiabank)/i)}`);
+  // Solo la forma (a = letra, 9 = número), sin contenido.
+  for (const p of named) {
+    const i = p.text.search(/\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i);
+    console.log(`# BIN forma: ${p.text.slice(i, i + 60).replace(/\d/g, "9").replace(/\p{L}/gu, "a").replace(/\s+/g, " ")}`);
+  }
 } finally {
   await db.$client.end();
 }
