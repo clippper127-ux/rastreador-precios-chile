@@ -53,7 +53,7 @@ try {
   ];
   for (const m of msgs) await ingestGroupMessage(db, chatId, { id: m.id, postedAt: new Date(now + m.id * 1000), text: m.text, links: m.links });
   const matches = await db.execute<{ ext: number; reasons: string[] }>(sql`
-    select p.external_id::int as ext, m.reasons from deal_matches m join deal_posts p on p.id = m.post_id
+    select p.external_id::int as ext, to_json(m.reasons) as reasons from deal_matches m join deal_posts p on p.id = m.post_id
     where m.user_id = ${userId} order by p.external_id`);
   const byId = Object.fromEntries(matches.map((m) => [m.ext, m.reasons]));
   check("2. Mensaje sin interés → sin coincidencia", !byId[1]);

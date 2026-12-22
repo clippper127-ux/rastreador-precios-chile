@@ -162,7 +162,7 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
       const msgs = (await client.getMessages(entity, { limit: state ? 150 : 20 })).filter((m): m is Api.Message => m instanceof Api.Message);
       for (const m of msgs) if (m.mentioned) await alertVerification(db, token, info, m);
       const posts = toRawPosts(msgs);
-      newPosts += await ingestReaderChat(db, info, posts);
+      newPosts += await ingestReaderChat(db, info, posts, state);
       if (state) await updateEngagement(db, `u:${info.chatId}`, posts.filter((p) => p.id <= state.lastPostId));
       await new Promise((r) => setTimeout(r, 500));
     } catch (err) {

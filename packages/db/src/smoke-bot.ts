@@ -125,7 +125,7 @@ try {
   await press("nocat:belleza");
   await press("gusto:tecnologia");
   check("/gustos edita el mismo mensaje", calls.some((c) => c.method === "editMessageReplyMarkup" && JSON.stringify(c.body).includes("✅ Tecnología")));
-  const [prefs] = (await db.execute(sql`select radar_cats_include i, radar_cats_exclude e from profiles where id = ${userId}`)) as unknown as { i: string[]; e: string[] }[];
+  const [prefs] = (await db.execute(sql`select to_json(radar_cats_include) i, to_json(radar_cats_exclude) e from profiles where id = ${userId}`)) as unknown as { i: string[]; e: string[] }[];
   check("Guarda los gustos", prefs?.i.join() === "tecnologia" && prefs.e.join() === "belleza", prefs);
   await post("ERROR DE PRECIO Sábanas king 300 hilos a $2.990");
   check("Fuera de los gustos no llega", (await deliver()).length === 0, texts());
