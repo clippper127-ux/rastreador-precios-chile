@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isPrivateIp, urlsInMessage } from "./telegram";
+import { huntButton, huntReplyFrom, joinBlocks } from "./bot-replies";
+import { isPrivateIp, parseCommand, urlsInMessage, validWebhookSecret, webhookSecret } from "./telegram";
 
 describe("links en mensajes de Telegram (ofertas reenviadas)", () => {
   it("toma URLs en texto, en entidades y en links con texto", () => {
@@ -31,5 +32,53 @@ describe("isPrivateIp", () => {
   });
   it("deja pasar IPs públicas", () => {
     for (const ip of ["8.8.8.8", "200.1.2.3", "2606:4700::1111"]) expect(isPrivateIp(ip), ip).toBe(false);
+  });
+});
+
+describe("comandos del bot", () => {
+  it("lee el comando, el @bot y las variantes", () => {
+    expect(parseCommand("/cupones paris")).toEqual({ name: "cupones", arg: "paris" });
+    expect(parseCommand("/Lista@MiBot")).toEqual({ name: "lista", arg: "" });
+    expect(parseCommand("/contraseña")).toEqual({ name: "clave", arg: "" });
+    expect(parseCommand("/start abc_DEF-123")).toEqual({ name: "start", arg: "abc_DEF-123" });
+    expect(parseCommand("paris")).toBeUndefined();
+  });
+
+  it("el webhook solo acepta el secreto derivado del token", () => {
+    expect(webhookSecret("1:a")).toMatch(/^[0-9a-f]{64}$/);
+    expect(validWebhookSecret("1:a", webhookSecret("1:a"))).toBe(true);
+    for (const bad of [null, "", "x", webhookSecret("1:b")]) expect(validWebhookSecret("1:a", bad)).toBe(false);
+  });
+});
+
+describe("respuestas del bot", () => {
+  it("no pasa el largo máximo de Telegram ni corta un bloque", () => {
+    const out = joinBlocks(Array.from({ length: 100 }, (_, i) => `<b>${i}${"x".repeat(100)}</b>`));
+    expect(out.length).toBeLessThan(4096);
+    expect(out.match(/<b>/g)!.length).toBe(out.match(/<\/b>/g)!.length);
+  });
+
+  it("el botón de buscar respeta los 64 bytes de Telegram", () => {
+    expect(huntButton("paris")[0]![0]!.data).toBe("buscar:paris");
+    expect(huntButton("ñ".repeat(40))).toEqual([]);
+  });
+
+  it("resultado de una búsqueda: escapa HTML, omite vencidos y links raros", () => {
+    const src = (o: object) => ({ kind: "web" as const, title: "x", works: null, date: "2026-12-20", ...o });
+    const { html } = huntReplyFrom(
+      [
+        { code: "PARIS10", store: "Paris", benefit: "<b>10%</b>", source: src({ url: "javascript:alert(1)" }) },
+        { code: "VIEJO10", store: "Paris", validUntil: "2026-01-01", source: src({}) },
+      ],
+      "paris",
+      "https://app.test/x",
+      false,
+      "2026-12-22",
+    );
+    expect(html).toContain("<code>PARIS10</code>");
+    expect(html).toContain("&lt;b&gt;10%");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("VIEJO10");
+    expect(html).toContain("Falta revisar");
   });
 });

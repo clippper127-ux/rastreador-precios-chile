@@ -118,7 +118,9 @@ solo mensaje. Se configuran por producto (detalle → **Alertas**) y quedan toda
 2. Copia el token que te da y ponlo en `.env` como `TELEGRAM_BOT_TOKEN` (y como secret en GitHub Actions).
 3. Reinicia la app → **Ajustes → Canales de aviso → Vincular Telegram** → abre el bot, toca **Iniciar** → **Ya toqué Iniciar**.
 
-El bot no usa webhook: lee sus mensajes en cada pasada del worker y cuando pulsas "Ya toqué Iniciar".
+El bot responde **al instante** por webhook (`/api/telegram` en la web publicada). Se activa solo: el worker comprueba
+que la web tenga el mismo `TELEGRAM_BOT_TOKEN` y lo registra. Si la web falla, vuelve a leer los mensajes en cada pasada.
+Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/clave`, `/ayuda`.
 
 **Grupos de ofertas:** reenvíale al bot cualquier mensaje de un grupo (o pega un link). Si trae links de
 tiendas soportadas —también acortados o de afiliados— los sigue por ti y te responde con el link al historial.

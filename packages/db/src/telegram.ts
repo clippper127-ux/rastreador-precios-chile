@@ -1,22 +1,36 @@
 import { EXTENSION_STORES, adapters, parseListingUrl } from "@rastreador/core";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import {
+  binsReply,
+  BOT_COMMANDS,
+  cleanTerm,
+  couponsReply,
+  dealsReply,
+  helpReply,
+  huntReply,
+  listReply,
+  pauseReply,
+  searchReply,
+  type BotButton,
+  type BotReply,
+} from "./bot-replies";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { disableGroupRadar, enableGroupRadar, ingestGroupMessage } from "./radar";
 import { ensureTracked, takeRateLimit } from "./track";
 
 /*
- * Bot de Telegram SIN webhook: se leen los mensajes con getUpdates (en cada pasada del worker
- * y al pulsar "Verificar" en Ajustes). Así funciona igual en tu PC, sin URL pública.
+ * Bot de Telegram. Dos formas de recibir mensajes, y elige sola:
+ *   1. Webhook (al instante): Telegram llama a /api/telegram de la web publicada. El worker lo registra solo
+ *      cuando comprueba que la web responde con el mismo token (ver syncWebhook).
+ *   2. getUpdates (cada pasada del worker): respaldo si no hay web pública o el webhook está fallando.
  *
- * Comandos:
- *   /start <código>  vincula el chat con tu cuenta (código de Ajustes, vence en 15 min)
- *   /stop            desvincula
- *   /clave           contraseña temporal nueva para entrar a la app (si no llega el correo o la olvidaste)
- *   cualquier mensaje con links de tiendas (p. ej. reenviado desde un grupo de ofertas) → los sigue
+ * Comandos (ver BOT_COMMANDS en bot-replies.ts): /lista, /ofertas, /cupones, /buscar, /tarjetas, /pausa,
+ * /reanudar, /clave, /ayuda, /stop y /start <código> (vincula el chat; código de Ajustes, vence en 15 min).
+ * Un mensaje con links de tiendas (p. ej. reenviado desde un grupo de ofertas) → los sigue. Otro texto → lo busca.
  */
 
 const API = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
@@ -66,8 +80,16 @@ export async function unlinkTelegram(db: Database, userId: string) {
   await db.update(schema.profiles).set({ telegramChatId: null, telegramLinkCode: null }).where(eq(schema.profiles.id, userId));
 }
 
-export async function sendTelegram(token: string, chatId: number, text: string, opts: { html?: boolean } = {}) {
-  await tg(token, "sendMessage", { chat_id: chatId, text, disable_web_page_preview: true, ...(opts.html && { parse_mode: "HTML" }) });
+export async function sendTelegram(token: string, chatId: number, text: string, opts: { html?: boolean; buttons?: BotButton[][] } = {}) {
+  await tg(token, "sendMessage", {
+    chat_id: chatId,
+    text,
+    disable_web_page_preview: true,
+    ...(opts.html && { parse_mode: "HTML" }),
+    ...(opts.buttons?.length && {
+      reply_markup: { inline_keyboard: opts.buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data }))) },
+    }),
+  });
 }
 
 // ─── Links en mensajes (grupos de ofertas) ──────────────────────────────────
@@ -206,92 +228,224 @@ async function handleGroupMessage(db: Database, token: string, msg: TgMessage) {
   });
 }
 
+export interface TgUpdate {
+  update_id: number;
+  message?: TgMessage;
+  channel_post?: TgMessage;
+  callback_query?: { id: string; from: { id: number }; message?: { chat: { id: number; type: string } }; data?: string };
+}
+
+export interface BotConfig {
+  token: string;
+  appUrl: string;
+}
+
+/** "/cupones@MiBot paris" → { name: "cupones", arg: "paris" }. Acepta variantes comunes. */
+export function parseCommand(text: string): { name: string; arg: string } | undefined {
+  const m = text.match(/^\/([\p{L}_]+)(?:@\w+)?(?:\s+([\s\S]*))?$/u);
+  if (!m) return undefined;
+  const raw = m[1]!.toLowerCase();
+  const alias: Record<string, string> = {
+    help: "ayuda", menu: "ayuda", contraseña: "clave", contrasena: "clave", password: "clave", cupon: "cupones", cupón: "cupones",
+    oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista",
+  };
+  return { name: alias[raw] ?? raw, arg: (m[2] ?? "").trim() };
+}
+
+async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: string, name: string, arg: string): Promise<void> {
+  const send = (r: BotReply) => sendTelegram(cfg.token, chatId, r.html, { html: true, buttons: r.buttons });
+  const term = cleanTerm(arg);
+  switch (name) {
+    case "lista":
+      return send(await listReply(db, userId, cfg.appUrl, term));
+    case "ofertas":
+      return send(await dealsReply(db, userId, cfg.appUrl));
+    case "cupones":
+      return send(await couponsReply(db, userId, cfg.appUrl, term));
+    case "tarjetas":
+      return send(await binsReply(db, userId, cfg.appUrl, term));
+    case "buscar":
+      return send(await huntReply(db, userId, cfg.appUrl, term, () => sendTelegram(cfg.token, chatId, `🔎 Buscando cupones de "${term}" en internet. Tarda cerca de un minuto.`)));
+    case "pausa":
+    case "reanudar":
+      return send(await pauseReply(db, userId, name === "pausa"));
+    case "clave": {
+      const r = await temporaryPassword(db, userId, cfg.appUrl);
+      await sendTelegram(cfg.token, chatId, r.text);
+      // La contraseña sola y en formato de código: en Telegram se copia con un toque.
+      if (r.password) await sendTelegram(cfg.token, chatId, `<code>${r.password}</code>`, { html: true });
+      return;
+    }
+    default:
+      return send(helpReply(cfg.appUrl));
+  }
+}
+
+const ownerOf = (db: Database, chatId: number) =>
+  db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true } });
+
+/** Botones que ejecutan un comando. /clave no está: cambiar la contraseña siempre se escribe. */
+const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar"]);
+
+async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage): Promise<{ linked?: boolean; tracked?: number }> {
+  const chatId = msg.chat.id;
+  const text = (msg.text ?? "").trim();
+  const cmd = parseCommand(text);
+
+  if (cmd?.name === "start" && /^[A-Za-z0-9_-]{6,40}$/.test(cmd.arg)) {
+    const [profile] = await db
+      .update(schema.profiles)
+      .set({ telegramChatId: chatId, telegramLinkCode: null, telegramLinkExpiresAt: null })
+      .where(and(eq(schema.profiles.telegramLinkCode, cmd.arg), gt(schema.profiles.telegramLinkExpiresAt, new Date())))
+      .returning({ id: schema.profiles.id });
+    if (!profile) {
+      await sendTelegram(cfg.token, chatId, "Ese código venció o no es válido. Genera uno nuevo en Ajustes → Telegram.");
+      return {};
+    }
+    await sendTelegram(cfg.token, chatId, "✅ Listo: te avisaré aquí cuando bajen los precios que sigues.");
+    await runCommand(db, cfg, chatId, profile.id, "ayuda", "");
+    return { linked: true };
+  }
+
+  const owner = await ownerOf(db, chatId);
+  if (cmd?.name === "stop") {
+    if (owner) await unlinkTelegram(db, owner.id);
+    await sendTelegram(cfg.token, chatId, "Listo, ya no te enviaré avisos. Puedes volver a vincularme desde Ajustes.");
+    return {};
+  }
+  if (!owner) {
+    await sendTelegram(cfg.token, chatId, "Hola 👋 Primero vincula tu cuenta: app → Ajustes → Telegram → Vincular.");
+    return {};
+  }
+  if (cmd) {
+    await runCommand(db, cfg, chatId, owner.id, cmd.name, cmd.arg);
+    return {};
+  }
+  const urls = urlsInMessage(msg);
+  if (urls.length) {
+    const reply = await handleLinks(db, owner.id, urls, cfg.appUrl);
+    await sendTelegram(cfg.token, chatId, reply);
+    return { tracked: (reply.match(/✅/g) ?? []).length };
+  }
+  // Texto corto ("paris", "zapatillas vans"): se busca en su lista y en los cupones. Lo demás → ayuda.
+  // Con muchos dígitos seguidos no se busca ni se repite: podría ser el número de una tarjeta.
+  const term = text.length <= 40 && !/\d(?:[ -]?\d){7}/.test(text) ? cleanTerm(text) : "";
+  if (term.length >= 2) await sendReply(cfg, chatId, await searchReply(db, owner.id, cfg.appUrl, term));
+  else await sendReply(cfg, chatId, helpReply(cfg.appUrl));
+  return {};
+}
+
+const sendReply = (cfg: BotConfig, chatId: number, r: BotReply) => sendTelegram(cfg.token, chatId, r.html, { html: true, buttons: r.buttons });
+
+/** Procesa un mensaje o un botón. Nunca lanza: si algo falla, lo registra y le avisa a la persona. */
+export async function handleUpdate(db: Database, cfg: BotConfig, u: TgUpdate): Promise<{ linked?: boolean; tracked?: number }> {
+  const msg = u.message ?? u.channel_post;
+  if (msg && msg.chat.type !== "private") {
+    try {
+      await handleGroupMessage(db, cfg.token, msg);
+    } catch (err) {
+      console.warn("Telegram: error en mensaje de grupo:", (err as Error).message.slice(0, 160));
+    }
+    return {};
+  }
+  const cb = u.callback_query;
+  const chatId = msg?.chat.id ?? (cb?.message?.chat.type === "private" ? cb.message.chat.id : undefined);
+  if (chatId == null) return {};
+  try {
+    // Un mismo mensaje no se atiende dos veces (Telegram lo repite si cree que no llegó).
+    if (!(await takeRateLimit(db, `tg-update:${u.update_id}`, 1, 86_400))) return {};
+    if (msg) {
+      await tg(cfg.token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
+      return await handlePrivateMessage(db, cfg, msg);
+    }
+    if (!cb) return {};
+    await tg(cfg.token, "answerCallbackQuery", { callback_query_id: cb.id }).catch(() => undefined);
+    const owner = await ownerOf(db, chatId);
+    const [name = "", ...arg] = (cb.data ?? "").split(":");
+    if (!owner) await sendTelegram(cfg.token, chatId, "Este chat no está vinculado a ninguna cuenta.");
+    else if (BUTTON_COMMANDS.has(name)) await runCommand(db, cfg, chatId, owner.id, name, arg.join(":"));
+  } catch (err) {
+    console.warn("Telegram: error procesando un mensaje:", (err as Error).message.slice(0, 160));
+    await sendTelegram(cfg.token, chatId, "Algo falló al responderte. Prueba de nuevo en un momento.").catch(() => undefined);
+  }
+  return {};
+}
+
+// ─── Webhook ─────────────────────────────────────────────────────────────────
+
+const ALLOWED_UPDATES = ["message", "channel_post", "callback_query"];
+
+/** Secreto del webhook, derivado del token del bot: no hay otra clave que configurar ni guardar. */
+export const webhookSecret = (token: string) => createHmac("sha256", token).update("rastreador-webhook-v1").digest("hex");
+
+export function validWebhookSecret(token: string, header: string | null): boolean {
+  const want = Buffer.from(webhookSecret(token));
+  const got = Buffer.from(header ?? "");
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
 /**
- * Lee mensajes nuevos del bot y los procesa. Seguro de llamar desde varios lugares:
- * el offset se guarda en bot_state y Telegram no repite updates confirmados.
+ * Deja el bot en modo webhook si la web publicada puede atenderlo. Devuelve true si está activo (entonces no se
+ * usa getUpdates: Telegram no permite los dos a la vez).
  */
-export async function processTelegramUpdates(
-  db: Database,
-  cfg: { token: string; appUrl: string },
-): Promise<{ processed: number; linked: number; tracked: number }> {
+async function syncWebhook(cfg: BotConfig): Promise<boolean> {
+  const info = await tg<{ url: string; pending_update_count: number; last_error_date?: number; allowed_updates?: string[] }>(cfg.token, "getWebhookInfo");
+  // La app corriendo en el PC (http://localhost) no toca el webhook de la web publicada.
+  const pub = /^https:\/\//.test(cfg.appUrl);
+  if (info.url) {
+    const failing = info.pending_update_count > 0 && !!info.last_error_date && Date.now() / 1000 - info.last_error_date < 15 * 60;
+    const current = !pub || (info.url === webhookUrl(cfg) && ALLOWED_UPDATES.every((a) => info.allowed_updates?.includes(a)));
+    if (!failing && current) return true;
+    if (failing) {
+      // La web no está recibiendo: se leen aquí los pendientes. La próxima pasada vuelve a probar el webhook.
+      console.warn("Telegram: el webhook está fallando; se leen los mensajes desde aquí.");
+      await tg(cfg.token, "deleteWebhook", { drop_pending_updates: false });
+      return false;
+    }
+  }
+  if (!pub) return false;
+  // ¿La web publicada ya tiene la ruta y el mismo token? Un "hola" vacío con el secreto lo comprueba.
+  const ready = await fetch(webhookUrl(cfg), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-telegram-bot-api-secret-token": webhookSecret(cfg.token) },
+    body: "{}",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  }).then(
+    (r) => r.status === 200,
+    () => false,
+  );
+  if (!ready) {
+    if (info.url) await tg(cfg.token, "deleteWebhook", { drop_pending_updates: false });
+    return false;
+  }
+  await tg(cfg.token, "setWebhook", { url: webhookUrl(cfg), secret_token: webhookSecret(cfg.token), allowed_updates: ALLOWED_UPDATES, max_connections: 5 });
+  await tg(cfg.token, "setMyCommands", { commands: BOT_COMMANDS, scope: { type: "all_private_chats" } }).catch(() => undefined);
+  console.log("Telegram: webhook activado (el bot responde al instante).");
+  return true;
+}
+
+const webhookUrl = (cfg: BotConfig) => `${cfg.appUrl.replace(/\/+$/, "")}/api/telegram`;
+
+/**
+ * Lee mensajes nuevos del bot y los procesa, salvo que el webhook esté activo. Seguro de llamar desde varios
+ * lugares: el offset se guarda en bot_state y Telegram no repite updates confirmados.
+ */
+export async function processTelegramUpdates(db: Database, cfg: BotConfig): Promise<{ processed: number; linked: number; tracked: number }> {
+  if (await syncWebhook(cfg)) return { processed: 0, linked: 0, tracked: 0 };
   const [state] = await db.select().from(schema.botState).where(eq(schema.botState.id, "telegram"));
-  const updates = await tg<{ update_id: number; message?: TgMessage; channel_post?: TgMessage }[]>(cfg.token, "getUpdates", {
+  const updates = await tg<TgUpdate[]>(cfg.token, "getUpdates", {
     offset: (state?.lastUpdateId ?? 0) + 1,
     timeout: 0,
-    allowed_updates: ["message", "channel_post"],
+    allowed_updates: ALLOWED_UPDATES,
   });
-
   let linked = 0;
   let tracked = 0;
   for (const u of updates) {
-    const msg = u.message ?? u.channel_post;
-    if (!msg) continue;
-    if (msg.chat.type !== "private") {
-      try {
-        await handleGroupMessage(db, cfg.token, msg);
-      } catch (err) {
-        console.warn("Telegram: error en mensaje de grupo:", (err as Error).message);
-      }
-      continue;
-    }
-    const chatId = msg.chat.id;
-    const text = (msg.text ?? "").trim();
-
-    try {
-      const start = text.match(/^\/start(?:@\w+)?\s+([A-Za-z0-9_-]{6,40})$/);
-      if (start) {
-        const [profile] = await db
-          .update(schema.profiles)
-          .set({ telegramChatId: chatId, telegramLinkCode: null, telegramLinkExpiresAt: null })
-          .where(and(eq(schema.profiles.telegramLinkCode, start[1]!), gt(schema.profiles.telegramLinkExpiresAt, new Date())))
-          .returning({ id: schema.profiles.id });
-        if (profile) {
-          linked++;
-          await sendTelegram(cfg.token, chatId, "✅ Listo: te avisaré aquí cuando bajen los precios que sigues.\n\nTambién puedes reenviarme ofertas con links de tiendas y las sigo por ti.");
-        } else {
-          await sendTelegram(cfg.token, chatId, "Ese código venció o no es válido. Genera uno nuevo en Ajustes → Telegram.");
-        }
-        continue;
-      }
-      if (/^\/start/.test(text)) {
-        await sendTelegram(cfg.token, chatId, "Hola 👋 Para vincularme, entra a la app → Ajustes → Telegram → Vincular.");
-        continue;
-      }
-
-      const owner = await db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true } });
-      if (/^\/stop/.test(text)) {
-        if (owner) await unlinkTelegram(db, owner.id);
-        await sendTelegram(cfg.token, chatId, "Listo, ya no te enviaré avisos. Puedes volver a vincularme desde Ajustes.");
-        continue;
-      }
-      if (/^\/(clave|contrase[nñ]a|password)\b/i.test(text)) {
-        if (!owner) {
-          await sendTelegram(cfg.token, chatId, "Este chat no está vinculado a ninguna cuenta.");
-          continue;
-        }
-        const r = await temporaryPassword(db, owner.id, cfg.appUrl);
-        await sendTelegram(cfg.token, chatId, r.text);
-        // La contraseña sola y en formato de código: en Telegram se copia con un toque.
-        if (r.password) await sendTelegram(cfg.token, chatId, `<code>${r.password}</code>`, { html: true });
-        continue;
-      }
-      const urls = urlsInMessage(msg);
-      if (!owner) {
-        await sendTelegram(cfg.token, chatId, "Primero vincula tu cuenta: app → Ajustes → Telegram → Vincular.");
-        continue;
-      }
-      if (urls.length) {
-        const reply = await handleLinks(db, owner.id, urls, cfg.appUrl);
-        tracked += (reply.match(/✅/g) ?? []).length;
-        await sendTelegram(cfg.token, chatId, reply);
-      } else {
-        await sendTelegram(cfg.token, chatId, `Reenvíame una oferta o pega el link de un producto (${SUPPORTED}) y lo sigo.`);
-      }
-    } catch (err) {
-      console.warn("Telegram: error procesando un mensaje:", (err as Error).message);
-    }
+    const r = await handleUpdate(db, cfg, u);
+    if (r.linked) linked++;
+    tracked += r.tracked ?? 0;
   }
-
   if (updates.length) {
     const last = updates[updates.length - 1]!.update_id;
     await db
