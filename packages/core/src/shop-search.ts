@@ -134,7 +134,7 @@ export const OPEN_SHOPS: SearchSource[] = [
 
 // ─── Google Shopping (vía SerpApi, con la clave de la persona) ───────────────
 
-/** Los resultados de Google llevan a la ficha de Google, no a la tienda: se comparan, pero no se pueden seguir. */
+/** Los resultados de Google llevan a la ficha de Google: para seguirlos se pide antes el link de la tienda (`googleStores`). */
 export const GOOGLE_PREFIX = "google:";
 export const isGoogleResult = (r: Pick<SearchResult, "storeId">) => r.storeId.startsWith(GOOGLE_PREFIX);
 
@@ -147,6 +147,7 @@ interface SerpShoppingItem {
   old_price?: string;
   thumbnail?: string;
   second_hand_condition?: string;
+  immersive_product_page_token?: string;
 }
 
 /** "$199.990", "CLP 199.990", "199.990,00" → 199990. Otra moneda → undefined. (extracted_price confunde el punto de miles.) */
@@ -190,22 +191,56 @@ export function parseGoogleShopping(data: unknown): SearchResult[] {
       priceNormal: old && old > price ? old : price,
       priceOffer: old && old > price ? price : undefined,
       stockStatus: "unknown",
+      googleToken: it.immersive_product_page_token,
     });
   }
   return out;
 }
 
-export async function googleShopping(p: LlmProvider, query: string, fetchImpl: typeof fetch = fetch): Promise<SearchResult[]> {
-  const params = new URLSearchParams({ engine: "google_shopping", q: query.slice(0, 200), gl: "cl", hl: "es", google_domain: "google.cl", api_key: p.key ?? "" });
+export interface GoogleStoreOffer {
+  store: string;
+  title: string;
+  url: string;
+  price: number;
+}
+
+/** Ficha de un producto en Google: link directo y precio en cada tienda chilena. */
+export function parseGoogleStores(data: unknown): GoogleStoreOffer[] {
+  const stores = (data as { product_results?: { stores?: { name?: string; link?: string; title?: string; price?: string }[] } } | null)?.product_results?.stores;
+  if (!Array.isArray(stores)) return [];
+  const out: GoogleStoreOffer[] = [];
+  for (const s of stores) {
+    // "$5,000.00" es otro formato (u otra moneda): no se adivina.
+    const price = /\.\d{2}$/.test(s.price?.trim() ?? "") ? undefined : shoppingPrice(s.price);
+    if (!s.name || !s.link || price == null || isForeignShop(s.name) || !URL.canParse(s.link)) continue;
+    const u = new URL(s.link);
+    if (u.protocol !== "https:" || !(u.hostname.endsWith(".cl") || /(^|\.)falabella\.com$/.test(u.hostname))) continue;
+    for (const k of [...u.searchParams.keys()]) if (/^(srsltid|utm_|gclid|gad_)/i.test(k)) u.searchParams.delete(k);
+    const url = normalizeListingUrl(u.toString());
+    if (!out.some((o) => o.url === url)) out.push({ store: shopName(s.name), title: s.title ?? "", url, price });
+  }
+  return out.sort((a, b) => a.price - b.price);
+}
+
+async function serpapi(p: LlmProvider, query: Record<string, string>, fetchImpl: typeof fetch): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetchImpl(`${p.url}?${params}`, { signal: AbortSignal.timeout(20_000) });
+    res = await fetchImpl(`${p.url}?${new URLSearchParams({ ...query, gl: "cl", hl: "es", api_key: p.key ?? "" })}`, { signal: AbortSignal.timeout(20_000) });
   } catch {
     // Sin el error original: podría traer la dirección con la clave.
     throw new Error("Google Shopping (SerpApi) no respondió");
   }
   if (!res.ok) throw await failure(p, res);
-  return parseGoogleShopping(await res.json());
+  return res.json();
+}
+
+/** Tiendas que venden un resultado de Google (gasta 1 búsqueda del plan). */
+export async function googleStores(p: LlmProvider, token: string, fetchImpl: typeof fetch = fetch): Promise<GoogleStoreOffer[]> {
+  return parseGoogleStores(await serpapi(p, { engine: "google_immersive_product", page_token: token }, fetchImpl));
+}
+
+export async function googleShopping(p: LlmProvider, query: string, fetchImpl: typeof fetch = fetch): Promise<SearchResult[]> {
+  return parseGoogleShopping(await serpapi(p, { engine: "google_shopping", q: query.slice(0, 200), google_domain: "google.cl" }, fetchImpl));
 }
 
 /** Quita de Google lo que ya vino directo de esa misma tienda (precio más fresco y se puede seguir). */

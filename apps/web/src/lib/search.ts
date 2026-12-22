@@ -3,6 +3,8 @@ import {
   adapters,
   falabellaSearch,
   googleShopping,
+  googleStores,
+  type GoogleStoreOffer,
   OPEN_SHOPS,
   LlmError,
   solotodoSearch,
@@ -139,9 +141,28 @@ const cachedGoogle = unstable_cache(
       throw err;
     }
   },
-  ["google-shopping-v1-v2"],
+  ["google-shopping-v3"],
   { revalidate: 12 * 3_600 },
 );
+
+/** Links directos de las tiendas que venden un resultado de Google. Gasta 1 búsqueda; se guarda 12 h. */
+const cachedGoogleStores = unstable_cache(
+  async (userId: string, token: string): Promise<GoogleStoreOffer[]> => {
+    const p = await shoppingProvider(db(), userId);
+    if (!p) return [];
+    if (!(await takeRateLimit(db(), `google-shopping:${userId}`, 40, 86_400))) throw new Error("límite diario");
+    return googleStores(p, token);
+  },
+  ["google-stores-v1"],
+  { revalidate: 12 * 3_600 },
+);
+
+export async function googleStoresFor(userId: string, rawQuery: string, productUrl: string): Promise<GoogleStoreOffer[]> {
+  const q = parseQuery(rawQuery);
+  // La búsqueda ya está guardada: de ahí sale la ficha del producto elegido (el navegador solo manda cuál es).
+  const token = (await cachedGoogle(userId, queryKey(q), q.raw)).find((r) => r.url === productUrl)?.googleToken;
+  return token ? cachedGoogleStores(userId, token) : [];
+}
 
 /** Google Shopping con la clave de la persona (Ajustes → IA). `undefined`: no la ha puesto. */
 export async function searchGoogle(userId: string, q: ParsedQuery): Promise<StoreSearchOutcome | undefined> {
@@ -149,7 +170,9 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
   try {
     const p = await shoppingProvider(db(), userId);
     if (!p) return undefined;
-    return { ...base, status: "ok", results: await cachedGoogle(userId, queryKey(q), q.raw) };
+    // La ficha (googleToken) se queda en el servidor: es larga y el navegador no la necesita.
+    const results = (await cachedGoogle(userId, queryKey(q), q.raw)).map((r) => ({ ...r, googleToken: undefined }));
+    return { ...base, status: "ok", results };
   } catch (err) {
     console.warn("Google Shopping falló:", (err as Error).message);
     return { ...base, status: "error", results: [] };

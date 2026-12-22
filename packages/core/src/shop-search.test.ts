@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { providerFromKey, type LlmProvider } from "./llm";
 import { groupResults, matchesQuery, mixStores, parseQuery, storeCounts } from "./search";
-import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseWooSearch, shoppingPrice } from "./shop-search";
+import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseGoogleStores, parseWooSearch, shoppingPrice } from "./shop-search";
 
 const item = JSON.parse(readFileSync(new URL("./capture/__fixtures__/falabella-cmr-search-item.json", import.meta.url), "utf8")) as Record<string, unknown>;
 const page = (results: unknown) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { results } } })}</script></html>`;
@@ -86,4 +86,22 @@ it("la tienda propia de la marca cuenta como marca; una multitienda no", () => {
   const it = (source: string) => ({ title: "Polera Oversize Negra", source, price: "$24.990", product_link: `https://www.google.cl/${source}` });
   const got = parseGoogleShopping({ shopping_results: ["Froens", "Paris"].map(it) });
   expect(groupResults(got, parseQuery("polera froens oversize")).flatMap((g) => g.items.map((i) => i.storeId))).toEqual(["google:Froens"]);
+});
+
+it("ficha de Google: links directos de tiendas chilenas, limpios y por precio", () => {
+  const s = (name: string, price: string, link: string) => ({ name, price, link, title: "Audífonos Sony WH-CH720N" });
+  const got = parseGoogleStores({
+    product_results: {
+      stores: [
+        s("Falabella.com", "$59.990", "https://www.falabella.com/falabella-cl/product/prod103942535/Audifonos?srsltid=abc"),
+        s("Sony Chile", "$5,000.00", "https://store.sony.cl/wh-ch720n/p"),
+        s("Paris.cl", "$57.990", "https://www.paris.cl/audifonos-azul-453234999.html?utm_source=google&srsltid=x"),
+        s("Ubuy", "$99.990", "https://www.ubuy.cl/x"),
+        s("Otra", "$49.990", "https://tienda.com.ar/x"),
+        s("Mala", "$49.990", "javascript:alert(1)"),
+      ],
+    },
+  });
+  expect(got.map((g) => [g.store, g.price])).toEqual([["Paris", 57990], ["Falabella", 59990]]);
+  expect(got.every((g) => !g.url.includes("srsltid") && !g.url.includes("utm_"))).toBe(true);
 });

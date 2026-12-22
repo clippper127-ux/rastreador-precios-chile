@@ -4,6 +4,11 @@ import {
   buildTaste,
   couponLooksDead,
   detectStore,
+  CARD_TIERS,
+  CARD_TYPES,
+  cardNetwork,
+  type CardTier,
+  type CardType,
   findBins,
   extractCoupons,
   channelHandle,
@@ -890,7 +895,7 @@ async function talkBefore(db: Database, postId: number): Promise<{ at: Date; bef
   return { at: p.at, before: rows.sort((a, b) => Number(b.ext === p.replyTo) - Number(a.ext === p.replyTo)).map((r) => r.text) };
 }
 
-/** Guarda los BIN del mensaje (uno por BIN y tienda; si se repite, se actualiza cuándo se vio y el beneficio). */
+/** Guarda los BIN del mensaje (uno por BIN: es del banco, no de la tienda; si se repite, se actualiza cuándo se vio). */
 export async function saveBins(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
   // Casi ningún mensaje trae 6 dígitos sueltos: solo en ese caso se mira la conversación anterior.
   // (Con una pregunta imaginaria sobre tarjetas: si ni así hay un BIN, no vale la pena consultar la base.)
@@ -903,22 +908,80 @@ export async function saveBins(db: Database, postId: number, channelId: string, 
     const store = inText ?? b.store ?? null;
     await db
       .insert(schema.dealBins)
-      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, cardType: b.type ?? null, cardTier: b.tier ?? null, postId, channelId, firstSeenAt: at, lastSeenAt: at })
+      .values({ bin: b.bin, bank: b.bank ?? null, stores: store ? [store] : [], benefit: b.benefit ?? null, cardType: b.type ?? null, cardTier: b.tier ?? null, postId, channelId, firstSeenAt: at, lastSeenAt: at })
       .onConflictDoUpdate({
         target: [schema.dealBins.bin, schema.dealBins.storeKey],
         set: {
           lastSeenAt: at,
           postId,
           channelId,
-          bank: sql`coalesce(excluded.bank, ${schema.dealBins.bank})`,
           benefit: sql`coalesce(excluded.benefit, ${schema.dealBins.benefit})`,
+          stores: sql`(select coalesce(array_agg(distinct x), '{}') from unnest(${schema.dealBins.stores} || excluded.stores) x)`,
           // Manda lo que ya había: pudo corregirlo una persona.
+          bank: sql`coalesce(${schema.dealBins.bank}, excluded.bank)`,
           cardType: sql`coalesce(${schema.dealBins.cardType}, excluded.card_type)`,
           cardTier: sql`coalesce(${schema.dealBins.cardTier}, excluded.card_tier)`,
         },
       });
   }
   return bins.length;
+}
+
+/** Avisa por Telegram de los BIN nuevos de los bancos que cada persona eligió (Cupones → Tarjetas y BIN). */
+export async function notifyNewBins(db: Database, appUrl: string, transport: Transport): Promise<number> {
+  const people = await db
+    .select()
+    .from(schema.profiles)
+    .where(and(sql`cardinality(${schema.profiles.binBanks}) > 0`, isNotNull(schema.profiles.telegramChatId), eq(schema.profiles.pauseAlerts, false), eq(schema.profiles.pauseRadar, false)));
+  let sent = 0;
+  for (const p of people) {
+    const fresh = await db
+      .select({ b: schema.dealBins, title: schema.dealChannels.title })
+      .from(schema.dealBins)
+      .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
+      .innerJoin(schema.dealSubscriptions, and(eq(schema.dealSubscriptions.channelId, schema.dealBins.channelId), eq(schema.dealSubscriptions.userId, p.id), eq(schema.dealSubscriptions.enabled, true)))
+      .where(gt(schema.dealBins.id, p.binAlertLastId))
+      .orderBy(schema.dealBins.id)
+      .limit(30);
+    if (!fresh.length) continue;
+    // Se reserva antes de mandar: si el PC y GitHub corren a la vez, solo uno avisa.
+    const last = fresh.at(-1)!.b.id;
+    const claimed = await db
+      .update(schema.profiles)
+      .set({ binAlertLastId: last })
+      .where(and(eq(schema.profiles.id, p.id), eq(schema.profiles.binAlertLastId, p.binAlertLastId)))
+      .returning({ id: schema.profiles.id });
+    const mine = fresh.filter(({ b }) => p.binBanks.includes("*") || (b.bank && p.binBanks.includes(b.bank)));
+    if (!claimed.length || !mine.length) continue;
+    const { html, plain } = binAlert(mine.map(({ b, title }) => ({ ...b, channel: title })), appUrl);
+    try {
+      if (transport.telegramRich) await transport.telegramRich(p.telegramChatId!, html);
+      else await transport.telegram(p.telegramChatId!, plain);
+      sent++;
+    } catch {
+      await db.update(schema.profiles).set({ binAlertLastId: p.binAlertLastId }).where(eq(schema.profiles.id, p.id));
+    }
+  }
+  return sent;
+}
+
+const escBin = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+export function binAlert(
+  bins: { bin: string; bank: string | null; cardType: string | null; cardTier: string | null; benefit: string | null; stores: string[]; channel: string | null }[],
+  appUrl: string,
+): { html: string; plain: string } {
+  const line = (b: (typeof bins)[number], code: string, esc: (s: string) => string) => {
+    const kind = [b.bank ?? "Banco sin identificar", cardNetwork(b.bin), CARD_TYPES[b.cardType as CardType], CARD_TIERS[b.cardTier as CardTier]].filter(Boolean).join(" · ");
+    const info = [b.benefit?.slice(0, 100), b.stores.length && `lo pidieron para ${b.stores.slice(0, 3).join(", ")}`, b.channel].filter(Boolean).join(" · ");
+    return `${code} ${esc(kind)}${info ? `\n${esc(info)}` : ""}`;
+  };
+  const title = bins.length === 1 ? "BIN nuevo" : `${bins.length} BIN nuevos`;
+  const url = `${appUrl.replace(/\/+$/, "")}/cupones/tarjetas`;
+  return {
+    html: `💳 <b>${title}</b>\n\n${bins.map((b) => line(b, `<code>${b.bin}</code>`, escBin)).join("\n\n")}\n\n<a href="${escBin(url)}">Ver y marcar si funciona</a>`,
+    plain: `💳 ${title}\n\n${bins.map((b) => line(b, b.bin, (x) => x)).join("\n\n")}\n\n${url}`,
+  };
 }
 
 const BINS_DONE = "bins_conversacion_v1";

@@ -221,7 +221,7 @@ async function Results({
           )}
           <div className="grid gap-4 lg:grid-cols-2">
             {groups.slice(0, 40).map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} />
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} />
             ))}
           </div>
         </>

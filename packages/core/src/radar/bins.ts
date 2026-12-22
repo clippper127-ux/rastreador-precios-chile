@@ -173,6 +173,17 @@ function benefitLine(lines: string[], binLine: string): string | undefined {
     .slice(0, 140) || undefined;
 }
 
+/** Red de la tarjeta según el primer dígito. */
+export function cardNetwork(bin: string): string | undefined {
+  return bin[0] === "4" ? "Visa" : bin[0] === "5" || bin[0] === "2" ? "Mastercard" : /^3[47]/.test(bin) ? "American Express" : undefined;
+}
+
+/** BIN escrito a mano: exactamente 6 dígitos (si hay más, se rechaza: podría ser la tarjeta completa). */
+export function parseBin(typed: string): string | undefined {
+  const d = typed.replace(/[\s-]/g, "");
+  return /^[2-6]\d{5}$/.test(d) ? d : undefined;
+}
+
 /** ¿Este BIN corresponde a los primeros dígitos que escribió la persona? (comparación local, nada se envía). */
 export function binMatches(bin: string, typed: string): boolean {
   const d = typed.replace(/\D/g, "").slice(0, 6);

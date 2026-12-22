@@ -209,7 +209,8 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .from(schema.dealBins)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
     .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealBins.postId))
-    .where(and(gte(schema.dealBins.lastSeenAt, since), terms.length ? or(like(schema.dealBins.store), like(schema.dealBins.benefit), sql`${schema.dealBins.store} is null`) : undefined))
+    // El BIN es del banco: sirve aunque lo hayan pedido para otra tienda.
+    .where(gte(schema.dealBins.lastSeenAt, since))
     .orderBy(desc(schema.dealBins.lastSeenAt))
     .limit(100);
   for (const { b, ch, post } of bins) {
@@ -218,7 +219,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
       type: "campana",
       bank: b.bank ?? "Tarjetas por BIN",
       bins: [b.bin],
-      store: b.store ?? (store || undefined),
+      store: store || b.stores[0],
       benefit,
       source: { kind: "telegram", title: (ch.title ?? ch.handle ?? "Telegram").slice(0, 60), url: linkOf(ch.handle, post?.externalId), date: dateOf(b.lastSeenAt), quote: benefit, works: null },
     });

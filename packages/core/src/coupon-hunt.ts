@@ -544,6 +544,9 @@ const BANKS: [string, RegExp][] = [
   ["American Express", /american express|\bamex\b/],
 ];
 
+/** Bancos y tarjetas para elegir (sin las redes: Visa y Mastercard las dice el primer dígito). */
+export const BANK_NAMES: string[] = BANKS.map(([n]) => n).filter((n) => !["Visa", "Mastercard", "American Express"].includes(n));
+
 /** Nombre normalizado del banco o tarjeta (o el texto tal cual si no se conoce). */
 export function bankName(raw: string): string {
   const f = foldText(raw);

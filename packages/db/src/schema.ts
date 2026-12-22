@@ -95,6 +95,9 @@ export const profiles = pgTable("profiles", {
   pauseAi: boolean("pause_ai").notNull().default(false),
   /** Búsqueda diaria de cupones en una de las tiendas que sigue. */
   autoCoupons: boolean("auto_coupons").notNull().default(true),
+  /** Bancos de los que quiere aviso cuando aparece un BIN nuevo ("*" = todos, vacío = sin avisos) y hasta cuál ya se avisó. */
+  binBanks: text("bin_banks").array().notNull().default(sql`'{}'::text[]`),
+  binAlertLastId: bigint("bin_alert_last_id", { mode: "number" }).notNull().default(0),
   /** Pregunta del bot en espera de respuesta: "target:<productId>:<ms>" (ver telegram.ts). */
   botPending: text("bot_pending"),
   /** Hash SHA-256 del token de la extensión; el token en claro solo se muestra una vez. */
@@ -622,17 +625,20 @@ export const dealBins = pgTable(
     bin: text("bin").notNull(),
     bank: text("bank"),
     store: text("store"),
-    /** Para la unicidad (store o ""). */
+    /** Siempre "": hay una sola fila por BIN (antes era una por BIN y tienda). */
     storeKey: text("store_key").notNull().default(""),
     benefit: text("benefit"),
     /** credito | debito | prepago (lo dice el grupo o lo corrige una persona). */
     cardType: text("card_type"),
     /** black | signature | infinite | platinum | gold | clasica */
     cardTier: text("card_tier"),
+    /** Tiendas para las que lo compartieron (solo informativo: el BIN es del banco). */
+    stores: text("stores").array().notNull().default(sql`'{}'::text[]`),
+    /** Personas que lo agregaron a mano (lo ven aunque no venga de sus grupos). */
+    addedBy: uuid("added_by").array().notNull().default(sql`'{}'::uuid[]`),
     postId: bigint("post_id", { mode: "number" }).references(() => dealPosts.id, { onDelete: "set null" }),
-    channelId: text("channel_id")
-      .notNull()
-      .references(() => dealChannels.id, { onDelete: "cascade" }),
+    /** null = agregado a mano. */
+    channelId: text("channel_id").references(() => dealChannels.id, { onDelete: "cascade" }),
     firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   },

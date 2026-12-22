@@ -1,7 +1,7 @@
 import "server-only";
 import { anonymize, detectStore, extractBankPromos, type CardTier, type CardType } from "@rastreador/core";
 import { schema } from "@rastreador/db";
-import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "./db";
 
 export interface CouponRow {
@@ -102,7 +102,8 @@ export interface BinRow {
   id: number;
   bin: string;
   bank: string | null;
-  store: string | null;
+  /** Tiendas para las que lo compartieron (informativo). */
+  stores: string[];
   benefit: string | null;
   type: CardType | null;
   tier: CardTier | null;
@@ -124,11 +125,10 @@ async function activeChannelIds(userId: string): Promise<string[]> {
 }
 
 /** BIN de los canales y grupos que el usuario tiene activos en el Radar (30 días) y campañas con tarjetas (14 días). */
-export async function getCards(userId: string): Promise<{ bins: BinRow[]; promos: PromoRow[] }> {
-  const ids = await activeChannelIds(userId);
-  if (!ids.length) return { bins: [], promos: [] };
-  const [bins, promos] = await Promise.all([getBins(userId, ids), getPromos(ids)]);
-  return { bins, promos };
+export async function getCards(userId: string): Promise<{ bins: BinRow[]; promos: PromoRow[]; alertBanks: string[]; telegram: boolean }> {
+  const [ids, profile] = await Promise.all([activeChannelIds(userId), db().query.profiles.findFirst({ where: eq(schema.profiles.id, userId) })]);
+  const [bins, promos] = await Promise.all([getBins(userId, ids), ids.length ? getPromos(ids) : []]);
+  return { bins, promos, alertBanks: profile?.binBanks ?? [], telegram: !!profile?.telegramChatId };
 }
 
 async function getBins(userId: string, channelIds: string[], days = 30): Promise<BinRow[]> {
@@ -143,17 +143,23 @@ async function getBins(userId: string, channelIds: string[], days = 30): Promise
       mine: v.works,
     })
     .from(schema.dealBins)
-    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
+    .leftJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
     .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealBins.postId))
     .leftJoin(v, and(eq(v.binId, schema.dealBins.id), eq(v.userId, userId)))
-    .where(and(inArray(schema.dealBins.channelId, channelIds), gte(schema.dealBins.lastSeenAt, new Date(Date.now() - days * 86_400_000))))
+    .where(
+      or(
+        // Los agregados a mano se quedan; los de los grupos, 30 días.
+        sql`${userId}::uuid = any(${schema.dealBins.addedBy})`,
+        and(channelIds.length ? inArray(schema.dealBins.channelId, channelIds) : sql`false`, gte(schema.dealBins.lastSeenAt, new Date(Date.now() - days * 86_400_000))),
+      ),
+    )
     .orderBy(desc(schema.dealBins.lastSeenAt))
     .limit(200);
   return rows.map(({ b, ch, post, yes, no, mine }) => ({
     id: b.id,
     bin: b.bin,
     bank: b.bank,
-    store: b.store,
+    stores: b.stores,
     benefit: b.benefit,
     type: b.cardType as CardType | null,
     tier: b.cardTier as CardTier | null,
@@ -161,8 +167,8 @@ async function getBins(userId: string, channelIds: string[], days = 30): Promise
     no,
     mine,
     lastSeenAt: b.lastSeenAt,
-    channelTitle: ch.title ?? ch.handle ?? "Telegram",
-    messageUrl: ch.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
+    channelTitle: ch ? (ch.title ?? ch.handle ?? "Telegram") : "Agregado a mano",
+    messageUrl: ch?.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
   }));
 }
 
@@ -217,8 +223,8 @@ export async function userCanSeeBin(userId: string, binId: number): Promise<bool
   const [row] = await db()
     .select({ id: schema.dealBins.id })
     .from(schema.dealBins)
-    .innerJoin(schema.dealSubscriptions, and(eq(schema.dealSubscriptions.channelId, schema.dealBins.channelId), eq(schema.dealSubscriptions.userId, userId)))
-    .where(eq(schema.dealBins.id, binId))
+    .leftJoin(schema.dealSubscriptions, and(eq(schema.dealSubscriptions.channelId, schema.dealBins.channelId), eq(schema.dealSubscriptions.userId, userId)))
+    .where(and(eq(schema.dealBins.id, binId), or(isNotNull(schema.dealSubscriptions.userId), sql`${userId}::uuid = any(${schema.dealBins.addedBy})`)))
     .limit(1);
   return !!row;
 }

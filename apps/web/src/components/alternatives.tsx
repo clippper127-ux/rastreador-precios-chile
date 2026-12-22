@@ -57,7 +57,7 @@ export async function Alternatives({
                   Puede ser el mismo producto en otra tienda
                 </Badge>
               )}
-              <ResultGroupCard group={g} storeNames={names} />
+              <ResultGroupCard group={g} storeNames={names} query={g.title} />
             </div>
           ))}
         </div>

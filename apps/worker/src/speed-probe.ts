@@ -8,7 +8,6 @@ import { env } from "./env";
  * Diagnóstico de velocidad y de BIN (`pnpm --filter @rastreador/worker speed:probe`).
  * Los registros son públicos: solo tiempos, regiones y totales; nunca mensajes, grupos ni números.
  */
-const APP = process.env.APP_URL ?? "https://rastreador-precios-chile.vercel.app";
 const url = new URL(env.databaseUrl!);
 console.log(`# BASE región=${url.hostname.match(/[a-z]{2}-[a-z]+-\d/)?.[0] ?? "directa"} puerto=${url.port}`);
 

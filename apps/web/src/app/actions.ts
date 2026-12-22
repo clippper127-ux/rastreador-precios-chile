@@ -1,6 +1,6 @@
 "use server";
 
-import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type StockStatus } from "@rastreador/core";
+import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type GoogleStoreOffer, type StockStatus } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { addSiteAndTrack, siteStoreFor } from "@rastreador/db/sites";
 import { importSoloTodoHistory, linkSoloTodo } from "@rastreador/db/solotodo";
@@ -11,6 +11,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { issueExtensionToken, revokeExtensionToken } from "@/lib/extension-token";
 import { deliverSoon } from "@/lib/notify";
+import { googleStoresFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
 
@@ -162,6 +163,20 @@ export interface FollowItem {
   seller?: string;
   sellerType?: string;
   solotodoEntityId?: number;
+  /** Precio que mostró Google (no lo leyó la extensión). */
+  viaGoogle?: boolean;
+}
+
+/** Links directos de las tiendas que venden un producto encontrado con Google Shopping. */
+export async function findGoogleStores(query: string, productUrl: string): Promise<{ stores?: GoogleStoreOffer[]; error?: string }> {
+  const user = await getUser();
+  if (!user) redirect("/login?next=/buscar");
+  try {
+    const stores = await googleStoresFor(user.id, String(query).slice(0, 120), String(productUrl).slice(0, 4000));
+    return stores.length ? { stores } : { error: "Google no dio el link directo de ninguna tienda chilena para este producto." };
+  } catch (err) {
+    return { error: (err as Error).message === "límite diario" ? "Llegaste al máximo de 40 consultas a Google por hoy." : "Google no respondió. Prueba de nuevo en un rato." };
+  }
 }
 
 /**
@@ -192,12 +207,14 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
         /* el worker lo reintenta en la próxima pasada */
       }
     }
-    if (cap) await recordCapture(d, ids.listingId, cap, viaSoloTodo ? "feed" : parsed.mode === "server" ? "server" : "extension", user.id);
+    if (cap) await recordCapture(d, ids.listingId, cap, viaSoloTodo || it.viaGoogle ? "feed" : parsed.mode === "server" ? "server" : "extension", user.id);
   }
   if (!productId) {
     // Tiendas del buscador que aún no están en la base ("web:dominio"): se agregan al seguir el primer producto.
     const shop = items.find((it) => URL.canParse(it.url) && OPEN_SHOPS.some((s) => s.id === siteStoreId(new URL(it.url).hostname)));
-    const added = shop && (await addSiteAndTrack(d, user.id, shop.url));
+    // O una tienda que encontró Google y la app aún no conoce: se prueba si su página publica el precio.
+    const site = shop ?? items.find((it) => it.viaGoogle && URL.canParse(it.url));
+    const added = site && (await addSiteAndTrack(d, user.id, site.url));
     if (added && !added.ok) return { error: added.error };
     productId = added?.productId;
   }

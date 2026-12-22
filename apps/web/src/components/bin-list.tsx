@@ -1,9 +1,9 @@
 "use client";
 
-import { binMatches, CARD_TIERS, CARD_TYPES, type CardTier, type CardType } from "@rastreador/core";
+import { BANK_NAMES, binMatches, CARD_TIERS, CARD_TYPES, cardNetwork, type CardTier, type CardType } from "@rastreador/core";
 import { ExternalLink, Loader2, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useId, useState, useTransition } from "react";
-import { setBinCategory, voteBin } from "@/app/coupon-actions";
+import { setBinField, voteBin } from "@/app/coupon-actions";
 import { CopyCodeButton } from "@/components/copy-code-button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ export interface BinCard {
   id: number;
   bin: string;
   bank: string | null;
-  store: string | null;
+  stores: string[];
   benefit: string | null;
   type: CardType | null;
   tier: CardTier | null;
@@ -25,10 +25,12 @@ export interface BinCard {
   url: string | null;
 }
 
+const BANKS = Object.fromEntries(BANK_NAMES.map((n) => [n, n]));
+
 /** Dudoso: más gente dice que no funciona. */
 const failing = (b: BinCard) => b.no > b.yes;
 
-/** BIN de los grupos: buscar el tuyo (se compara en tu navegador), filtrar por categoría y decir si funciona. */
+/** BIN agrupados por banco: buscar el tuyo (se compara en tu navegador), filtrar por categoría y decir si funciona. */
 export function BinList({ items }: { items: BinCard[] }) {
   const id = useId();
   const [typed, setTyped] = useState("");
@@ -38,6 +40,9 @@ export function BinList({ items }: { items: BinCard[] }) {
   const shown = items.filter((b) => (!checking || binMatches(b.bin, digits)) && (!filter || b.type === filter || b.tier === filter));
   const good = shown.filter((b) => !failing(b)).sort((a, b) => b.yes - b.no - (a.yes - a.no));
   const bad = shown.filter(failing);
+  // Los bancos con más BIN primero; los sin identificar al final.
+  const size = (bank: string) => good.filter((b) => (b.bank ?? "") === bank).length;
+  const banks = [...new Set(good.map((b) => b.bank ?? ""))].sort((a, b) => Number(!a) - Number(!b) || size(b) - size(a) || a.localeCompare(b));
   const chips = [...Object.entries(CARD_TYPES), ...Object.entries(CARD_TIERS)]
     .map(([key, label]) => ({ key, label, count: items.filter((b) => b.type === key || b.tier === key).length }))
     .filter((c) => c.count);
@@ -88,11 +93,21 @@ export function BinList({ items }: { items: BinCard[] }) {
         </div>
       )}
 
-      <ul className="grid gap-3 md:grid-cols-2">
-        {good.map((b) => (
-          <BinItemCard key={b.id} b={b} />
-        ))}
-      </ul>
+      {banks.map((bank) => {
+        const list = good.filter((b) => (b.bank ?? "") === bank);
+        return (
+          <section key={bank} aria-label={bank || "Banco sin identificar"} className="flex flex-col gap-2">
+            <h3 className="font-medium">
+              {bank || "Banco sin identificar"} <span className="font-normal text-muted-foreground">({list.length})</span>
+            </h3>
+            <ul className="grid gap-3 md:grid-cols-2">
+              {list.map((b) => (
+                <BinItemCard key={b.id} b={b} />
+              ))}
+            </ul>
+          </section>
+        );
+      })}
       {bad.length > 0 && (
         <details className="rounded-xl border bg-muted/40 p-3" open={!good.length}>
           <summary className="cursor-pointer text-sm font-medium">Marcados como que no funcionan ({bad.length})</summary>
@@ -117,14 +132,16 @@ function BinItemCard({ b }: { b: BinCard }) {
             {b.bin.slice(0, 4)} {b.bin.slice(4)}
           </p>
           <p className="mt-0.5 text-sm">
-            <span className="font-medium">{b.bank ?? "Banco no indicado"}</span>
-            {b.store && <span className="text-muted-foreground"> · en {b.store}</span>}
+            <span className="font-medium">{b.bank ?? "Banco sin identificar"}</span>
+            {cardNetwork(b.bin) && <span className="text-muted-foreground"> · {cardNetwork(b.bin)}</span>}
           </p>
         </div>
         <CopyCodeButton code={b.bin} />
       </div>
       {b.benefit && <p className="text-sm [overflow-wrap:anywhere]">{b.benefit}</p>}
+      {b.stores.length > 0 && <p className="text-xs text-muted-foreground">Lo compartieron para: {b.stores.join(", ")}</p>}
       <div className="flex flex-wrap items-center gap-2">
+        <Category id={b.id} field="bank" value={b.bank} options={BANKS} label="Banco" empty="Banco: no sé" start={start} />
         <Category id={b.id} field="type" value={b.type} options={CARD_TYPES} label="Tipo de tarjeta" empty="Tipo: no sé" start={start} />
         <Category id={b.id} field="tier" value={b.tier} options={CARD_TIERS} label="Categoría de la tarjeta" empty="Categoría: no sé" start={start} />
         {b.yes + b.no > 0 && (
@@ -180,7 +197,7 @@ function Category({
   start,
 }: {
   id: number;
-  field: "type" | "tier";
+  field: "bank" | "type" | "tier";
   value: string | null;
   options: Record<string, string>;
   label: string;
@@ -193,9 +210,9 @@ function Category({
       value={value ?? ""}
       onChange={(e) => {
         const next = e.target.value;
-        start(() => setBinCategory(id, field, next));
+        start(() => setBinField(id, field, next));
       }}
-      className={cn("h-9 rounded-full border bg-background px-3 text-base sm:text-sm", !value && "text-muted-foreground")}
+      className={cn("h-9 max-w-full rounded-full border bg-background px-3 text-base sm:text-sm", !value && "text-muted-foreground")}
     >
       <option value="">{empty}</option>
       {Object.entries(options).map(([k, v]) => (

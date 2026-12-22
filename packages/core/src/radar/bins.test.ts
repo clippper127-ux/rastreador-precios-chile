@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binMatches, cardCategory, extractBins, findBins } from "./bins";
+import { binMatches, cardCategory, cardNetwork, extractBins, findBins, parseBin } from "./bins";
 
 describe("extractBins", () => {
   it("toma los BIN de un descuento bancario", () => {
@@ -75,4 +75,12 @@ describe("findBins: BIN en una conversación de grupo", () => {
     expect(cardCategory("oferta Black Friday")).toEqual({});
     expect(cardCategory("Visa Signature crédito")).toEqual({ type: "credito", tier: "signature" });
   });
+});
+
+it("BIN a mano: solo 6 dígitos exactos", () => {
+  expect(parseBin("4567 89")).toBe("456789");
+  expect(parseBin("4567 8912 3456 7890")).toBeUndefined();
+  expect(parseBin("45678")).toBeUndefined();
+  expect(parseBin("856789")).toBeUndefined();
+  expect([cardNetwork("456789"), cardNetwork("523456"), cardNetwork("371234")]).toEqual(["Visa", "Mastercard", "American Express"]);
 });

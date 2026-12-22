@@ -1,5 +1,6 @@
 import { CreditCard, ExternalLink } from "lucide-react";
 import type { Metadata } from "next";
+import { AddBinForm, BinAlerts } from "@/components/bin-tools";
 import { BinList } from "@/components/bin-list";
 import { CouponTabs } from "@/components/coupon-tabs";
 import { EmptyState } from "@/components/empty-state";
@@ -12,7 +13,7 @@ export const metadata: Metadata = { title: "Tarjetas y BIN" };
 
 export default async function TarjetasPage() {
   const user = await requireUser("/cupones/tarjetas");
-  const { bins, promos } = await getCards(user.id);
+  const { bins, promos, alertBanks, telegram } = await getCards(user.id);
 
   return (
     <div className="flex flex-col gap-6">
@@ -23,13 +24,15 @@ export default async function TarjetasPage() {
         <h2 id="bins" className="text-lg font-semibold tracking-tight">
           BIN de tarjetas <span className="font-normal text-muted-foreground">({bins.length})</span>
         </h2>
+        <BinAlerts banks={alertBanks} telegram={telegram} />
+        <AddBinForm />
         {bins.length ? (
           <BinList
             items={bins.map((b) => ({
               id: b.id,
               bin: b.bin,
               bank: b.bank,
-              store: b.store,
+              stores: b.stores,
               benefit: b.benefit,
               type: b.type,
               tier: b.tier,
@@ -78,7 +81,7 @@ export default async function TarjetasPage() {
       </section>
 
       <p className="text-xs text-muted-foreground">
-        El banco y la tienda se deducen de la conversación del grupo y pueden estar equivocados. Si pruebas uno, marca si funcionó: ayuda a los demás.
+        El banco se deduce de la conversación del grupo y puede estar equivocado: corrígelo en la misma tarjeta. Si pruebas uno, marca si funcionó.
       </p>
     </div>
   );

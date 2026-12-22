@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
+import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -91,6 +91,7 @@ async function main() {
       try {
         const hot = await scoreHotPosts(db);
         const sent = await notifyDealMatches(db, env.appUrl, transport, { photoFor });
+        await notifyNewBins(db, env.appUrl, transport).catch((err: Error) => log("Aviso de BIN:", err.message));
         if (hot || sent) log(`destacadas: ${hot} · avisos enviados: ${sent}`);
       } catch (err) {
         log("Error al avisar:", (err as Error).message);

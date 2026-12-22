@@ -42,7 +42,7 @@ const SOURCE: Record<string, string> = {
   extension: "Extensión",
   manual: "Manual",
   pricto: "Pricto",
-  feed: "SoloTodo",
+  feed: "Catálogo en línea",
   ai: "IA",
 };
 

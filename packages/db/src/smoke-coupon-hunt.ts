@@ -51,7 +51,7 @@ try {
     .returning();
   if (binPost) await saveBins(db, binPost.id, binPost.channelId, binPost.text, []);
   const stored = await db.select().from(schema.dealBins);
-  console.log("BIN guardados:", stored.map((b) => `${b.bin} ${b.bank} ${b.store}`));
+  console.log("BIN guardados:", stored.map((b) => `${b.bin} ${b.bank} ${b.stores}`));
   if (stored.some((b) => b.bin.length !== 6)) throw new Error("se guardó algo que no es un BIN de 6 dígitos");
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 78, postedAt: new Date(), text: "Paris: 25% dcto pagando con tarjeta CMR este finde" }).onConflictDoNothing();
 
