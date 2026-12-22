@@ -162,6 +162,20 @@
       "when": 1797787963941,
       "tag": "0022_deal_bins",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797905640192,
+      "tag": "0023_bot_gustos",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797905950274,
+      "tag": "0024_revoke_public_tables",
+      "breakpoints": true
     }
   ]
 }

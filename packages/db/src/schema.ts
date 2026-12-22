@@ -93,6 +93,10 @@ export const profiles = pgTable("profiles", {
   pauseAlerts: boolean("pause_alerts").notNull().default(false),
   pauseRadar: boolean("pause_radar").notNull().default(false),
   pauseAi: boolean("pause_ai").notNull().default(false),
+  /** Búsqueda diaria de cupones en una de las tiendas que sigue. */
+  autoCoupons: boolean("auto_coupons").notNull().default(true),
+  /** Pregunta del bot en espera de respuesta: "target:<productId>:<ms>" (ver telegram.ts). */
+  botPending: text("bot_pending"),
   /** Hash SHA-256 del token de la extensión; el token en claro solo se muestra una vez. */
   extensionTokenHash: text("extension_token_hash"),
   isAdmin: boolean("is_admin").notNull().default(false),
@@ -490,6 +494,8 @@ export const dealMatches = pgTable(
     productIds: uuid("product_ids").array().notNull().default(sql`'{}'::uuid[]`),
     /** Avisada como "oferta destacada" (cuenta para el tope diario). */
     hot: boolean("hot").notNull().default(false),
+    /** 👍 (1) o 👎 (-1) en el aviso de Telegram; enseña qué ofertas mandar. */
+    vote: smallint("vote"),
     notifiedAt: ts("notified_at"),
     createdAt: createdAt(),
   },
@@ -589,6 +595,12 @@ export const couponHunts = pgTable(
     webStatus: text("web_status").notNull().default("pending"),
     telegramStatus: text("telegram_status").notNull().default("pending"),
     webStartedAt: ts("web_started_at"),
+    /** Avisar por Telegram cuando terminen las dos partes (se apaga al avisar). */
+    notify: boolean("notify").notNull().default(false),
+    /** La pidió la búsqueda diaria, no la persona. */
+    auto: boolean("auto").notNull().default(false),
+    /** Códigos ya mostrados en el chat (no se repiten en el aviso final). */
+    sentCodes: text("sent_codes").array().notNull().default(sql`'{}'::text[]`),
     /** HuntCandidate[] (ver @rastreador/core coupon-hunt). */
     candidates: jsonb("candidates").notNull().default(sql`'[]'::jsonb`),
     /** Pasos para mostrar: [{at, text}]. */
