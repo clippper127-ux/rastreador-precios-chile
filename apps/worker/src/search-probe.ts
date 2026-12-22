@@ -1,6 +1,7 @@
 import {
   adapters,
   falabellaSearch,
+  googleShopping,
   groupResults,
   isAllowed,
   mixStores,
@@ -12,13 +13,16 @@ import {
   type SearchResult,
   type SearchSource,
 } from "@rastreador/core";
+import { createDb, schema } from "@rastreador/db";
+import { shoppingProvider } from "@rastreador/db/ai-keys";
+import { eq } from "drizzle-orm";
 import { env } from "./env";
 
 /*
  * Diagnóstico del buscador de productos (`pnpm --filter @rastreador/worker search:probe`): qué devuelve cada fuente
  * al servidor, con búsquedas genéricas (nunca las de los usuarios: los registros son públicos).
  */
-const QUERIES = ["audifonos sony", "freidora de aire", "zapatillas nike hombre", "detergente ariel", "perfume mujer", "polera negra", "iphone 15 128gb", "taladro inalambrico"];
+const QUERIES = ["audifonos sony", "polera negra", "taladro inalambrico"];
 const get = (u: string, init?: RequestInit) =>
   fetch(u, { ...init, headers: { "user-agent": env.userAgent, "accept-language": "es-CL,es;q=0.9", ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) });
 const robots = new Map<string, Promise<ReturnType<typeof parseRobots>>>();
@@ -55,6 +59,31 @@ for (const raw of QUERIES) {
   const top = new Set(mixStores(g).slice(0, 12).flatMap((x) => x.items.map((i) => i.storeId))).size;
   const loose = groupResults(all, q, { loose: true });
   console.log(`# ${raw}: ${storeCounts(g).length} tiendas (${top} en los primeros 12), ${g.length} exactos, ${loose.length} con parecidos, ${g.filter((x) => x.items.length > 1).length} en varias tiendas, foto ${g.filter((x) => x.imageUrl).length}, ${Date.now() - t} ms · ${parts.filter(Boolean).join(" ")}`);
+}
+
+// Títulos que pasan como "exactos" (productos públicos de búsquedas genéricas), para revisar la precisión a ojo.
+for (const raw of ["iphone 15 128gb", "audifonos sony wh-ch720n", "zapatillas nike air force 1 hombre", "playstation 5", "samsung galaxy s24", "taladro bosch 18v", "leche sin lactosa 1 litro", "airpods pro"]) {
+  const q = parseQuery(raw);
+  const main = [...adapters.filter((a) => a.searchMode === "server" && a.search && a.id !== "vans"), falabellaSearch];
+  const all = (await Promise.all([...main.map((s) => s.search!(raw, { fetch: get }).catch(() => [])), solotodoSearch(raw, { fetch: get }).catch(() => [])])).flat().filter((r) => r.title);
+  const g = mixStores(groupResults(all, q));
+  console.log(`# EXACTOS ${raw}: ${g.length} de ${all.length}`);
+  for (const x of g.slice(0, 14)) console.log(`#     ${x.items.map((i) => i.storeId).join("+")} | ${x.title.slice(0, 90)}`);
+}
+
+// Google Shopping: ¿hay clave guardada y se leen los precios? Solo estado y totales, nunca la clave ni de quién es.
+const db = createDb(env.databaseUrl, { max: 1 });
+try {
+  const [k] = await db.select().from(schema.aiKeys).where(eq(schema.aiKeys.provider, "serpapi")).limit(1);
+  console.log(`# GOOGLE clave=${k ? "sí" : "no"} error=${k?.lastError ?? "ninguno"}`);
+  const p = k && (await shoppingProvider(db, k.userId));
+  if (p) {
+    const r = await googleShopping(p, "audifonos sony wh-ch720n").catch((e: Error) => e.message);
+    if (typeof r === "string") console.log(`# GOOGLE ${r}`);
+    else console.log(`# GOOGLE ${r.length} resultados: ${r.slice(0, 15).map((x) => `${x.storeId.slice(7)} $${x.priceOffer ?? x.priceNormal}`).join(" · ")}`);
+  }
+} finally {
+  await db.$client.end();
 }
 
 // La página publicada (Vercel sale a internet por otra red: una tienda puede responder distinto que a GitHub).
