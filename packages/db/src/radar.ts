@@ -495,7 +495,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       prices: post.prices,
       discountPct: post.discountPct,
       originalUrl: originalMessageUrl(channel, post.externalId),
-      stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0),
+      stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0, post.postedAt),
       radarUrl: `${appUrl.replace(/\/+$/, "")}/radar`,
     });
     try {

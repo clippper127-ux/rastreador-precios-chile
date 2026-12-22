@@ -203,6 +203,7 @@ try {
     check("Responden «agotado»: agotada", (await checkDealStock(db, own)).state === "out");
     await db.execute(sql`delete from deal_posts where id = ${r!.id}`);
     check("Aviso con stock y precio distinto", stockLine({ state: "in", price: 15_000 }, 10_000, false).includes("15.000"));
+    check("Sin confirmar dice la antigüedad", stockLine({ state: "unknown" }, 1, false, new Date(Date.now() - 12 * 60_000)).endsWith("hace 12 min"));
     check("Con cupón no compara precio", !stockLine({ state: "in", price: 15_000 }, 10_000, true).includes("Ojo"));
     for (const [state, llega] of [["out", 0], ["in", 1], ["unknown", 1]] as const) {
       const [p] = (await db.execute(sql`select id from deal_posts where channel_id = ${`g:${group}`} order by id desc limit 1`)) as unknown as { id: number }[];

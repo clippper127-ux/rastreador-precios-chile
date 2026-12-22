@@ -48,8 +48,8 @@ try {
   await Promise.all([runner(), runner(), runner()]);
   print("Links", kinds);
   print("Stock", results);
-  let said = 0;
-  for (const p of posts) if ((await checkDealStock(db, { ...p, links: [], storeLinks: [] })).state === "out") said++;
+  // Sin links no sale a internet: solo mira las respuestas del grupo (en paralelo, limitado por las conexiones).
+  const said = (await Promise.all(posts.map((p) => checkDealStock(db, { ...p, links: [], storeLinks: [] })))).filter((r) => r.state === "out").length;
   console.log(`#   ${said} de ${posts.length} ofertas marcadas agotadas por el grupo`);
 } finally {
   await db.$client.end();

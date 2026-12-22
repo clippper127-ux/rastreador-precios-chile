@@ -150,9 +150,14 @@ async function waitTurn(db: Database, storeId: string, perMin: number) {
   if (row.wait > 0) await new Promise((r) => setTimeout(r, row.wait * 1000));
 }
 
+const ago = (d: Date) => {
+  const min = Math.max(1, Math.round((Date.now() - d.getTime()) / 60_000));
+  return min < 60 ? `${min} min` : `${Math.round(min / 60)} h`;
+};
+
 /** Línea para el aviso. `advertised`: precio del mensaje; con cupón no se compara (el precio baja en la caja). */
-export function stockLine(s: DealStock, advertised: number | undefined, hasCoupon: boolean): string {
-  if (s.state !== "in") return "❔ Stock sin confirmar";
+export function stockLine(s: DealStock, advertised: number | undefined, hasCoupon: boolean, postedAt?: Date): string {
+  if (s.state !== "in") return `❔ Stock sin confirmar${postedAt ? ` · publicada hace ${ago(postedAt)}` : ""}`;
   const via = s.via === "solotodo" ? " según SoloTodo" : "";
   const higher = !hasCoupon && s.price != null && advertised != null && s.price > advertised * 1.1;
   return `✅ Con stock${via}${higher ? `\n⚠️ Ojo: ahora aparece a ${formatCLP(s.price)}` : ""}`;
