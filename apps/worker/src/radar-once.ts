@@ -18,9 +18,6 @@ async function main() {
   try {
     let bot = { processed: 0 };
     if (env.telegramToken) bot = await processTelegramUpdates(db, { token: env.telegramToken, appUrl: env.appUrl });
-    // BIN de descuentos bancarios: la primera vez se rellenan con los mensajes de los últimos 14 días.
-    const bins = await backfillBinsOnce(db).catch(() => 0);
-    if (bins) console.log(`BIN de descuentos bancarios recuperados de mensajes anteriores: ${bins}`);
     // Radar en pausa para todos (Ajustes): no se leen canales ni grupos.
     const wanted = await radarWanted(db);
     const polled = wanted ? await pollPublicChannels(db) : { channels: 0, newPosts: 0, errors: 0 };
@@ -62,6 +59,9 @@ async function main() {
       hot = await scoreHotPosts(db);
       notified = await notifyDealMatches(db, env.appUrl, transport);
     }
+    // BIN: una sola vez se rellenan con los mensajes de los últimos 30 días (al final, para no atrasar los avisos).
+    const bins = await backfillBinsOnce(db).catch(() => 0);
+    if (bins) console.log(`BIN de descuentos bancarios recuperados de mensajes anteriores: ${bins}`);
     console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · imágenes leídas: ${images.read} (${images.offers} ofertas) · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);
   } finally {
     await db.$client.end();

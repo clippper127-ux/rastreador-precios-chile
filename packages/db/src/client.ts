@@ -12,7 +12,9 @@ export type Database = ReturnType<typeof createDb>;
  */
 export function createDb(url = process.env.DATABASE_URL, opts: { max?: number } = {}) {
   if (!url) throw new Error("Falta DATABASE_URL. Revisa .env (ver .env.example).");
-  const client = postgres(url, { prepare: false, max: opts.max ?? 5 });
+  // Vercel congela el servidor entre visitas: una conexión que quedó dormida puede estar cortada y dejar la página
+  // esperando. Por eso se cierran a los 20 s sin uso y se renuevan cada 5 min.
+  const client = postgres(url, { prepare: false, max: opts.max ?? 5, idle_timeout: 20, max_lifetime: 300, connect_timeout: 10 });
   return drizzle(client, { schema });
 }
 

@@ -15,6 +15,10 @@ const NAV = [
   { href: "/configuracion", label: "Ajustes", icon: Settings },
 ] as const;
 
+/*
+ * `prefetch` trae la sección COMPLETA por adelantado (no solo el esqueleto): al tocarla cambia al instante.
+ * Cuánto dura lo adelantado: `staleTimes` en next.config.ts.
+ */
 function isActive(pathname: string, href: string) {
   return href === "/" ? pathname === "/" || pathname.startsWith("/buscar") : pathname.startsWith(href);
 }
@@ -30,6 +34,7 @@ export function DesktopNav() {
           <Link
             key={href}
             href={href}
+            prefetch
             aria-current={active ? "page" : undefined}
             className={cn(
               "relative rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors",
@@ -69,6 +74,7 @@ export function MobileNav() {
             <li key={href}>
               <Link
                 href={href}
+                prefetch
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex min-w-0 flex-col items-center gap-1 px-0.5 py-2.5 text-[11px] font-medium",

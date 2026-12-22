@@ -15,6 +15,7 @@ export function CouponTabs({ current }: { current: "radar" | "tarjetas" | "busca
         <Link
           key={id}
           href={href}
+          prefetch
           aria-current={current === id ? "page" : undefined}
           className={cn(
             "flex flex-1 items-center justify-center gap-1.5 rounded-full px-2 py-1.5 text-sm font-medium whitespace-nowrap transition-colors sm:flex-none sm:px-4",

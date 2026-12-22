@@ -59,8 +59,8 @@ export interface StoreSearchOutcome {
 
 export async function searchServerStores(q: ParsedQuery): Promise<StoreSearchOutcome[]> {
   const d = db();
-  const enabled = new Set((await d.select().from(schema.stores)).filter((s) => s.enabled && s.searchMode === "server").map((s) => s.id));
-  const all = await d.select({ id: schema.stores.id, enabled: schema.stores.enabled }).from(schema.stores);
+  const all = await d.select({ id: schema.stores.id, enabled: schema.stores.enabled, searchMode: schema.stores.searchMode }).from(schema.stores);
+  const enabled = new Set(all.filter((s) => s.enabled && s.searchMode === "server").map((s) => s.id));
   const searchable: SearchSource[] = [
     ...adapters.filter((a) => a.searchMode === "server" && a.search && enabled.has(a.id)).map((a) => ({ id: a.id, name: a.name, searchUrl: a.searchUrl, search: a.search!.bind(a) })),
     // Estas se buscan aunque su ficha no se pueda leer desde el servidor; se respetan si alguien las desactivó.

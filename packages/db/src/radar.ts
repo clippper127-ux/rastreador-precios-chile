@@ -867,12 +867,12 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
 }
 
 /** Lo que se dijo antes en el mismo grupo (3 h, 15 mensajes): primero el mensaje al que responde, después del más cercano al más lejano. */
-async function talkBefore(db: Database, postId: number): Promise<string[]> {
+async function talkBefore(db: Database, postId: number): Promise<{ at: Date; before: string[] }> {
   const [p] = await db
     .select({ channelId: schema.dealPosts.channelId, ext: schema.dealPosts.externalId, at: schema.dealPosts.postedAt, replyTo: schema.dealPosts.replyTo })
     .from(schema.dealPosts)
     .where(eq(schema.dealPosts.id, postId));
-  if (!p) return [];
+  if (!p) return { at: new Date(), before: [] };
   const rows = await db
     .select({ text: schema.dealPosts.text, ext: schema.dealPosts.externalId })
     .from(schema.dealPosts)
@@ -887,7 +887,7 @@ async function talkBefore(db: Database, postId: number): Promise<string[]> {
       ),
     )
     .orderBy(desc(schema.dealPosts.externalId));
-  return rows.sort((a, b) => Number(b.ext === p.replyTo) - Number(a.ext === p.replyTo)).map((r) => r.text);
+  return { at: p.at, before: rows.sort((a, b) => Number(b.ext === p.replyTo) - Number(a.ext === p.replyTo)).map((r) => r.text) };
 }
 
 /** Guarda los BIN del mensaje (uno por BIN y tienda; si se repite, se actualiza cuándo se vio y el beneficio). */
@@ -895,18 +895,19 @@ export async function saveBins(db: Database, postId: number, channelId: string, 
   // Casi ningún mensaje trae 6 dígitos sueltos: solo en ese caso se mira la conversación anterior.
   // (Con una pregunta imaginaria sobre tarjetas: si ni así hay un BIN, no vale la pena consultar la base.)
   if (!findBins(text, ["tarjeta"]).length) return 0;
-  const bins = findBins(text, await talkBefore(db, postId));
+  const { at, before } = await talkBefore(db, postId);
+  const bins = findBins(text, before);
   if (!bins.length) return 0;
   const inText = detectStore(text, links);
   for (const b of bins) {
     const store = inText ?? b.store ?? null;
     await db
       .insert(schema.dealBins)
-      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, cardType: b.type ?? null, cardTier: b.tier ?? null, postId, channelId })
+      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, cardType: b.type ?? null, cardTier: b.tier ?? null, postId, channelId, firstSeenAt: at, lastSeenAt: at })
       .onConflictDoUpdate({
         target: [schema.dealBins.bin, schema.dealBins.storeKey],
         set: {
-          lastSeenAt: new Date(),
+          lastSeenAt: at,
           postId,
           channelId,
           bank: sql`coalesce(excluded.bank, ${schema.dealBins.bank})`,
@@ -920,10 +921,12 @@ export async function saveBins(db: Database, postId: number, channelId: string, 
   return bins.length;
 }
 
-/** La primera vez (tabla vacía): BIN de los mensajes ya guardados de los últimos 30 días. */
+const BINS_DONE = "bins_conversacion_v1";
+
+/** Una sola vez (queda anotado al terminar): BIN de los mensajes ya guardados de los últimos 30 días. */
 export async function backfillBinsOnce(db: Database): Promise<number> {
-  const [any] = await db.select({ id: schema.dealBins.id }).from(schema.dealBins).limit(1);
-  if (any) return 0;
+  const [done] = await db.select({ id: schema.botState.id }).from(schema.botState).where(eq(schema.botState.id, BINS_DONE)).limit(1);
+  if (done) return 0;
   const posts = await db
     .select({ id: schema.dealPosts.id, channelId: schema.dealPosts.channelId, text: schema.dealPosts.text, links: schema.dealPosts.links })
     .from(schema.dealPosts)
@@ -931,6 +934,7 @@ export async function backfillBinsOnce(db: Database): Promise<number> {
     .orderBy(schema.dealPosts.postedAt);
   let n = 0;
   for (const p of posts) n += await saveBins(db, p.id, p.channelId, p.text, p.links);
+  await db.insert(schema.botState).values({ id: BINS_DONE }).onConflictDoNothing();
   return n;
 }
 
