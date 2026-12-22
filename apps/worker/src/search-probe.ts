@@ -56,3 +56,12 @@ for (const raw of QUERIES) {
   const loose = groupResults(all, q, { loose: true });
   console.log(`# ${raw}: ${storeCounts(g).length} tiendas (${top} en los primeros 12), ${g.length} exactos, ${loose.length} con parecidos, ${g.filter((x) => x.items.length > 1).length} en varias tiendas, foto ${g.filter((x) => x.imageUrl).length}, ${Date.now() - t} ms · ${parts.filter(Boolean).join(" ")}`);
 }
+
+// La página publicada (Vercel sale a internet por otra red: una tienda puede responder distinto que a GitHub).
+const APP = process.env.APP_URL ?? "https://rastreador-precios-chile.vercel.app";
+for (const raw of ["freidora de aire", "audifonos sony"]) {
+  const t = Date.now();
+  const r = await fetch(`${APP}/buscar?q=${encodeURIComponent(raw)}`, { signal: AbortSignal.timeout(40_000) });
+  const text = (await r.text()).replace(/<script[\s\S]*?<\/script>/g, " ").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  console.log(`# WEB ${raw}: ${r.status}, ${Date.now() - t} ms · ${text.match(/\d+ productos? en \d+ tiendas?:.{0,160}/)?.[0] ?? "sin resumen"} · avisos: ${text.match(/[^.]{0,60}no respondió/)?.[0] ?? "ninguno"}`);
+}
