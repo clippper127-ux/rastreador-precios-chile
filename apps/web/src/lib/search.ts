@@ -1,6 +1,10 @@
 import "server-only";
 import {
   adapters,
+  falabellaSearch,
+  googleShopping,
+  OPEN_SHOPS,
+  LlmError,
   solotodoSearch,
   isAllowed,
   parseQuery,
@@ -8,16 +12,19 @@ import {
   type ParsedQuery,
   type RobotsRules,
   type SearchResult,
+  type SearchSource,
 } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
+import { markAiKey, shoppingProvider } from "@rastreador/db/ai-keys";
+import { unstable_cache } from "next/cache";
 import { db } from "./db";
 import { takeRateLimit } from "./track";
 
 /*
- * Búsqueda en servidor: solo tiendas con adaptador de servidor y búsqueda permitida por robots.txt
- * (hoy: Hites). Una request por tienda y consulta, caché de 30 min, máximo 6 búsquedas/min por tienda
- * entre todos los usuarios. Las tiendas que bloquean se buscan con la extensión.
+ * Búsqueda en servidor (funciona desde el celular, sin extensión): tiendas con búsqueda permitida por robots.txt
+ * (Hites, La Polar, Falabella, tiendas Shopify y WooCommerce...). Una request por tienda y consulta, caché de 30 min,
+ * máximo 6 búsquedas/min por tienda entre todos los usuarios. SoloTodo y Google Shopping suman el resto.
  */
 
 const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
@@ -53,7 +60,12 @@ export interface StoreSearchOutcome {
 export async function searchServerStores(q: ParsedQuery): Promise<StoreSearchOutcome[]> {
   const d = db();
   const enabled = new Set((await d.select().from(schema.stores)).filter((s) => s.enabled && s.searchMode === "server").map((s) => s.id));
-  const searchable = adapters.filter((a) => a.searchMode === "server" && a.search && enabled.has(a.id));
+  const all = await d.select({ id: schema.stores.id, enabled: schema.stores.enabled }).from(schema.stores);
+  const searchable: SearchSource[] = [
+    ...adapters.filter((a) => a.searchMode === "server" && a.search && enabled.has(a.id)).map((a) => ({ id: a.id, name: a.name, searchUrl: a.searchUrl, search: a.search!.bind(a) })),
+    // Estas se buscan aunque su ficha no se pueda leer desde el servidor; se respetan si alguien las desactivó.
+    ...[falabellaSearch, ...OPEN_SHOPS].filter((s) => all.find((x) => x.id === s.id)?.enabled !== false),
+  ];
 
   return Promise.all(
     searchable.map(async (a): Promise<StoreSearchOutcome> => {
@@ -66,7 +78,7 @@ export async function searchServerStores(q: ParsedQuery): Promise<StoreSearchOut
       const url = new URL(a.searchUrl(q.raw));
       if (!isAllowed(await robotsFor(url.origin), url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
       try {
-        const results = await a.search!(q.raw, {
+        const results = await a.search(q.raw, {
           fetch: (u, init) =>
             fetch(u, {
               ...init,
@@ -104,6 +116,38 @@ export async function searchSoloTodo(q: ParsedQuery): Promise<StoreSearchOutcome
     return { ...base, status: "ok", results };
   } catch (err) {
     console.warn("Búsqueda en SoloTodo falló:", (err as Error).message);
+    return { ...base, status: "error", results: [] };
+  }
+}
+
+/** Una consulta a Google Shopping gasta 1 del plan gratis: se guarda 12 h (también entre servidores). */
+const cachedGoogle = unstable_cache(
+  async (userId: string, _key: string, raw: string): Promise<SearchResult[]> => {
+    const p = await shoppingProvider(db(), userId);
+    if (!p) return [];
+    if (!(await takeRateLimit(db(), `google-shopping:${userId}`, 40, 86_400))) throw new Error("límite diario");
+    try {
+      const results = await googleShopping(p, raw);
+      await markAiKey(db(), p.keyId, null);
+      return results;
+    } catch (err) {
+      await markAiKey(db(), p.keyId, err instanceof LlmError && err.status === 429 ? "Se acabaron las búsquedas gratis de este mes." : (err as Error).message);
+      throw err;
+    }
+  },
+  ["google-shopping-v1"],
+  { revalidate: 12 * 3_600 },
+);
+
+/** Google Shopping con la clave de la persona (Ajustes → IA). `undefined`: no la ha puesto. */
+export async function searchGoogle(userId: string, q: ParsedQuery): Promise<StoreSearchOutcome | undefined> {
+  const base = { storeId: "google", storeName: "Google Shopping" };
+  try {
+    const p = await shoppingProvider(db(), userId);
+    if (!p) return undefined;
+    return { ...base, status: "ok", results: await cachedGoogle(userId, queryKey(q), q.raw) };
+  } catch (err) {
+    console.warn("Google Shopping falló:", (err as Error).message);
     return { ...base, status: "error", results: [] };
   }
 }

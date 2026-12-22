@@ -117,17 +117,15 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
 
   return (
     <div className="flex flex-col gap-3">
-      {retail.length > 0 && (
+      {ext && retail.length > 0 && (
         <div className="flex flex-col gap-2 rounded-xl bg-muted/60 p-3">
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="sm" onClick={searchAll} disabled={!ext || running}>
+            <Button size="sm" onClick={searchAll} disabled={running}>
               {running ? <Loader2 aria-hidden className="animate-spin" /> : <Store aria-hidden />}
               {running ? "Buscando en el retail…" : `Buscar en todo el retail (${retail.length})`}
             </Button>
             <p className="text-sm text-muted-foreground">
-              {ext
-                ? "La extensión abre cada búsqueda en una pestaña de fondo, lee los resultados y la cierra (máx. 3 a la vez)."
-                : "Necesita la extensión 0.3 o más nueva en este navegador (Ajustes → Extensión). Si ya la tienes, recárgala en chrome://extensions."}
+              La extensión abre cada búsqueda en una pestaña de fondo, lee los resultados y la cierra (máx. 3 a la vez).
             </p>
           </div>
           {problem && (
@@ -164,7 +162,7 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
       <div className="flex flex-wrap gap-2">
         {links.map((l) => (
           <Button key={l.id} asChild variant={l.captured ? "secondary" : "outline"} size="sm">
-            <a href={l.url} target="_blank" rel="noopener noreferrer" onClick={() => l.viaExtension && startWatching()}>
+            <a href={l.url} target="_blank" rel="noopener noreferrer" onClick={() => ext && l.viaExtension && startWatching()}>
               {l.captured ? "✓ " : ""}
               {l.name}
               <ExternalLink aria-hidden />

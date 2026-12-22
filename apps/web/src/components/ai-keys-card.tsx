@@ -209,6 +209,8 @@ export function AiKeysCard({ keys, paused }: { keys: AiKeyView[]; paused: boolea
               <p id="ai-model-help" className="text-muted-foreground text-xs">
                 {provider === "tavily"
                   ? 'Tavily no es una IA: es el buscador que usa Cupones → Buscador profundo. "basic" gasta 1 de tus 1.000 búsquedas gratis del mes; "advanced", 2.'
+                  : provider === "serpapi"
+                    ? "No es una IA: trae precios de Google Shopping al buscador de productos. Cada búsqueda nueva gasta 1 de tu plan gratis del mes. Déjalo vacío."
                   : provider === "openrouter"
                     ? 'Solo modelos gratis (terminan en ":free"), así nunca te cobran.'
                     : info.defaultModel

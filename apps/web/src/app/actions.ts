@@ -1,6 +1,6 @@
 "use server";
 
-import { EXTENSION_STORES, adapters, normalizeListingUrl, parseListingUrl, sanitizeCapture, type StockStatus } from "@rastreador/core";
+import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type StockStatus } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { addSiteAndTrack, siteStoreFor } from "@rastreador/db/sites";
 import { importSoloTodoHistory, linkSoloTodo } from "@rastreador/db/solotodo";
@@ -193,6 +193,13 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
       }
     }
     if (cap) await recordCapture(d, ids.listingId, cap, viaSoloTodo ? "feed" : parsed.mode === "server" ? "server" : "extension", user.id);
+  }
+  if (!productId) {
+    // Tiendas del buscador que aún no están en la base ("web:dominio"): se agregan al seguir el primer producto.
+    const shop = items.find((it) => URL.canParse(it.url) && OPEN_SHOPS.some((s) => s.id === siteStoreId(new URL(it.url).hostname)));
+    const added = shop && (await addSiteAndTrack(d, user.id, shop.url));
+    if (added && !added.ok) return { error: added.error };
+    productId = added?.productId;
   }
   if (!productId) return { error: "No pudimos seguir esas publicaciones." };
   revalidatePath("/seguimientos");

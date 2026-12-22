@@ -17,7 +17,7 @@ export interface LlmProvider {
   id: string;
   name: string;
   /** "tavily" no es una IA: es el buscador de internet (se guarda igual que una clave de IA, en Ajustes). */
-  kind: "gemini" | "openai" | "tavily";
+  kind: "gemini" | "openai" | "tavily" | "serpapi";
   /** Endpoint completo (Gemini: base; OpenAI: .../chat/completions). */
   url: string;
   key?: string;
@@ -35,6 +35,8 @@ export const AI_PROVIDER_INFO = [
   { id: "custom", name: "Otra (compatible con OpenAI)", keyUrl: "", defaultModel: "" },
   // No es una IA: buscador de internet para el buscador de cupones (1.000 búsquedas gratis al mes, sin tarjeta).
   { id: "tavily", name: "Tavily (buscador de internet)", keyUrl: "https://app.tavily.com", defaultModel: "basic" },
+  // Tampoco es una IA: resultados de Google Shopping para el buscador de productos (plan gratis mensual).
+  { id: "serpapi", name: "SerpApi (Google Shopping)", keyUrl: "https://serpapi.com/manage-api-key", defaultModel: "google_shopping" },
 ] as const;
 export type AiProviderId = (typeof AI_PROVIDER_INFO)[number]["id"];
 
@@ -59,6 +61,7 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
     if (model !== "basic" && model !== "advanced") return 'En Tavily el modelo es "basic" (1 crédito por búsqueda) o "advanced" (2 créditos).';
     return { id: "tavily", name: "Tavily", kind: "tavily", url: TAVILY_URL, key: s.key, model };
   }
+  if (s.provider === "serpapi") return { id: "serpapi", name: "SerpApi", kind: "serpapi", url: SERPAPI_URL, key: s.key, model: info.defaultModel };
   if (s.provider === "openrouter" && !model.endsWith(":free")) return 'En OpenRouter solo se aceptan modelos gratis (terminan en ":free").';
   if (s.provider === "custom") {
     const base = s.baseUrl?.trim() ?? "";
@@ -77,6 +80,7 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
 }
 
 const TAVILY_URL = "https://api.tavily.com/search";
+const SERPAPI_URL = "https://serpapi.com/search.json";
 
 type Env = Record<string, string | undefined>;
 const v = (env: Env, k: string) => env[k]?.trim() || undefined;
@@ -147,7 +151,7 @@ export class LlmError extends Error {
   }
 }
 
-async function failure(p: LlmProvider, res: Response): Promise<LlmError> {
+export async function failure(p: LlmProvider, res: Response): Promise<LlmError> {
   let detail = "";
   try {
     const body = (await res.text()).slice(0, 2000);
@@ -291,6 +295,19 @@ export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch):
       if (err && (err.status === 401 || err.status === 403)) return { ok: false, error: `Tavily dice que la clave no es válida (${err.detail || err.status}).` };
       if (err?.status === 429 || err?.status === 432) return { ok: true, model: p.model, note: "Tavily aceptó la clave, pero llegaste al límite de tu plan este mes." };
       return { ok: false, error: `No se pudo conectar con Tavily: ${(e as Error).message}`.slice(0, 220) };
+    }
+  }
+  if (p.kind === "serpapi") {
+    try {
+      // Datos de la cuenta: comprueba la clave sin gastar una búsqueda.
+      const res = await fetchImpl(`https://serpapi.com/account.json?api_key=${encodeURIComponent(p.key ?? "")}`, { signal: AbortSignal.timeout(15_000) });
+      if (res.ok) {
+        const left = ((await res.json()) as { total_searches_left?: number }).total_searches_left;
+        return { ok: true, model: p.model, note: left != null ? `Te quedan ${left} búsquedas este mes.` : undefined };
+      }
+      return { ok: false, error: res.status === 401 ? "SerpApi dice que la clave no es válida." : `SerpApi respondió ${res.status}.` };
+    } catch {
+      return { ok: false, error: "No se pudo conectar con SerpApi." };
     }
   }
   const ping = (model: string) => callOne({ ...p, model }, "Responde solo: ok", "ok", 16, fetchImpl, false);

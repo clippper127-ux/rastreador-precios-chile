@@ -1,0 +1,58 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { providerFromKey, type LlmProvider } from "./llm";
+import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseWooSearch, shoppingPrice } from "./shop-search";
+
+const item = JSON.parse(readFileSync(new URL("./capture/__fixtures__/falabella-cmr-search-item.json", import.meta.url), "utf8")) as Record<string, unknown>;
+const page = (results: unknown) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { results } } })}</script></html>`;
+
+describe("Falabella desde el servidor", () => {
+  it("lee resultados y descarta los sin precio", () => {
+    const r = parseFalabellaSearch(page([item, { url: "https://www.falabella.com/falabella-cl/product/1/x", displayName: "Sin precio" }, {}]));
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ storeId: "falabella" });
+    expect(r[0]!.priceNormal).toBeGreaterThan(0);
+  });
+  it("página sin datos o rota: vacío", () => {
+    expect(parseFalabellaSearch("<html></html>")).toEqual([]);
+    expect(parseFalabellaSearch(page(null))).toEqual([]);
+  });
+});
+
+it("WooCommerce: precio, oferta, texto limpio y moneda", () => {
+  const p = { name: "Mouse &amp; Pad <b>RGB</b>", permalink: "https://www.x.cl/p/", is_in_stock: true, prices: { price: "9990", regular_price: "12990", currency_code: "CLP", currency_minor_unit: 0 } };
+  const r = parseWooSearch(JSON.stringify([p, { ...p, prices: { ...p.prices, currency_code: "USD" } }]), "web:x.cl");
+  expect(r).toHaveLength(1);
+  expect(r[0]).toMatchObject({ title: "Mouse & Pad RGB", priceNormal: 12990, priceOffer: 9990, stockStatus: "in_stock" });
+});
+
+describe("Google Shopping", () => {
+  const data = {
+    shopping_results: [
+      { title: "Audífonos Sony WH-CH720N", source: "Ripley", price: "$89.990", old_price: "$129.990", product_link: "https://www.google.cl/shopping/product/1", extracted_price: 89.99 },
+      { title: "Audífonos Sony WH-CH720N", source: "Falabella.com", price: "$95.990", product_link: "https://www.google.cl/shopping/product/2" },
+      { title: "Usado", source: "X", price: "$1.000", product_link: "https://g.co/3", second_hand_condition: "used" },
+      { title: "En dólares", source: "X", price: "US$ 20.00", product_link: "https://g.co/4" },
+    ],
+  };
+  it("precios chilenos", () => {
+    expect(shoppingPrice("$199.990")).toBe(199990);
+    expect(shoppingPrice("CLP 1.199.990,00")).toBe(1199990);
+    expect(shoppingPrice("US$ 20.00")).toBeUndefined();
+  });
+  it("lee y quita lo que ya vino directo de la tienda", () => {
+    const r = parseGoogleShopping(data);
+    expect(r.map((x) => x.storeId)).toEqual(["google:Ripley", "google:Falabella.com"]);
+    expect(r[0]).toMatchObject({ priceNormal: 129990, priceOffer: 89990 });
+    const live = [{ storeId: "falabella", url: "https://f", title: "Audífonos Sony WH-CH720N", priceNormal: 95990, stockStatus: "in_stock" as const }];
+    expect(dropKnownFromGoogle(r, live, { falabella: "Falabella" }).map((x) => x.storeId)).toEqual(["google:Ripley"]);
+  });
+  it("un error nunca muestra la clave", async () => {
+    const p = providerFromKey({ provider: "serpapi", key: "secreta123" }) as LlmProvider;
+    const net = (async (u: string) => Promise.reject(new Error(`fetch failed ${u}`))) as unknown as typeof fetch;
+    await expect(googleShopping(p, "x", net)).rejects.toThrow(/no respondió/);
+    const bad = (async () => new Response(JSON.stringify({ error: "Invalid API key: secreta123" }), { status: 401 })) as unknown as typeof fetch;
+    const e = await googleShopping(p, "x", bad).catch((x: Error) => x);
+    expect((e as Error).message).not.toContain("secreta123");
+  });
+});

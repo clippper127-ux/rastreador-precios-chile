@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, eanFromQuery, groupResults, parseListingUrl, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, parseListingUrl, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { Barcode, SearchX } from "lucide-react";
 import type { Metadata } from "next";
@@ -11,10 +11,12 @@ import { ResultGroupCard } from "@/components/result-group-card";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { Skeleton } from "@/components/ui/skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, knownListings, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchServerStores, searchSoloTodo } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Resultados" };
+/** Pregunta a muchas tiendas a la vez; algunas tardan. */
+export const maxDuration = 60;
 
 export default async function BuscarPage({ searchParams }: { searchParams: Promise<{ q?: string; ean?: string; todo?: string }> }) {
   const { q: raw = "", ean: fromEan, todo } = await searchParams;
@@ -36,7 +38,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
 
   const user = await getUser();
   const stores = await db().select().from(schema.stores);
-  const names = Object.fromEntries(stores.map((s) => [s.id, s.name]));
+  const names = Object.fromEntries([...OPEN_SHOPS, ...stores].map((s) => [s.id, s.name]));
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -69,46 +71,55 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         </p>
       )}
 
+      <Suspense fallback={<ResultsSkeleton />}>
+        <Results q={q} loose={loose} userId={user?.id} captured={[...known, ...captured.flatMap((c) => c.results)]} names={names} />
+      </Suspense>
+
       <section aria-labelledby="otras" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
-        <h2 id="otras" className="font-medium">Buscar también en</h2>
-        <p className="mt-1 mb-3 text-sm text-muted-foreground">
-          Estas tiendas no permiten búsquedas automáticas. Ábrelas: con la extensión instalada, sus resultados se suman aquí.
-        </p>
+        <h2 id="otras" className="font-medium">Seguir buscando en la tienda</h2>
+        <p className="mt-1 mb-3 text-sm text-muted-foreground">Abre la búsqueda ya hecha en cada tienda.</p>
         <StoreSearchLinks links={links} query={q.raw} />
       </section>
-
-      <Suspense fallback={<ResultsSkeleton />}>
-        <Results q={q} loose={loose} captured={[...known, ...captured.flatMap((c) => c.results)]} names={names} />
-      </Suspense>
     </div>
   );
 }
 
 async function Results({
   q,
-  loose,
+  loose: wantLoose,
+  userId,
   captured,
-  names,
+  names: storeNames,
 }: {
   q: ReturnType<typeof parseQuery>;
   loose: boolean;
+  userId?: string;
   captured: SearchResult[];
   names: Record<string, string>;
 }) {
-  const [stores, solotodo] = await Promise.all([searchServerStores(q), searchSoloTodo(q)]);
-  const server = [...stores, solotodo];
+  const [stores, solotodo, google] = await Promise.all([searchServerStores(q), searchSoloTodo(q), userId ? searchGoogle(userId, q) : undefined]);
+  // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
+  const small = new Set(OPEN_SHOPS.map((s) => s.id));
+  const server = [...stores.filter((s) => !small.has(s.storeId)), solotodo, ...(google ? [google] : [])];
   // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
   // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
   const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results];
   const known = await knownListings(q, [...new Set(live.flatMap((r) => styleCodes(r)))]).catch(() => []);
   // Misma ficha desde varias fuentes: manda la tienda directa, luego la extensión, SoloTodo y al final lo ya conocido.
   const seen = new Set<string>();
-  const all = [...live, ...known].filter((r) => {
+  const fromGoogle = dropKnownFromGoogle(google?.results ?? [], [...live, ...known], storeNames);
+  const names = { ...storeNames, ...Object.fromEntries(fromGoogle.filter(isGoogleResult).map((r) => [r.storeId, r.storeId.slice(GOOGLE_PREFIX.length)])) };
+  const all = [...live, ...known, ...fromGoogle].filter((r) => {
     const p = parseListingUrl(r.url);
     const key = p.ok ? p.url : r.url;
     return !seen.has(key) && !!seen.add(key);
   });
-  const groups = groupResults(all, q, { loose });
+  const exact = groupResults(all, q, { loose: wantLoose });
+  const similar = wantLoose || exact.length ? [] : groupResults(all, q, { loose: true });
+  // Sin coincidencias exactas se muestran las parecidas de una vez, en vez de una página vacía.
+  const fellBack = similar.length > 0;
+  const loose = wantLoose || fellBack;
+  const groups = fellBack ? similar : exact;
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
@@ -135,10 +146,12 @@ async function Results({
       )}
       {loose && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-card p-3 text-sm text-muted-foreground">
-          <span>Mostrando también resultados parecidos.</span>
-          <Link href={base} className="font-medium text-brand underline-offset-4 hover:underline">
-            Solo exactos
-          </Link>
+          <span>{fellBack ? "No encontramos coincidencias exactas: estos son los más parecidos." : "Mostrando también resultados parecidos."}</span>
+          {!fellBack && (
+            <Link href={base} className="font-medium text-brand underline-offset-4 hover:underline">
+              Solo exactos
+            </Link>
+          )}
         </p>
       )}
       {choices.length > 0 && (
@@ -159,8 +172,8 @@ async function Results({
       {!groups.length ? (
         <EmptyState
           icon={SearchX}
-          title="Sin resultados todavía"
-          description="Prueba con otras palabras (marca + modelo funciona mejor) o abre las tiendas de arriba."
+          title="Sin resultados"
+          description="Prueba con otras palabras (marca + modelo funciona mejor) o abre la búsqueda en una tienda, más abajo."
         />
       ) : (
         <>
@@ -168,6 +181,15 @@ async function Results({
             {groups.length} {groups.length === 1 ? "producto" : "productos"} ·{" "}
             {groups.filter((g) => g.items.length > 1).length} en más de una tienda
           </p>
+          {userId && !google && (
+            <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">
+              ¿Quieres comparar más tiendas (Paris, Ripley, Mercado Libre…)? Activa Google Shopping gratis en{" "}
+              <Link href="/ajustes#ias" className="font-medium text-brand underline-offset-4 hover:underline">
+                Ajustes
+              </Link>
+              .
+            </p>
+          )}
           <div className="grid gap-4 lg:grid-cols-2">
             {groups.slice(0, 40).map((g) => (
               <ResultGroupCard key={g.key} group={g} storeNames={names} />

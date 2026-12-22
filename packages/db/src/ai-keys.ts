@@ -114,12 +114,18 @@ export async function moveAiKey(db: Database, userId: string, id: string, dir: -
  */
 export async function storedAiProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
   // Tavily se guarda aquí, pero no es una IA: no se usa para resumir ni leer imágenes.
-  return (await storedProviders(db)).filter((p) => p.kind !== "tavily");
+  return (await storedProviders(db)).filter((p) => p.kind !== "tavily" && p.kind !== "serpapi");
 }
 
 /** Buscadores de internet guardados en Ajustes (Tavily). */
 export async function storedSearchProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
   return (await storedProviders(db)).filter((p) => p.kind === "tavily");
+}
+
+/** Google Shopping para el buscador: solo la clave de la propia persona (su plan gratis es suyo). */
+export async function shoppingProvider(db: Database, userId: string): Promise<(LlmProvider & { keyId: string }) | undefined> {
+  const [mine] = await db.select({ id: schema.aiKeys.id }).from(schema.aiKeys).where(and(eq(schema.aiKeys.userId, userId), eq(schema.aiKeys.provider, "serpapi")));
+  return mine && (await storedProviders(db)).find((p) => p.kind === "serpapi" && p.keyId === mine.id);
 }
 
 async function storedProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {

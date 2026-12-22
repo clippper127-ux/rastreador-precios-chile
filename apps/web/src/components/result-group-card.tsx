@@ -1,6 +1,6 @@
 "use client";
 
-import { formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup } from "@rastreador/core";
+import { isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup } from "@rastreador/core";
 import { CreditCard, ExternalLink, Link2, Loader2, Plus, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { followGroup } from "@/app/actions";
@@ -15,9 +15,8 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
     () =>
       new Set(
         group.items
-          .filter((i) => i.stockStatus !== "out_of_stock" && i.sellerType !== "third_party")
-          .map((i) => i.url)
-          .concat(group.items.length === 1 ? [group.items[0]!.url] : []),
+          .filter((i) => !isGoogleResult(i) && ((i.stockStatus !== "out_of_stock" && i.sellerType !== "third_party") || group.items.length === 1))
+          .map((i) => i.url),
       ),
   );
   const [pending, start] = useTransition();
@@ -113,18 +112,23 @@ export function ResultGroupCard({ group, storeNames }: { group: ResultGroup; sto
           const out = i.stockStatus === "out_of_stock";
           return (
             <li key={i.url} className={cn("flex items-center gap-3 px-4 py-3 sm:px-5", out && "opacity-60")}>
-              <input
-                type="checkbox"
-                aria-label={`Seguir en ${storeNames[i.storeId] ?? i.storeId}`}
-                checked={selected.has(i.url)}
-                onChange={() => toggle(i.url)}
-                className="size-4 shrink-0 accent-[var(--brand)]"
-              />
+              {isGoogleResult(i) ? (
+                <span aria-hidden className="size-4 shrink-0" />
+              ) : (
+                <input
+                  type="checkbox"
+                  aria-label={`Seguir en ${storeNames[i.storeId] ?? i.storeId}`}
+                  checked={selected.has(i.url)}
+                  onChange={() => toggle(i.url)}
+                  className="size-4 shrink-0 accent-[var(--brand)]"
+                />
+              )}
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-medium">{storeNames[i.storeId] ?? i.storeId}</p>
                 <div className="mt-0.5 flex flex-wrap gap-1.5">
                   {i.sellerType === "third_party" && <Badge variant="outline">Vendedor tercero{i.seller ? `: ${i.seller}` : ""}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
+                  {isGoogleResult(i) && <span className="text-xs text-muted-foreground">vía Google Shopping</span>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}
                   {(i.similar ?? 0) > 0 && (
                     <span className="text-xs text-muted-foreground">

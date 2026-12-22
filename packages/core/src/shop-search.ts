@@ -1,0 +1,205 @@
+import { createShopifyAdapter } from "./adapters/shopify";
+import { siteStoreId } from "./adapters/generic";
+import { AdapterError, looksBlocked, type AdapterContext } from "./adapter";
+import { EXTENSION_STORES, falabellaFromSearchItem } from "./capture";
+import { failure, type LlmProvider } from "./llm";
+import { toCLP } from "./price";
+import { sameProduct, variantConflict } from "./search";
+import type { SearchResult } from "./types";
+import { normalizeListingUrl } from "./url";
+
+/*
+ * Fuentes del buscador que funcionan SIN la extensión (desde el celular): solo buscan, no siguen precios.
+ * Todas fueron probadas con nuestro lector honesto y su robots.txt permite la búsqueda (2026-12-22).
+ */
+
+export interface SearchSource {
+  id: string;
+  name: string;
+  searchUrl(query: string): string;
+  search(query: string, ctx: AdapterContext): Promise<SearchResult[]>;
+}
+
+async function textOf(res: Response, id: string): Promise<string> {
+  const body = await res.text();
+  if (looksBlocked(res.status)) throw new AdapterError("blocked", `HTTP ${res.status}`, id, res.status);
+  if (!res.ok) throw new AdapterError("network", `HTTP ${res.status}`, id, res.status);
+  return body;
+}
+
+/** Resultados de la búsqueda de Falabella (JSON __NEXT_DATA__ de la página). Incluye vendedores del marketplace. */
+export function parseFalabellaSearch(html: string): SearchResult[] {
+  const store = EXTENSION_STORES.find((s) => s.id === "falabella")!;
+  const raw = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+  if (!raw) return [];
+  let results: unknown;
+  try {
+    results = (JSON.parse(raw) as { props?: { pageProps?: { results?: unknown } } }).props?.pageProps?.results;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(results)) return [];
+  const out: SearchResult[] = [];
+  for (const r of results as Parameters<typeof falabellaFromSearchItem>[0][]) {
+    if (!r?.url || !r.displayName || !URL.canParse(r.url)) continue;
+    const c = falabellaFromSearchItem(r, store);
+    if (c.priceNormal == null && c.priceOffer == null && c.priceCard == null) continue;
+    out.push({ ...c, url: normalizeListingUrl(c.url), storeId: "falabella" });
+  }
+  return out;
+}
+
+const falabellaUrl = (q: string) => `https://www.falabella.com/falabella-cl/search?Ntt=${encodeURIComponent(q)}`;
+export const falabellaSearch: SearchSource = {
+  id: "falabella",
+  name: "Falabella",
+  searchUrl: falabellaUrl,
+  search: async (q, ctx) => parseFalabellaSearch(await textOf(await ctx.fetch(falabellaUrl(q)), "falabella")),
+};
+
+interface WooProduct {
+  name?: string;
+  permalink?: string;
+  sku?: string;
+  is_in_stock?: boolean;
+  images?: { src?: string }[];
+  prices?: { price?: string; regular_price?: string; currency_code?: string; currency_minor_unit?: number };
+}
+
+const plain = (s: string) =>
+  s
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** API pública de tienda de WooCommerce (Store API). */
+export function parseWooSearch(json: string, storeId: string): SearchResult[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out: SearchResult[] = [];
+  for (const p of list as WooProduct[]) {
+    if (!p.name || !p.permalink?.startsWith("https://") || (p.prices?.currency_code ?? "CLP") !== "CLP") continue;
+    const div = 10 ** (p.prices?.currency_minor_unit ?? 0);
+    const price = Math.round(Number(p.prices?.price) / div);
+    const regular = Math.round(Number(p.prices?.regular_price) / div);
+    if (!(price > 0)) continue;
+    out.push({
+      storeId,
+      url: p.permalink,
+      title: plain(p.name),
+      sku: p.sku || undefined,
+      imageUrl: p.images?.[0]?.src,
+      priceNormal: regular > price ? regular : price,
+      priceOffer: regular > price ? price : undefined,
+      stockStatus: p.is_in_stock === false ? "out_of_stock" : "in_stock",
+      sellerType: "store",
+    });
+  }
+  return out;
+}
+
+const shopify = (domain: string, name: string): SearchSource => {
+  const a = createShopifyAdapter({ id: siteStoreId(domain), name, domain });
+  const url = (q: string) => `https://www.${domain}/search/suggest.json?q=${encodeURIComponent(q)}&resources[type]=product&resources[limit]=10`;
+  return { id: a.id, name, searchUrl: url, search: (q, ctx) => a.search!(q, ctx) };
+};
+const woo = (domain: string, name: string): SearchSource => {
+  const id = siteStoreId(domain);
+  const url = (q: string) => `https://www.${domain}/wp-json/wc/store/v1/products?search=${encodeURIComponent(q)}&per_page=10`;
+  return { id, name, searchUrl: url, search: async (q, ctx) => parseWooSearch(await textOf(await ctx.fetch(url(q)), id), id) };
+};
+
+/** Tiendas chilenas con buscador abierto. Agregar una = una línea (antes, medirla con `search:probe`). */
+export const OPEN_SHOPS: SearchSource[] = [
+  shopify("bold.cl", "Bold"),
+  shopify("eliteperfumes.cl", "Elite Perfumes"),
+  shopify("columbiachile.cl", "Columbia"),
+  shopify("hushpuppies.cl", "Hush Puppies"),
+  shopify("merrell.cl", "Merrell"),
+  shopify("aufbau.cl", "Aufbau"),
+  shopify("mashini.cl", "Mashini"),
+  shopify("crossmountain.cl", "Cross Mountain"),
+  shopify("lafetechocolat.com", "La Fête"),
+  woo("infosep.cl", "Infosep"),
+  woo("centralgamer.cl", "Central Gamer"),
+  woo("clubdeperrosygatos.cl", "Club de Perros y Gatos"),
+];
+
+// ─── Google Shopping (vía SerpApi, con la clave de la persona) ───────────────
+
+/** Los resultados de Google llevan a la ficha de Google, no a la tienda: se comparan, pero no se pueden seguir. */
+export const GOOGLE_PREFIX = "google:";
+export const isGoogleResult = (r: Pick<SearchResult, "storeId">) => r.storeId.startsWith(GOOGLE_PREFIX);
+
+interface SerpShoppingItem {
+  title?: string;
+  link?: string;
+  product_link?: string;
+  source?: string;
+  price?: string;
+  old_price?: string;
+  thumbnail?: string;
+  second_hand_condition?: string;
+}
+
+/** "$199.990", "CLP 199.990", "199.990,00" → 199990. Otra moneda → undefined. (extracted_price confunde el punto de miles.) */
+export function shoppingPrice(s: string | undefined): number | undefined {
+  if (!s || /us\$|usd|€|eur/i.test(s)) return undefined;
+  const n = toCLP(s.replace(/,\d{1,2}(?!\d)/, ""));
+  return n != null && n >= 100 ? n : undefined;
+}
+
+export function parseGoogleShopping(data: unknown): SearchResult[] {
+  const items = (data as { shopping_results?: SerpShoppingItem[] } | null)?.shopping_results;
+  if (!Array.isArray(items)) return [];
+  const out: SearchResult[] = [];
+  for (const it of items) {
+    const price = shoppingPrice(it.price);
+    const url = it.product_link ?? it.link;
+    if (!it.title || !it.source || price == null || !url?.startsWith("https://") || it.second_hand_condition) continue;
+    const old = shoppingPrice(it.old_price);
+    out.push({
+      storeId: `${GOOGLE_PREFIX}${it.source.trim().slice(0, 60)}`,
+      url,
+      title: it.title,
+      imageUrl: it.thumbnail?.startsWith("https://") ? it.thumbnail : undefined,
+      priceNormal: old && old > price ? old : price,
+      priceOffer: old && old > price ? price : undefined,
+      stockStatus: "unknown",
+    });
+  }
+  return out;
+}
+
+export async function googleShopping(p: LlmProvider, query: string, fetchImpl: typeof fetch = fetch): Promise<SearchResult[]> {
+  const params = new URLSearchParams({ engine: "google_shopping", q: query.slice(0, 200), gl: "cl", hl: "es", google_domain: "google.cl", api_key: p.key ?? "" });
+  let res: Response;
+  try {
+    res = await fetchImpl(`${p.url}?${params}`, { signal: AbortSignal.timeout(20_000) });
+  } catch {
+    // Sin el error original: podría traer la dirección con la clave.
+    throw new Error("Google Shopping (SerpApi) no respondió");
+  }
+  if (!res.ok) throw await failure(p, res);
+  return parseGoogleShopping(await res.json());
+}
+
+/** Quita de Google lo que ya vino directo de esa misma tienda (precio más fresco y se puede seguir). */
+export function dropKnownFromGoogle(google: SearchResult[], live: SearchResult[], names: Record<string, string>): SearchResult[] {
+  const norm = (s: string) => s.toLowerCase().replace(/\.(cl|com).*$/, "").replace(/[^a-z0-9]/g, "");
+  return google.filter((g) => {
+    const source = norm(g.storeId.slice(GOOGLE_PREFIX.length));
+    return !live.some((r) => {
+      const name = norm(names[r.storeId] ?? r.storeId);
+      return !!name && source.startsWith(name) && sameProduct(r, g) && !variantConflict(r.title, g.title);
+    });
+  });
+}
