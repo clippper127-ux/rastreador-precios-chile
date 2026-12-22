@@ -2,12 +2,13 @@ import {
   adapters,
   falabellaSearch,
   googleShopping,
+  googleStores,
   groupResults,
   isAllowed,
-  matchesQuery,
   mixStores,
   storeCounts,
   OPEN_SHOPS,
+  parseListingUrl,
   parseQuery,
   parseRobots,
   solotodoSearch,
@@ -16,6 +17,7 @@ import {
 } from "@rastreador/core";
 import { createDb, schema } from "@rastreador/db";
 import { shoppingProvider } from "@rastreador/db/ai-keys";
+import { sameFalabella } from "@rastreador/db/falabella";
 import { eq } from "drizzle-orm";
 import { env } from "./env";
 
@@ -63,13 +65,21 @@ for (const raw of QUERIES) {
 }
 
 // Títulos que pasan como "exactos" (productos públicos de búsquedas genéricas), para revisar la precisión a ojo.
-for (const raw of ["polera froens oversize", "polera froens", "polera oversize", "iphone 15 128gb", "audifonos sony wh-ch720n", "zapatillas nike air force 1 hombre", "playstation 5", "samsung galaxy s24", "taladro bosch 18v", "leche sin lactosa 1 litro", "airpods pro"]) {
+for (const raw of ["polera oversize", "iphone 15 128gb"]) {
   const q = parseQuery(raw);
   const main = [...adapters.filter((a) => a.searchMode === "server" && a.search && a.id !== "vans"), falabellaSearch];
   const all = (await Promise.all([...main.map((s) => s.search!(raw, { fetch: get }).catch(() => [])), solotodoSearch(raw, { fetch: get }).catch(() => [])])).flat().filter((r) => r.title);
   const g = mixStores(groupResults(all, q));
   console.log(`# EXACTOS ${raw}: ${g.length} de ${all.length}`);
   for (const x of g.slice(0, 14)) console.log(`#     ${x.items.map((i) => i.storeId).join("+")} | ${x.title.slice(0, 90)}`);
+}
+
+// Falabella: al buscar el nombre de una ficha, ¿vuelve la misma ficha? (así se actualizan los precios seguidos).
+for (const raw of ["polera oversize hombre", "freidora de aire"]) {
+  const found = (await falabellaSearch.search(raw, { fetch: get })).slice(0, 5);
+  let same = 0;
+  for (const x of found) if (sameFalabella(await falabellaSearch.search(x.title.slice(0, 80), { fetch: get }).catch(() => []), x.url)) same++;
+  console.log(`# FALABELLA ${raw}: ${same} de ${found.length} se reencuentran por nombre`);
 }
 
 // Google Shopping: ¿hay clave guardada y se leen los precios? Solo estado y totales, nunca la clave ni de quién es.
@@ -79,10 +89,17 @@ try {
   console.log(`# GOOGLE clave=${k ? "sí" : "no"} error=${k?.lastError ?? "ninguno"}`);
   const p = k && (await shoppingProvider(db, k.userId));
   if (p) {
-    const r = await googleShopping(p, "audifonos sony").catch((e: Error) => e.message);
-    if (typeof r === "string") console.log(`# GOOGLE ${r}`);
-    else for (const x of r.filter((x) => matchesQuery(parseQuery("audifonos sony"), x.title, x.brand))) console.log(`# GOOGLE exacto: ${x.storeId.slice(7)} | ${x.title.slice(0, 90)}`);
-    if (typeof r !== "string") console.log(`# GOOGLE ${r.length} resultados: ${r.slice(0, 15).map((x) => `${x.storeId.slice(7)} $${x.priceOffer ?? x.priceNormal}`).join(" · ")}`);
+    const list = await googleShopping(p, "audifonos sony wh-ch720n").catch((e: Error) => e.message);
+    const token = typeof list === "string" ? undefined : list[0]?.googleToken;
+    console.log(`# GOOGLE ${typeof list === "string" ? list : `${list.length} resultados`} ficha=${!!token}`);
+    for (const o of token ? await googleStores(p, token) : []) {
+      const l = parseListingUrl(o.url);
+      console.log(`# GOOGLE tienda: ${o.store} $${o.price} ${new URL(o.url).hostname} seguible=${l.ok ? l.mode : l.reason}`);
+      if (l.ok && l.storeId === "falabella") {
+        const again = await falabellaSearch.search(o.title || "audifonos sony wh-ch720n", { fetch: get });
+        console.log(`# GOOGLE falabella: ${l.url.replace(/[a-z-]{12,}/gi, "…")} vs ${again.slice(0, 3).map((x) => x.url.replace(/[a-z-]{12,}/gi, "…")).join(" ")} mismo=${!!sameFalabella(again, o.url)}`);
+      }
+    }
   }
 } finally {
   await db.$client.end();
