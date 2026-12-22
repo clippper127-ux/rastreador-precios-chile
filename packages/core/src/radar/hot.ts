@@ -24,7 +24,10 @@ export const HOT_LEVELS: Record<Exclude<HotLevel, 0>, { label: string; minScore:
 
 /** Minutos de vida: la que ya era buena al salir, y la que recién destacó por las reacciones del grupo. */
 export const FRESH_MIN = 45;
-const CROWD_MIN = 180;
+export const CROWD_MIN = 180;
+/** Desde cuántas reacciones y respuestas suman puntaje (con menos, la oferta vale lo mismo que al salir). */
+export const CROWD_REACTIONS = 8;
+export const CROWD_REPLIES = 3;
 
 export interface HotGateInput {
   ageMin: number;
@@ -212,12 +215,12 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
   // Si la gente pide el link, es que vale la pena: también cuenta como señal de oferta.
   const looksLikeDeal = p.prices.length > 0 || d > 0 || !!p.hasLink || hits.length > 0 || p.flags.includes("error_precio") || asks > 0;
   const r = looksLikeDeal ? (p.reactions ?? 0) : 0;
-  if (r >= 8) {
+  if (r >= CROWD_REACTIONS) {
     score += r >= 30 ? 3 : r >= 15 ? 2 : 1;
     reasons.push(`${r} reacciones`);
   }
   const rep = looksLikeDeal ? (p.replies ?? 0) : 0;
-  if (rep >= 3) {
+  if (rep >= CROWD_REPLIES) {
     score += rep >= 10 ? 3 : rep >= 5 ? 2 : 1;
     reasons.push(`${rep} respuestas`);
   }
