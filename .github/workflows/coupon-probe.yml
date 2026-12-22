@@ -13,7 +13,7 @@ on:
         default: ""
 
       stock:
-        description: Escribe "si" para medir la revisión de stock con ofertas recientes (sin cupones ni avisos)
+        description: "si" mide la revisión de stock; "buscador" mide las fuentes del buscador de productos
         default: ""
 
 permissions:
@@ -31,7 +31,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - if: ${{ inputs.stock != '' }}
+      - if: ${{ inputs.stock == 'buscador' }}
+        run: pnpm --filter @rastreador/worker search:probe
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - if: ${{ inputs.stock == 'si' }}
         run: pnpm --filter @rastreador/worker stock:probe
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
