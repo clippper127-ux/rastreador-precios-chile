@@ -18,7 +18,7 @@ if (ref) {
   console.log(`# SESIÓN claves asimétricas=${keys.length} ${keys.map((k) => k.alg).join(",")}`);
 }
 
-for (const path of ["/login", "/buscar?q=polera%20froens%20oversize", "/buscar?q=iphone%2015%20128gb", "/buscar?q=cafetera%20oster", "/buscar?q=silla%20gamer", "/buscar?q=cafetera%20oster", "/estado"]) {
+for (const path of ["/login", "/buscar?q=polera%20froens%20oversize", "/buscar?q=iphone%2015%20128gb", "/buscar?q=lavadora%20samsung", "/buscar?q=mochila%20nike", "/estado", "/login", "/estado"]) {
   const t = performance.now();
   const ms = () => Math.round(performance.now() - t);
   try {
