@@ -64,7 +64,7 @@ try {
   const six = posts.filter((p) => /(?<!\d)[2-6]\d{3}[\s.-]?\d{2}(?![\s.-]?\d)/.test(p.text));
   const named = posts.filter((p) => /\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i.test(p.text));
   console.log(`# BIN mensajes 30 días=${posts.length}, con 6 dígitos=${six.length}, que hablan de BIN=${named.length}, ambas=${named.filter((p) => six.includes(p)).length}, reconocidos=${posts.filter((p) => extractBins(p.text).length).length}`);
-  const [stored] = (await db.execute(sql`select count(*)::int total, count(bank)::int con_banco, count(store)::int con_tienda, count(benefit)::int con_beneficio, count(card_type)::int con_tipo, count(card_tier)::int con_categoria, count(*) filter (where store = 'Varsovienne')::int ejemplo from deal_bins`)) as unknown as Record<string, number>[];
+  const [stored] = (await db.execute(sql`select count(*)::int total, count(bank)::int con_banco, count(store)::int con_tienda, count(benefit)::int con_beneficio, count(card_type)::int con_tipo, count(card_tier)::int con_categoria, count(*) filter (where store = 'Varsovienne')::int ejemplo, count(*) filter (where last_seen_at > now() - interval '3 days')::int ultimos_3_dias from deal_bins`)) as unknown as Record<string, number>[];
   console.log(`# BIN GUARDADOS ${JSON.stringify(stored)}`);
 } finally {
   await db.$client.end();
