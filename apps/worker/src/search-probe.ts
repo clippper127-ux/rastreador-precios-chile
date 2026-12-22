@@ -3,6 +3,8 @@ import {
   falabellaSearch,
   groupResults,
   isAllowed,
+  mixStores,
+  storeCounts,
   OPEN_SHOPS,
   parseQuery,
   parseRobots,
@@ -50,6 +52,7 @@ for (const raw of QUERIES) {
     }),
   );
   const g = groupResults(all, q);
+  const top = new Set(mixStores(g).slice(0, 12).flatMap((x) => x.items.map((i) => i.storeId))).size;
   const loose = groupResults(all, q, { loose: true });
-  console.log(`# ${raw}: ${g.length} exactos, ${loose.length} con parecidos, ${g.filter((x) => x.items.length > 1).length} en varias tiendas, foto ${g.filter((x) => x.imageUrl).length}, ${Date.now() - t} ms · ${parts.filter(Boolean).join(" ")}`);
+  console.log(`# ${raw}: ${storeCounts(g).length} tiendas (${top} en los primeros 12), ${g.length} exactos, ${loose.length} con parecidos, ${g.filter((x) => x.items.length > 1).length} en varias tiendas, foto ${g.filter((x) => x.imageUrl).length}, ${Date.now() - t} ms · ${parts.filter(Boolean).join(" ")}`);
 }

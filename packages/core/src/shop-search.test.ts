@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { providerFromKey, type LlmProvider } from "./llm";
-import { matchesQuery, parseQuery } from "./search";
+import { groupResults, matchesQuery, mixStores, parseQuery, storeCounts } from "./search";
 import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseWooSearch, shoppingPrice } from "./shop-search";
 
 const item = JSON.parse(readFileSync(new URL("./capture/__fixtures__/falabella-cmr-search-item.json", import.meta.url), "utf8")) as Record<string, unknown>;
@@ -61,4 +61,17 @@ describe("Google Shopping", () => {
 it("«polera negra» calza con «Polera Mujer Negro»", () => {
   expect(matchesQuery(parseQuery("polera negra"), "Polera Algodón Mujer Negro")).toBe(true);
   expect(matchesQuery(parseQuery("polera negra"), "Polera Algodón Mujer Blanca")).toBe(false);
+});
+
+it("mezcla las tiendas: una con muchos resultados no tapa a las demás", () => {
+  const r = (storeId: string, title: string, priceNormal: number) => ({ storeId, url: `https://${storeId}/${title.replace(/ /g, "-")}`, title, priceNormal, stockStatus: "in_stock" as const });
+  const q = parseQuery("mochila");
+  const groups = groupResults(
+    [r("falabella", "Mochila Roja Escolar", 1000), r("falabella", "Mochila Trekking Verde", 2000), r("falabella", "Mochila Notebook Gris", 3000), r("hites", "Mochila Azul Infantil", 9000), r("jumbo", "Mochila Playa Rayada", 8000)],
+    q,
+  );
+  const mixed = mixStores(groups);
+  expect(mixed).toHaveLength(5);
+  expect(new Set(mixed.slice(0, 3).map((g) => g.items[0]!.storeId)).size).toBe(3);
+  expect(storeCounts(mixed)[0]).toEqual({ storeId: "falabella", count: 3 });
 });

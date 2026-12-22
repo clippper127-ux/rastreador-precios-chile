@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, parseListingUrl, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { Barcode, SearchX } from "lucide-react";
 import type { Metadata } from "next";
@@ -119,7 +119,8 @@ async function Results({
   // Sin coincidencias exactas se muestran las parecidas de una vez, en vez de una página vacía.
   const fellBack = similar.length > 0;
   const loose = wantLoose || fellBack;
-  const groups = fellBack ? similar : exact;
+  const groups = mixStores(fellBack ? similar : exact);
+  const inStores = storeCounts(groups);
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
@@ -178,8 +179,9 @@ async function Results({
       ) : (
         <>
           <p className="text-sm text-muted-foreground">
-            {groups.length} {groups.length === 1 ? "producto" : "productos"} ·{" "}
-            {groups.filter((g) => g.items.length > 1).length} en más de una tienda
+            {groups.length} {groups.length === 1 ? "producto" : "productos"} en {inStores.length} {inStores.length === 1 ? "tienda" : "tiendas"}:{" "}
+            {inStores.slice(0, 10).map((s) => `${names[s.storeId] ?? s.storeId} (${s.count})`).join(", ")}
+            {inStores.length > 10 && ` y ${inStores.length - 10} más`}
           </p>
           {userId && !google && (
             <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">

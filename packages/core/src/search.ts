@@ -392,6 +392,29 @@ export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: {
 }
 
 /**
+ * Orden para comparar: primero lo que está en varias tiendas; después, una de cada tienda por turno (de la más
+ * relevante y barata a la menos), para que una tienda con muchos resultados no tape a las demás.
+ */
+export function mixStores(groups: ResultGroup[]): ResultGroup[] {
+  const multi = groups.filter((g) => g.items.length > 1).sort((a, b) => b.relevance - a.relevance || b.items.length - a.items.length);
+  const queues = new Map<string, ResultGroup[]>();
+  for (const g of groups) if (g.items.length === 1) queues.set(g.items[0]!.storeId, [...(queues.get(g.items[0]!.storeId) ?? []), g]);
+  const out = [...multi];
+  for (let i = 0; out.length < groups.length; i++) {
+    const round = [...queues.values()].map((q) => q[i]).filter((g): g is ResultGroup => !!g);
+    out.push(...round.sort((a, b) => b.relevance - a.relevance || (a.bestNoCard ?? Infinity) - (b.bestNoCard ?? Infinity)));
+  }
+  return out;
+}
+
+/** En cuántos productos aparece cada tienda, de más a menos. */
+export function storeCounts(groups: ResultGroup[]): { storeId: string; count: number }[] {
+  const n = new Map<string, number>();
+  for (const g of groups) for (const i of g.items) n.set(i.storeId, (n.get(i.storeId) ?? 0) + 1);
+  return [...n].map(([storeId, count]) => ({ storeId, count })).sort((a, b) => b.count - a.count);
+}
+
+/**
  * Consulta escrita en la página de búsqueda de una tienda (para emparejar capturas de la extensión).
  * Falabella ?Ntt=, Paris ?q=, Ripley /search/<q>, Lider ?q= o ?query=, Hites/SFCC ?q=.
  */
