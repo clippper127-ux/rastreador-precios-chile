@@ -17,7 +17,7 @@ import {
 } from "@rastreador/core";
 import { createDb, schema } from "@rastreador/db";
 import { shoppingProvider } from "@rastreador/db/ai-keys";
-import { sameFalabella } from "@rastreador/db/falabella";
+import { findInFalabella, sameFalabella } from "@rastreador/db/falabella";
 import { eq } from "drizzle-orm";
 import { env } from "./env";
 
@@ -78,7 +78,7 @@ for (const raw of ["polera oversize", "iphone 15 128gb"]) {
 for (const raw of ["polera oversize hombre", "freidora de aire"]) {
   const found = (await falabellaSearch.search(raw, { fetch: get })).slice(0, 5);
   let same = 0;
-  for (const x of found) if (sameFalabella(await falabellaSearch.search(x.title.slice(0, 80), { fetch: get }).catch(() => []), x.url)) same++;
+  for (const x of found) if (await findInFalabella({ fetch: get }, x).catch(() => undefined)) same++;
   console.log(`# FALABELLA ${raw}: ${same} de ${found.length} se reencuentran por nombre`);
 }
 

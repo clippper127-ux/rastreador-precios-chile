@@ -26,7 +26,8 @@ export const EXTENSION_STORES: ExtensionStore[] = [
     id: "falabella",
     name: "Falabella",
     domain: "falabella.com",
-    productPath: /^\/falabella-cl\/product\/\d+/,
+    // Hay fichas con número solo y con "prod" adelante (las que enlaza Google).
+    productPath: /^\/falabella-cl\/product\/(prod)?\d+/,
     cardName: "CMR",
     ownSellers: /^(falabella|sodimac|tottus)/i,
     platform: "falabella",

@@ -20,6 +20,18 @@ export function sameFalabella(results: SearchResult[], url: string): SearchResul
   return id ? results.find((r) => productId(r.url) === id) : undefined;
 }
 
+/** Busca la ficha por marca + nombre (lo más preciso) y, si no aparece, solo por nombre. */
+export async function findInFalabella(ctx: AdapterContext, p: { url: string; title: string; brand?: string | null }): Promise<SearchResult | undefined> {
+  const title = p.title.replace(/^Pendiente:\s*/, "").slice(0, 80);
+  if (title.length < 4) return undefined;
+  const named = p.brand && !title.toLowerCase().includes(p.brand.toLowerCase()) ? `${p.brand} ${title}` : title;
+  for (const q of new Set([named, title])) {
+    const hit = sameFalabella(await falabellaSearch.search(q, ctx), p.url);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 export async function falabellaPass(
   db: Database,
   ctx: AdapterContext,
@@ -30,8 +42,9 @@ export async function falabellaPass(
   if (!store?.enabled || store.paused) return sum;
   const l = schema.listings;
   const rows = await db
-    .select({ id: l.id, url: l.url, title: l.title })
+    .select({ id: l.id, url: l.url, title: l.title, brand: schema.products.brand })
     .from(l)
+    .innerJoin(schema.products, eq(schema.products.id, l.productId))
     .where(
       and(
         eq(l.storeId, "falabella"),
@@ -46,8 +59,7 @@ export async function falabellaPass(
   for (const [i, r] of rows.entries()) {
     if (i) await new Promise((f) => setTimeout(f, opts.gapMs ?? 4_000));
     try {
-      const query = r.title.replace(/^Pendiente:\s*/, "").slice(0, 80);
-      const hit = query.length >= 4 ? sameFalabella(await falabellaSearch.search(query, ctx), r.url) : undefined;
+      const hit = await findInFalabella(ctx, r);
       if (!hit) {
         sum.missing++;
         continue;

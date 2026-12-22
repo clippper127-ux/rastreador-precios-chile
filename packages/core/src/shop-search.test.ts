@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { providerFromKey, type LlmProvider } from "./llm";
+import { parseListingUrl } from "./adapters";
 import { groupResults, matchesQuery, mixStores, parseQuery, storeCounts } from "./search";
 import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseGoogleStores, parseWooSearch, shoppingPrice } from "./shop-search";
 
@@ -104,4 +105,8 @@ it("ficha de Google: links directos de tiendas chilenas, limpios y por precio", 
   });
   expect(got.map((g) => [g.store, g.price])).toEqual([["Paris", 57990], ["Falabella", 59990]]);
   expect(got.every((g) => !g.url.includes("srsltid") && !g.url.includes("utm_"))).toBe(true);
+});
+
+it("ficha de Falabella con «prod» (la que enlaza Google) se puede seguir", () => {
+  expect(parseListingUrl("https://www.falabella.com/falabella-cl/product/prod103942535/Audifonos")).toMatchObject({ ok: true, storeId: "falabella" });
 });
