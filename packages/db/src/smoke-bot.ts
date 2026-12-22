@@ -196,6 +196,12 @@ try {
     check("Sin link: no afirma nada", (await checkDealStock(db, { text: "Hola", previewTitle: null, links: [], storeLinks: [] })).state === "unknown");
     const st = await checkDealStock(db, post("https://www.falabella.com/falabella-cl/product/123456/x"), page(403));
     check("Falabella nunca se abre directo", st.state === "unknown" && st.host === "falabella.com");
+    const [o] = (await db.execute(sql`select id, channel_id, external_id, text, links, store_links, fingerprint from deal_posts where channel_id = ${`g:${group}`} order by id desc limit 1`)) as unknown as { channel_id: string; external_id: number; text: string; fingerprint: string | null }[];
+    const own = { channelId: o!.channel_id, externalId: Number(o!.external_id), fingerprint: o!.fingerprint, text: o!.text, previewTitle: null, links: [], storeLinks: [] };
+    check("Sin respuestas: no se marca agotada", (await checkDealStock(db, own)).state === "unknown");
+    const [r] = (await db.execute(sql`insert into deal_posts (channel_id, external_id, posted_at, text, reply_to) values (${o!.channel_id}, 999001, now(), 'agotado', ${o!.external_id}) returning id`)) as unknown as { id: number }[];
+    check("Responden «agotado»: agotada", (await checkDealStock(db, own)).state === "out");
+    await db.execute(sql`delete from deal_posts where id = ${r!.id}`);
     check("Aviso con stock y precio distinto", stockLine({ state: "in", price: 15_000 }, 10_000, false).includes("15.000"));
     check("Con cupón no compara precio", !stockLine({ state: "in", price: 15_000 }, 10_000, true).includes("Ojo"));
     for (const [state, llega] of [["out", 0], ["in", 1], ["unknown", 1]] as const) {

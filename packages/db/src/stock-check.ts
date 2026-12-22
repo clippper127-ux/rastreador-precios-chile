@@ -1,4 +1,6 @@
 import {
+  saysSoldOut,
+  soldOutHeader,
   adapterById,
   bestPriceWithCard,
   dealCard,
@@ -20,6 +22,7 @@ import { politeSoloTodo } from "./solotodo";
 
 /*
  * ¿Sigue disponible la oferta? Se revisa justo antes de avisar, por la vía que cada tienda permite:
+ * 0. Lo que responden en el grupo ("agotado", "ya no hay"): lo único posible con los sitios que piden captcha.
  * 1. Un precio visto hace menos de 1 h (worker o extensión).
  * 2. Tiendas con lector propio y tiendas chicas: su página, respetando robots.txt.
  * 3. Tiendas que bloquean programas (Falabella, Paris, Ripley, Lider...): la API pública de SoloTodo.
@@ -37,13 +40,13 @@ export interface DealStock {
   price?: number;
   /** Host revisado, si el mensaje traía link de compra. */
   host?: string;
-  via?: "tienda" | "solotodo" | "reciente";
+  via?: "grupo" | "tienda" | "solotodo" | "reciente";
 }
 
 const toState = (s: StockStatus): DealStock["state"] => (s === "in_stock" || s === "preorder" ? "in" : s === "unknown" ? "unknown" : "out");
 const fromPrices = (p: PriceState, via: DealStock["via"]): DealStock => ({ state: toState(p.stockStatus), price: bestPriceWithCard(p) ?? undefined, via });
 
-type Post = Pick<typeof schema.dealPosts.$inferSelect, "text" | "previewTitle" | "storeLinks" | "links">;
+type Post = Partial<Pick<typeof schema.dealPosts.$inferSelect, "channelId" | "externalId" | "fingerprint">> & Pick<typeof schema.dealPosts.$inferSelect, "text" | "previewTitle" | "storeLinks" | "links">;
 
 async function hostBlocked(db: Database, host: string): Promise<boolean> {
   const row = await db.query.botState.findFirst({ where: and(eq(schema.botState.id, `noread:${host}`), gte(schema.botState.updatedAt, new Date(Date.now() - BLOCKED_MS))) });
@@ -59,9 +62,22 @@ async function rememberBlocked(db: Database, host: string) {
 
 export async function checkDealStock(db: Database, post: Post, fetchImpl: typeof safeFetch = safeFetch): Promise<DealStock> {
   const url = (post.storeLinks as { url: string }[])[0]?.url ?? buyLinks(post.links, [])[0];
+  if (soldOutHeader(post.text) || (await groupSaysSoldOut(db, post))) return { state: "out", via: "grupo" };
   if (!url || !URL.canParse(url)) return { state: "unknown" };
   const host = new URL(url).hostname.replace(/^www\./, "");
   return { ...(await checkUrl(db, post, url, host, fetchImpl)), host };
+}
+
+/** ¿Alguien respondió que se agotó, a este mensaje o a la misma oferta en otro grupo? */
+async function groupSaysSoldOut(db: Database, post: Post): Promise<boolean> {
+  if (!post.channelId || post.externalId == null) return false;
+  const rows = (await db.execute(sql`
+    select r.text from deal_posts r join deal_posts o on o.channel_id = r.channel_id and o.external_id = r.reply_to
+    where r.posted_at > now() - interval '2 days'
+      and ((o.channel_id = ${post.channelId} and o.external_id = ${post.externalId})
+        or (${post.fingerprint ?? null}::text is not null and o.fingerprint = ${post.fingerprint ?? null}))
+    limit 50`)) as unknown as { text: string }[];
+  return rows.some((r) => saysSoldOut(r.text));
 }
 
 async function checkUrl(db: Database, post: Post, url: string, host: string, fetchImpl: typeof safeFetch): Promise<DealStock> {
@@ -110,7 +126,13 @@ async function checkUrl(db: Database, post: Post, url: string, host: string, fet
   const known = await db.query.stores.findFirst({ where: eq(schema.stores.id, siteStoreId(host)), columns: { paused: true } });
   if (known?.paused) return { state: "unknown" };
   const probe = await probeSite(url);
-  if (probe.ok) return fromPrices(probe.snapshot, "tienda");
+  if (probe.ok) {
+    const found = fromPrices(probe.snapshot, "tienda");
+    const said = dealCard({ text: post.text, links: [url] }).now;
+    // Lector genérico: si el precio no se parece al del mensaje, leyó otra cosa (un menú, un cargo, otro producto).
+    if (!said || !found.price || found.price < said * 0.4 || found.price > said * 3) return { state: "unknown" };
+    return found;
+  }
   if (probe.kind === "not_found") return { state: "out", via: "tienda" };
   if (probe.kind) await rememberBlocked(db, host);
   return { state: "unknown" };
