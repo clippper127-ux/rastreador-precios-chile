@@ -18,12 +18,27 @@ if (ref) {
   console.log(`# SESIÓN claves asimétricas=${keys.length} ${keys.map((k) => k.alg).join(",")}`);
 }
 
-for (const path of ["/", "/login", "/buscar?q=mochila", "/cupones/tarjetas", "/estado", "/buscar?q=mochila", "/login"]) {
+for (const path of ["/login", "/buscar?q=polera%20froens%20oversize", "/buscar?q=iphone%2015%20128gb", "/buscar?q=cafetera%20oster", "/buscar?q=silla%20gamer", "/buscar?q=cafetera%20oster", "/estado"]) {
   const t = performance.now();
-  const r = await fetch(APP + path, { redirect: "manual" });
-  const first = Math.round(performance.now() - t);
-  const body = await r.text();
-  console.log(`# WEB ${path}: ${r.status} primer byte ${first} ms, total ${Math.round(performance.now() - t)} ms, región ${r.headers.get("x-vercel-id")?.split("::").slice(0, -1).join("→")}, caché ${r.headers.get("x-vercel-cache")}, nueva=${body.includes("nav-progress") || body.includes("Buscando en")}, id=${r.headers.get("x-vercel-id")?.replace(/-[^:]*$/, "")}`);
+  const ms = () => Math.round(performance.now() - t);
+  try {
+    const r = await fetch(APP + path, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
+    const first = ms();
+    // Los trozos llegan a medida que la página los tiene listos.
+    const chunks: string[] = [];
+    let body = "";
+    try {
+      for await (const c of r.body!) {
+        body += Buffer.from(c).toString();
+        chunks.push(`${ms()}`);
+      }
+    } catch {
+      chunks.push("CORTADA");
+    }
+    console.log(`# WEB ${path}: ${r.status} primer byte ${first} ms, total ${ms()} ms, trozos ${chunks.slice(0, 3).join(",")}…${chunks.slice(-2).join(",")}, ${r.headers.get("x-vercel-id")?.replace(/-[^:]*$/, "")} ${body.replace(/<[^>]+>/g, " ").match(/\d+\s+productos?\s+en\s+\d+/)?.[0] ?? ""}`);
+  } catch (e) {
+    console.log(`# WEB ${path}: ${(e as Error).name} a los ${ms()} ms`);
+  }
 }
 
 const db = createDb(env.databaseUrl, { max: 1 });

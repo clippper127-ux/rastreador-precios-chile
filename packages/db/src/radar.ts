@@ -893,7 +893,8 @@ async function talkBefore(db: Database, postId: number): Promise<string[]> {
 /** Guarda los BIN del mensaje (uno por BIN y tienda; si se repite, se actualiza cuándo se vio y el beneficio). */
 export async function saveBins(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
   // Casi ningún mensaje trae 6 dígitos sueltos: solo en ese caso se mira la conversación anterior.
-  if (!/(?<!\d)[2-6]\d{3}[\s.-]?\d{2}/.test(text)) return 0;
+  // (Con una pregunta imaginaria sobre tarjetas: si ni así hay un BIN, no vale la pena consultar la base.)
+  if (!findBins(text, ["tarjeta"]).length) return 0;
   const bins = findBins(text, await talkBefore(db, postId));
   if (!bins.length) return 0;
   const inText = detectStore(text, links);
