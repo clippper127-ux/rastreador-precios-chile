@@ -79,9 +79,9 @@ try {
   console.log(`# GOOGLE clave=${k ? "sí" : "no"} error=${k?.lastError ?? "ninguno"}`);
   const p = k && (await shoppingProvider(db, k.userId));
   if (p) {
-    const r = await googleShopping(p, "polera froens oversize").catch((e: Error) => e.message);
+    const r = await googleShopping(p, "audifonos sony").catch((e: Error) => e.message);
     if (typeof r === "string") console.log(`# GOOGLE ${r}`);
-    else for (const x of r.filter((x) => matchesQuery(parseQuery("polera froens oversize"), x.title, x.brand))) console.log(`# GOOGLE exacto: ${x.storeId.slice(7)} | ${x.title.slice(0, 90)}`);
+    else for (const x of r.filter((x) => matchesQuery(parseQuery("audifonos sony"), x.title, x.brand))) console.log(`# GOOGLE exacto: ${x.storeId.slice(7)} | ${x.title.slice(0, 90)}`);
     if (typeof r !== "string") console.log(`# GOOGLE ${r.length} resultados: ${r.slice(0, 15).map((x) => `${x.storeId.slice(7)} $${x.priceOffer ?? x.priceNormal}`).join(" · ")}`);
   }
 } finally {

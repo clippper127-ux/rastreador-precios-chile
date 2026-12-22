@@ -79,5 +79,11 @@ it("mezcla las tiendas: una con muchos resultados no tapa a las demás", () => {
 it("Google Shopping: junta la misma tienda y descarta importadoras extranjeras", () => {
   const it = (source: string) => ({ title: "Audífonos Sony", source, price: "$59.990", product_link: "https://www.google.cl/x" });
   const got = parseGoogleShopping({ shopping_results: ["mercadolibre.cl", "Mercadolibre.cl", "ubuy.cl", "Desertcart.ae", "코스코", "Falabella.com", "Sony Chile"].map(it) });
-  expect(got.map((r) => r.storeId.slice(7))).toEqual(["Mercado Libre", "Mercado Libre", "Falabella", "Sony Chile"]);
+  expect(got.map((r) => r.storeId.slice(7))).toEqual(["Mercado Libre", "Falabella", "Sony Chile"]);
+});
+
+it("la tienda propia de la marca cuenta como marca; una multitienda no", () => {
+  const it = (source: string) => ({ title: "Polera Oversize Negra", source, price: "$24.990", product_link: `https://www.google.cl/${source}` });
+  const got = parseGoogleShopping({ shopping_results: ["Froens", "Paris"].map(it) });
+  expect(groupResults(got, parseQuery("polera froens oversize")).flatMap((g) => g.items.map((i) => i.storeId))).toEqual(["google:Froens"]);
 });

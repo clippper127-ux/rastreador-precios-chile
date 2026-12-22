@@ -423,17 +423,21 @@ export function collapseSimilar(results: SearchResult[]): SearchResult[] {
   return kept.sort((a, b) => a.at - b.at).map((k) => k.r);
 }
 
+const BIG_STORES = /^(paris|falabella|ripley|lider|hites|la polar|abc|easy|sodimac|jumbo|tottus|mercado|aliexpress|amazon|temu)/i;
+
 export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: { loose?: boolean } = {}): ResultGroup[] {
   const groups: ResultGroup[] = [];
   const results = collapseSimilar(input);
   // Búsqueda por código de barras: la tienda ya filtró por EAN; se descartan solo los que traen OTRO EAN.
   const ean = query ? eanFromQuery(query) : undefined;
   for (const r of results) {
-    const text = `${r.brand ?? ""} ${r.title} ${(r.keywords ?? []).join(" ")}`;
+    // En la tienda propia de una marca el título no la repite ("Polera Oversize" en Froens).
+    const brand = r.brand ?? (r.storeId.startsWith("google:") && !BIG_STORES.test(r.storeId.slice(7)) ? r.storeId.slice(7) : undefined);
+    const text = `${brand ?? ""} ${r.title} ${(r.keywords ?? []).join(" ")}`;
     const rel = ean ? (r.ean && r.ean !== ean ? 0 : 1) : query ? relevance(query, text) : 1;
     if (query && rel < 0.5) continue;
     // Por defecto, solo coincidencias exactas (sin accesorios ni juegos); `loose` muestra también las parecidas.
-    if (query && !ean && !opts.loose && !matchesQuery(query, r.title, r.brand, r.keywords)) continue;
+    if (query && !ean && !opts.loose && !matchesQuery(query, r.title, brand, r.keywords)) continue;
     const item = { ...r, bestNoCard: bestPriceNoCard(r), bestWithCard: bestPriceWithCard(r) };
     const g = groups.find(
       (g) =>

@@ -139,7 +139,7 @@ const cachedGoogle = unstable_cache(
       throw err;
     }
   },
-  ["google-shopping-v1"],
+  ["google-shopping-v1-v2"],
   { revalidate: 12 * 3_600 },
 );
 

@@ -4,7 +4,7 @@ import { AdapterError, looksBlocked, type AdapterContext } from "./adapter";
 import { EXTENSION_STORES, falabellaFromSearchItem } from "./capture";
 import { failure, type LlmProvider } from "./llm";
 import { toCLP } from "./price";
-import { sameProduct, variantConflict } from "./search";
+import { sameProduct, tokenize, variantConflict } from "./search";
 import type { SearchResult } from "./types";
 import { normalizeListingUrl } from "./url";
 
@@ -172,11 +172,16 @@ export function parseGoogleShopping(data: unknown): SearchResult[] {
   const items = (data as { shopping_results?: SerpShoppingItem[] } | null)?.shopping_results;
   if (!Array.isArray(items)) return [];
   const out: SearchResult[] = [];
+  const seen = new Set<string>();
   for (const it of items) {
     const price = shoppingPrice(it.price);
     const url = it.product_link ?? it.link;
     if (!it.title || !it.source || price == null || !url?.startsWith("https://") || it.second_hand_condition || isForeignShop(it.source)) continue;
     const old = shoppingPrice(it.old_price);
+    // Google repite la misma ficha por color o talla, con el mismo nombre y precio: basta una.
+    const same = `${shopName(it.source)}|${tokenize(it.title).sort().join(" ")}|${price}`;
+    if (seen.has(same)) continue;
+    seen.add(same);
     out.push({
       storeId: `${GOOGLE_PREFIX}${shopName(it.source)}`,
       url,
