@@ -224,11 +224,14 @@ const EDITIONS = new Set("pro max plus mini ultra lite fe se neo".split(" "));
 const KINDS = new Set("polera poleron polar camisa blusa vestido falda jean pantalon short buzo jogger chaqueta parka gorro jockey calcetin zapatilla zapato bota botin sandalia mochila audifono parlante smartphone notebook tablet tv".split(" "));
 /** Palabras que casi nunca vienen en el título y no cambian el producto. */
 const OPTIONAL = new Set(["smart", "barato", "barata", "precio"]);
+const NOT_CONSOLE = new Set("dualsense pulse portal juego control audifono volante camara headset".split(" "));
 const CONSOLES = /^(ps\d|xbox|switch|nintendo)$/;
 
 /** Misma palabra, con distinto género ("negro"/"negra", "inalambrico"/"inalambrica") o abreviada con punto ("inal."). */
 function sameWord(q: string, x: string): boolean {
   if (q === x) return true;
+  // "airpods pro" también es "AirPods Pro 3" (se lee "pro3").
+  if (q.length >= 2 && q.length <= 4 && x.startsWith(q) && /^\d+[a-z]{0,2}$/.test(x.slice(q.length))) return true;
   if (q.length < 5 || Math.abs(q.length - x.length) > 1) return false;
   const stem = (w: string) => w.replace(/[aeo]$/, "");
   return stem(q) === stem(x);
@@ -286,7 +289,7 @@ export function matchesQuery(query: ParsedQuery, title: string, brand?: string, 
   const base = (w: string) => w.replace(/\d.*$/, "");
   if (hasModel && words.some((w) => EDITIONS.has(base(w)) && !query.tokens.some((t) => base(t) === base(w)))) return false;
   // Buscar solo "ps5" es buscar la consola, no los juegos ("God of War PS5").
-  if (query.tokens.every((q) => CONSOLES.test(q)) && !words.includes("consola") && !CONSOLES.test(words[0]!)) return false;
+  if (query.tokens.every((q) => CONSOLES.test(q)) && !words.includes("consola") && (!CONSOLES.test(words[0]!) || words.some((w) => NOT_CONSOLE.has(w)))) return false;
 
   const first = Math.min(...positions.filter((p) => p >= 0));
   const wanted = new Set(query.tokens);

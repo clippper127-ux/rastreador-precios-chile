@@ -156,6 +156,18 @@ export function shoppingPrice(s: string | undefined): number | undefined {
   return n != null && n >= 100 ? n : undefined;
 }
 
+/** Importadoras que publican casi todo a precio inflado, y tiendas de otro país: no son un precio de Chile. */
+function isForeignShop(source: string): boolean {
+  return /\b(ubuy|desertcart|fruugo|whizz|microless)\b/i.test(source) || /\.(?!cl\b)[a-z]{2}$/i.test(source.trim()) || !/[a-z0-9]/i.test(source);
+}
+
+/** "mercadolibre.cl" y "Mercadolibre.cl" son la misma tienda. */
+function shopName(source: string): string {
+  const s = source.trim().replace(/\.(cl|com)$/i, "").slice(0, 60);
+  if (/^mercado\s?libre$/i.test(s)) return "Mercado Libre";
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function parseGoogleShopping(data: unknown): SearchResult[] {
   const items = (data as { shopping_results?: SerpShoppingItem[] } | null)?.shopping_results;
   if (!Array.isArray(items)) return [];
@@ -163,10 +175,10 @@ export function parseGoogleShopping(data: unknown): SearchResult[] {
   for (const it of items) {
     const price = shoppingPrice(it.price);
     const url = it.product_link ?? it.link;
-    if (!it.title || !it.source || price == null || !url?.startsWith("https://") || it.second_hand_condition) continue;
+    if (!it.title || !it.source || price == null || !url?.startsWith("https://") || it.second_hand_condition || isForeignShop(it.source)) continue;
     const old = shoppingPrice(it.old_price);
     out.push({
-      storeId: `${GOOGLE_PREFIX}${it.source.trim().slice(0, 60)}`,
+      storeId: `${GOOGLE_PREFIX}${shopName(it.source)}`,
       url,
       title: it.title,
       imageUrl: it.thumbnail?.startsWith("https://") ? it.thumbnail : undefined,

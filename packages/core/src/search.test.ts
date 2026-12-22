@@ -228,6 +228,8 @@ describe("búsqueda exacta: solo lo que escribiste (títulos reales, 2026-12-22)
     ["playstation 5", "Sony Consola Playstation 5 Slim Digital 1TB", undefined],
     ["taladro inalambrico", "Taladro Percutor Inalámbrica 18V", undefined],
     ["iphone 15 pro 128gb", "Apple iPhone 15 Pro 5G 128 GB Titanio", undefined],
+    ["airpods pro", "AirPods Pro 3 con cancelación activa de ruido", undefined],
+    ["zapatillas nike air max", "Zapatilla Nike Air Max 90 Blanca", undefined],
   ])("«%s» incluye «%s»", (q, t, b) => expect(ok(q, t, b)).toBe(true));
   it.each([
     ["polera froens oversize", "Polera Oversize Algodón Negra", "Maui"],
@@ -246,6 +248,8 @@ describe("búsqueda exacta: solo lo que escribiste (títulos reales, 2026-12-22)
     ["airpods pro", "Audífono Air Pro Bluetooth 5.0", undefined],
     ["airpods pro", "6 Pares Almohadillas Silicona Airpods Pro", undefined],
     ["playstation 5", "God Of War Ragnarok Ps5", undefined],
+    ["playstation 5", "PS5 Pulse Elite Midnight Negro", undefined],
+    ["airpods pro 2", "AirPods Pro 3 con cancelación activa de ruido", undefined],
   ])("«%s» descarta «%s»", (q, t, b) => expect(ok(q, t, b)).toBe(false));
   it("explica qué palabra no está en ninguna tienda y deja lo reacondicionado al final", () => {
     expect(missingWords(parseQuery("polera froens oversize"), [r("a", "Polera Oversize", 1)])).toEqual(["froens"]);

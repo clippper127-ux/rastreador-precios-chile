@@ -43,7 +43,7 @@ describe("Google Shopping", () => {
   });
   it("lee y quita lo que ya vino directo de la tienda", () => {
     const r = parseGoogleShopping(data);
-    expect(r.map((x) => x.storeId)).toEqual(["google:Ripley", "google:Falabella.com"]);
+    expect(r.map((x) => x.storeId)).toEqual(["google:Ripley", "google:Falabella"]);
     expect(r[0]).toMatchObject({ priceNormal: 129990, priceOffer: 89990 });
     const live = [{ storeId: "falabella", url: "https://f", title: "Audífonos Sony WH-CH720N", priceNormal: 95990, stockStatus: "in_stock" as const }];
     expect(dropKnownFromGoogle(r, live, { falabella: "Falabella" }).map((x) => x.storeId)).toEqual(["google:Ripley"]);
@@ -74,4 +74,10 @@ it("mezcla las tiendas: una con muchos resultados no tapa a las demás", () => {
   expect(mixed).toHaveLength(5);
   expect(new Set(mixed.slice(0, 3).map((g) => g.items[0]!.storeId)).size).toBe(3);
   expect(storeCounts(mixed)[0]).toEqual({ storeId: "falabella", count: 3 });
+});
+
+it("Google Shopping: junta la misma tienda y descarta importadoras extranjeras", () => {
+  const it = (source: string) => ({ title: "Audífonos Sony", source, price: "$59.990", product_link: "https://www.google.cl/x" });
+  const got = parseGoogleShopping({ shopping_results: ["mercadolibre.cl", "Mercadolibre.cl", "ubuy.cl", "Desertcart.ae", "코스코", "Falabella.com", "Sony Chile"].map(it) });
+  expect(got.map((r) => r.storeId.slice(7))).toEqual(["Mercado Libre", "Mercado Libre", "Falabella", "Sony Chile"]);
 });
