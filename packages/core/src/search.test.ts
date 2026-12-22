@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseSfccSearch } from "./adapters/sfcc";
-import { groupResults, isValidEan, matchesQuery, measureLabel, parseQuery, relevance, sameProduct, tokenize, variantChoices, variantOf } from "./search";
+import { groupResults, isValidEan, matchesQuery, measureLabel, missingWords, mixStores, parseQuery, relevance, sameProduct, tokenize, variantChoices, variantOf } from "./search";
 import type { SearchResult } from "./types";
 
 const r = (storeId: string, title: string, price: number, extra: Partial<SearchResult> = {}): SearchResult => ({
@@ -116,7 +116,8 @@ describe("búsqueda exacta (consola ps5, 2026-11-25)", () => {
   it("acepta la consola con cualquier forma de escribir PlayStation 5", () => {
     expect(matchesQuery(q, "Consola PlayStation 5 Slim Digital 1TB", "Sony")).toBe(true);
     expect(matchesQuery(q, "Consola PS5 Slim Estándar + Control", "PlayStation")).toBe(true);
-    expect(matchesQuery(q, "Consolas Play Station 5 Pro")).toBe(true);
+    expect(matchesQuery(q, "Consolas Play Station 5")).toBe(true);
+    expect(matchesQuery(q, "Consolas Play Station 5 Pro")).toBe(false);
   });
   it("descarta bolsos, juegos, controles y accesorios", () => {
     expect(matchesQuery(q, "Bolso para PS5 Gris")).toBe(false);
@@ -207,5 +208,48 @@ describe("no encadenar versiones distintas", () => {
     );
     const withHites = groups.find((g) => g.items.some((i) => i.storeId === "hites"))!;
     expect(withHites.items.map((i) => i.storeId)).not.toContain("ripley");
+  });
+});
+
+describe("búsqueda exacta: solo lo que escribiste (títulos reales, 2026-12-22)", () => {
+  const ok = (q: string, title: string, brand?: string) => matchesQuery(parseQuery(q), title, brand);
+  it.each([
+    ["polera froens oversize", "Polera Froens Oversize Negra", undefined],
+    ["polera froens oversize", "Camiseta Oversized Boxy Fit", "FROENS"],
+    ["polera froens oversize", "Oversize Heavy Black", "Froens"],
+    ["iphone 15 128gb", "Apple iPhone 15 (128 GB) - Azul - Distribuidor Autorizado", undefined],
+    ["iphone 15", "Celular iPhone15 Negro", undefined],
+    ["zapatillas nike air force 1 hombre", "Air Force 1 07 Zapatilla Urbana Hombre Cuero Negro", "NIKE"],
+    ["audifonos sony wh-ch720n", "Audífonos Inalámbricos con Noise Cancelling WH-CH720N/BZUC", "SONY"],
+    ["samsung galaxy s24", "Galaxy S24 5G 128GB Morado", "SAMSUNG"],
+    ["samsung galaxy s24 ultra", "Galaxy S24 Ultra 256GB Negro Titanio", "SAMSUNG"],
+    ["leche sin lactosa 1 litro", "Leche Soprole Sin Lactosa Semidescremada 1 L", undefined],
+    ["airpods pro 2", "Apple Airpods Pro 2da Gen Tipo C", undefined],
+    ["playstation 5", "Sony Consola Playstation 5 Slim Digital 1TB", undefined],
+    ["taladro inalambrico", "Taladro Percutor Inalámbrica 18V", undefined],
+    ["iphone 15 pro 128gb", "Apple iPhone 15 Pro 5G 128 GB Titanio", undefined],
+  ])("«%s» incluye «%s»", (q, t, b) => expect(ok(q, t, b)).toBe(true));
+  it.each([
+    ["polera froens oversize", "Polera Oversize Algodón Negra", "Maui"],
+    ["polera froens oversize", "Polerón Froens Oversize", undefined],
+    ["polera froens oversize", "Polera Froens Slim Fit", undefined],
+    ["iphone 15 128gb", "iPhone 15 Pro 5G 128GB", undefined],
+    ["iphone 15 128gb", "Iphone 15 Plus A2847 128gb", undefined],
+    ["iphone 15", "Samsung Galaxy A15", undefined],
+    ["iphone 15 pro 128gb", "Apple iPhone 15 Pro Max 128GB", undefined],
+    ["iphone 15 pro 128gb", "Apple iPhone 15 128GB", undefined],
+    ["zapatillas nike air force 1 hombre", "Air Max Invigor Zapatilla Urbana Hombre Negro", "NIKE"],
+    ["zapatillas nike air force 1 hombre", "Zapatillas Air Monarch IV Negro Hombre", "NIKE"],
+    ["samsung galaxy s24", "Galaxy S24 Ultra 512gb Black", "SAMSUNG"],
+    ["samsung galaxy s24", "Galaxy S24+ 256GB", "SAMSUNG"],
+    ["samsung galaxy s24", "Galaxy S24FE 128GB", "SAMSUNG"],
+    ["airpods pro", "Audífono Air Pro Bluetooth 5.0", undefined],
+    ["airpods pro", "6 Pares Almohadillas Silicona Airpods Pro", undefined],
+    ["playstation 5", "God Of War Ragnarok Ps5", undefined],
+  ])("«%s» descarta «%s»", (q, t, b) => expect(ok(q, t, b)).toBe(false));
+  it("explica qué palabra no está en ninguna tienda y deja lo reacondicionado al final", () => {
+    expect(missingWords(parseQuery("polera froens oversize"), [r("a", "Polera Oversize", 1)])).toEqual(["froens"]);
+    const g = mixStores(groupResults([r("a", "iPhone 15 Reacondicionado", 1), r("a", "iPhone 15 Negro", 9)], parseQuery("iphone 15")));
+    expect(g.map((x) => x.title)).toEqual(["iPhone 15 Negro", "iPhone 15 Reacondicionado"]);
   });
 });

@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { Barcode, SearchX } from "lucide-react";
 import type { Metadata } from "next";
@@ -115,15 +115,14 @@ async function Results({
     return !seen.has(key) && !!seen.add(key);
   });
   const exact = groupResults(all, q, { loose: wantLoose });
-  const similar = wantLoose || exact.length ? [] : groupResults(all, q, { loose: true });
-  // Sin coincidencias exactas se muestran las parecidas de una vez, en vez de una página vacía.
-  const fellBack = similar.length > 0;
-  const loose = wantLoose || fellBack;
-  const groups = mixStores(fellBack ? similar : exact);
+  const loose = wantLoose;
+  const groups = mixStores(exact);
   const inStores = storeCounts(groups);
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
+  // Sin coincidencias se explica qué palabra no aparece; lo parecido solo se muestra si lo pides.
+  const missing = groups.length ? [] : missingWords(q, all);
   const choices = variantChoices(groups, q);
   const issues = server.filter((s) => s.status === "limited" || s.status === "error" || s.status === "blocked");
 
@@ -134,11 +133,11 @@ async function Results({
           {issues.map((s) => `${s.storeName}: ${s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no respondió"}`).join(" · ")}
         </p>
       )}
-      {hidden > 0 && (
+      {hidden > 0 && groups.length > 0 && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-card p-3 text-sm text-muted-foreground">
           <span>
-            Solo coincidencias exactas. Ocultamos {hidden} {hidden === 1 ? "resultado parecido" : "resultados parecidos"} (accesorios, juegos u
-            otros productos).
+            Solo coincidencias exactas. Ocultamos {hidden} {hidden === 1 ? "resultado parecido" : "resultados parecidos"} (otros
+            modelos, marcas o accesorios).
           </span>
           <Link href={`${base}&todo=1`} className="font-medium text-brand underline-offset-4 hover:underline">
             Ver también los parecidos
@@ -147,12 +146,10 @@ async function Results({
       )}
       {loose && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border bg-card p-3 text-sm text-muted-foreground">
-          <span>{fellBack ? "No encontramos coincidencias exactas: estos son los más parecidos." : "Mostrando también resultados parecidos."}</span>
-          {!fellBack && (
-            <Link href={base} className="font-medium text-brand underline-offset-4 hover:underline">
-              Solo exactos
-            </Link>
-          )}
+          <span>Mostrando también resultados parecidos.</span>
+          <Link href={base} className="font-medium text-brand underline-offset-4 hover:underline">
+            Solo exactos
+          </Link>
         </p>
       )}
       {choices.length > 0 && (
@@ -171,11 +168,25 @@ async function Results({
         </nav>
       )}
       {!groups.length ? (
-        <EmptyState
-          icon={SearchX}
-          title="Sin resultados"
-          description="Prueba con otras palabras (marca + modelo funciona mejor) o abre la búsqueda en una tienda, más abajo."
-        />
+        <>
+          <EmptyState
+            icon={SearchX}
+            title="No encontramos ese producto exacto"
+            description={
+              all.length && missing.length
+                ? `Ningún resultado dice ${missing.map((w) => `“${w}”`).join(" ni ")}. Revisa cómo está escrito o abre la búsqueda en una tienda, más abajo.`
+                : "Prueba con menos palabras (marca + modelo funciona mejor) o abre la búsqueda en una tienda, más abajo."
+            }
+          />
+          {hidden > 0 && (
+            <Link
+              href={`${base}&todo=1`}
+              className="inline-flex h-11 items-center justify-center self-center rounded-full border bg-card px-5 text-sm font-medium hover:border-brand hover:text-brand"
+            >
+              Ver {hidden} {hidden === 1 ? "parecido" : "parecidos"}
+            </Link>
+          )}
+        </>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">

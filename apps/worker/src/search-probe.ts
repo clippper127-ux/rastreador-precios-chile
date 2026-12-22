@@ -62,7 +62,7 @@ for (const raw of QUERIES) {
 }
 
 // Títulos que pasan como "exactos" (productos públicos de búsquedas genéricas), para revisar la precisión a ojo.
-for (const raw of ["iphone 15 128gb", "audifonos sony wh-ch720n", "zapatillas nike air force 1 hombre", "playstation 5", "samsung galaxy s24", "taladro bosch 18v", "leche sin lactosa 1 litro", "airpods pro"]) {
+for (const raw of ["polera froens oversize", "polera froens", "polera oversize", "iphone 15 128gb", "audifonos sony wh-ch720n", "zapatillas nike air force 1 hombre", "playstation 5", "samsung galaxy s24", "taladro bosch 18v", "leche sin lactosa 1 litro", "airpods pro"]) {
   const q = parseQuery(raw);
   const main = [...adapters.filter((a) => a.searchMode === "server" && a.search && a.id !== "vans"), falabellaSearch];
   const all = (await Promise.all([...main.map((s) => s.search!(raw, { fetch: get }).catch(() => [])), solotodoSearch(raw, { fetch: get }).catch(() => [])])).flat().filter((r) => r.title);

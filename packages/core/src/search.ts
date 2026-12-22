@@ -24,6 +24,9 @@ export function tokenize(s: string): string[] {
   const folded = foldText(s)
     // sinónimos de consolas: "PlayStation 5", "Play Station 5" → "ps5"
     .replace(/\bplay\s?station\s?(\d)\b/g, "ps$1")
+    .replace(/\bt-?\s?shirts?\b/g, "polera")
+    // "Galaxy S24+" es el Plus.
+    .replace(/(\d)\+(?=\s|$)/g, "$1 plus")
     // une códigos de modelo con guion: "wh-ch720n" → "whch720n", "wf-c510" → "wfc510"
     .replace(/\b([a-z]{1,4})-([a-z]{0,4}\d\w*)\b/g, "$1$2")
     // y con espacio cuando sigue un número: "wh 1000xm5", "ps 5"
@@ -122,6 +125,17 @@ const SYNONYMS: Record<string, string> = {
   console: "consola",
   headphone: "audifono",
   celular: "smartphone",
+  telefono: "smartphone",
+  plu: "plus",
+  auricular: "audifono",
+  auriculare: "audifono",
+  camiseta: "polera",
+  remera: "polera",
+  tee: "polera",
+  hoodie: "poleron",
+  sudadera: "poleron",
+  sneaker: "zapatilla",
+  oversized: "oversize",
   // Colores: "polera negra" también es "Polera Mujer Negro".
   negra: "negro",
   blanca: "blanco",
@@ -165,6 +179,8 @@ export interface ParsedQuery {
   models: string[];
   /** "hombre", "mujer" o "nino" si la búsqueda lo dice (no se exige como palabra del título). */
   gender?: string;
+  /** Números sueltos de una cifra ("air force 1", "2 plazas"): también tienen que estar en el título. */
+  digits: string[];
 }
 
 export function parseQuery(q: string): ParsedQuery {
@@ -174,7 +190,9 @@ export function parseQuery(q: string): ParsedQuery {
   const rest = all.filter((t) => !GENDERS.has(t));
   // Si solo escribiste "hombre", se busca la palabra tal cual.
   const tokens = rest.length ? rest : all;
-  return { raw, tokens, models: modelTokens(tokens), ...(gender && rest.length && { gender }) };
+  // Lo que ya quedó dentro de un modelo o medida ("ps 5" → ps5, "1 litro" → 1000ml) no se pide de nuevo.
+  const digits = [...normalizeMeasures(foldText(raw).replace(/\bplay\s?station\s?\d\b/g, " ").replace(/\b[a-z]{1,4}\s\d\w*\b/g, " ")).matchAll(/(?<![\w.,-])\d(?![\w.,-])/g)].map((m) => m[0]);
+  return { raw, tokens, digits, models: modelTokens(tokens), ...(gender && rest.length && { gender }) };
 }
 
 /** 0..1: cuánto del texto buscado aparece en el título. Los modelos (con números) son obligatorios. */
@@ -196,13 +214,59 @@ export function relevance(query: ParsedQuery, title: string): number {
 const ACCESSORY = new Set(
   // Solo cosas que casi siempre son "para" otro producto (no "juego", "base" ni "kit": "Juego de sábanas", "Base cama").
   ("bolso funda estuche case carcasa cover skin vinilo sticker protector mica lamina videojuego control joystick mando " +
-    "cable cargador cargadora soporte adaptador repuesto correa giftcard membresia suscripcion")
+    "almohadilla cable cargador cargadora soporte adaptador repuesto correa giftcard membresia suscripcion")
     .split(" "),
 );
 
+/** Versión de un modelo: "iPhone 15" no es el "15 Pro", ni "Galaxy S24" el "S24 Ultra". */
+const EDITIONS = new Set("pro max plus mini ultra lite fe se neo".split(" "));
+/** Qué es el producto. Las tiendas de marca a veces lo omiten ("Froens Oversize Negra"): se acepta si no dice que es OTRA cosa. */
+const KINDS = new Set("polera poleron polar camisa blusa vestido falda jean pantalon short buzo jogger chaqueta parka gorro jockey calcetin zapatilla zapato bota botin sandalia mochila audifono parlante smartphone notebook tablet tv".split(" "));
+/** Palabras que casi nunca vienen en el título y no cambian el producto. */
+const OPTIONAL = new Set(["smart", "barato", "barata", "precio"]);
+const CONSOLES = /^(ps\d|xbox|switch|nintendo)$/;
+
+/** Misma palabra, con distinto género ("negro"/"negra", "inalambrico"/"inalambrica") o abreviada con punto ("inal."). */
+function sameWord(q: string, x: string): boolean {
+  if (q === x) return true;
+  if (q.length < 5 || Math.abs(q.length - x.length) > 1) return false;
+  const stem = (w: string) => w.replace(/[aeo]$/, "");
+  return stem(q) === stem(x);
+}
+
+/** Mismo modelo: "whch720n" ≈ "whch720nb" (letra de color al final), pero "s24" ≠ "s24fe", "15" ≠ "150" y "128gb" ≠ "1128gb". */
+function sameModel(m: string, x: string, tokens: string[]): boolean {
+  if (m === x) return true;
+  if (isMeasureToken(m)) return false;
+  // "iPhone15" pegado, o la medida sin unidad ("tv 55", "iphone 15 128").
+  if (/^\d+$/.test(m)) return x === `${m}pulg` || x === `${m}gb` || tokens.some((t) => t !== m && `${t}${m}` === x);
+  if (x.startsWith(m)) {
+    const tail = x.slice(m.length);
+    return /^[a-z]+$/.test(tail) && !EDITIONS.has(tail) && (m.length >= 5 || tail.length <= 2);
+  }
+  return m.length >= 6 && /[a-z]$/.test(m) && m.slice(0, -1) === x;
+}
+
+/** ¿Está esta palabra de la búsqueda entre las del título? */
+function hasWord(query: ParsedQuery, q: string, words: string[]): number {
+  return words.findIndex((x) => (/\d/.test(q) ? sameModel(q, x, query.tokens) : sameWord(q, x) || query.models.some((m) => /^\d+$/.test(m) && `${q}${m}` === x)));
+}
+
+/** Palabras de la búsqueda que no aparecen en ningún resultado (para explicar una búsqueda vacía). */
+export function missingWords(query: ParsedQuery, results: Pick<SearchResult, "title" | "brand">[]): string[] {
+  const titles = results.map((r) => tokenize(`${r.title} ${r.brand ?? ""}`));
+  const written = query.raw.split(" ");
+  return query.tokens
+    .filter((q) => !OPTIONAL.has(q) && !titles.some((w) => hasWord(query, q, w) >= 0))
+    // Tal como la escribiste ("froens"), no en singular.
+    .map((q) => written.find((w) => tokenize(w).includes(q)) ?? q);
+}
+
+export const isRefurbished = (title: string) => /reacondicionad|refurbished|open box|\busad[oa]\b|seminuev/i.test(title);
+
 /**
  * ¿El título corresponde exactamente a lo buscado?
- * - Con 1 a 3 palabras se exigen todas; con más, se tolera que falte una palabra genérica (nunca un modelo).
+ * - Tienen que estar TODAS las palabras y el modelo exacto (sin "Pro", "Plus"... que no escribiste).
  * - Se descartan accesorios y juegos ("Bolso para PS5") salvo que los hayas buscado.
  */
 export function matchesQuery(query: ParsedQuery, title: string, brand?: string, keywords: string[] = []): boolean {
@@ -210,13 +274,19 @@ export function matchesQuery(query: ParsedQuery, title: string, brand?: string, 
   // La marca va al final: así "Funda Sony…" sigue teniendo el accesorio antes de lo buscado.
   const words = tokenize(`${title} ${brand ?? ""}`);
   if (!genderOk(query.gender, [...words, ...tokenize(keywords.join(" "))])) return false;
-  const set = new Set(words);
-  const joined = words.join(" ");
-  if (query.models.some((m) => !set.has(m) && (isMeasureToken(m) || !joined.includes(m)))) return false;
-  const hit = (q: string) => words.findIndex((x) => x === q || x.startsWith(q) || (q.startsWith(x) && x.length >= 3));
-  const positions = query.tokens.map(hit);
-  const missing = positions.filter((p) => p < 0).length;
-  if (missing > (query.tokens.length > 3 ? 1 : 0)) return false;
+  const positions = query.tokens.map((q) => hasWord(query, q, words));
+  const missing = query.tokens.filter((q, i) => positions[i]! < 0 && !OPTIONAL.has(q));
+  const kindOmitted = missing.length === 1 && KINDS.has(missing[0]!) && query.tokens.length >= 3 && !words.some((w) => KINDS.has(w));
+  if (missing.length && !kindOmitted) return false;
+  if (positions.every((p) => p < 0)) return false;
+  const folded = foldText(title);
+  if (query.digits.some((d) => !new RegExp(`(?<![\\d.,])${d}(?![\\d]|[.,]\\d)`).test(folded))) return false;
+  const hasModel = query.digits.length > 0 || query.models.some((m) => !isMeasureToken(m));
+  // "pro 2" se lee "pro2": se compara sin el número.
+  const base = (w: string) => w.replace(/\d.*$/, "");
+  if (hasModel && words.some((w) => EDITIONS.has(base(w)) && !query.tokens.some((t) => base(t) === base(w)))) return false;
+  // Buscar solo "ps5" es buscar la consola, no los juegos ("God of War PS5").
+  if (query.tokens.every((q) => CONSOLES.test(q)) && !words.includes("consola") && !CONSOLES.test(words[0]!)) return false;
 
   const first = Math.min(...positions.filter((p) => p >= 0));
   const wanted = new Set(query.tokens);
@@ -404,7 +474,8 @@ export function mixStores(groups: ResultGroup[]): ResultGroup[] {
     const round = [...queues.values()].map((q) => q[i]).filter((g): g is ResultGroup => !!g);
     out.push(...round.sort((a, b) => b.relevance - a.relevance || (a.bestNoCard ?? Infinity) - (b.bestNoCard ?? Infinity)));
   }
-  return out;
+  // Lo reacondicionado o usado va al final: casi siempre es lo más barato y taparía lo nuevo.
+  return [...out.filter((g) => !isRefurbished(g.title)), ...out.filter((g) => isRefurbished(g.title))];
 }
 
 /** En cuántos productos aparece cada tienda, de más a menos. */
