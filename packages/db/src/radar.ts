@@ -13,6 +13,10 @@ import {
   dealCard,
   dealFingerprint,
   dealId,
+  CROWD_MIN,
+  CROWD_REACTIONS,
+  CROWD_REPLIES,
+  FRESH_MIN,
   HOT_LEVELS,
   historyCheck,
   hotGate,
@@ -672,23 +676,70 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
 }
 
 /**
- * Revisa los mensajes de las últimas 6 h y marca como "oferta destacada" los que pasan el umbral
+ * Mensajes necesarios para puntuar, y nada más: esta lectura corre en cada pasada (cada 5 min o menos) y bajar
+ * todo lo de las últimas 9 h agotó el tráfico gratis de Supabase (5 GB al mes, dic 2026).
+ * - Grupos: 9 h de conversación (de ahí sale "de qué se está hablando" y quién pide el link).
+ * - Canales: solo lo que todavía puede avisarse. Pasados FRESH_MIN, un mensaje sin reacciones ni respuestas
+ *   suficientes vale lo mismo que al salir, y hotGate ya no lo deja pasar.
+ */
+export async function hotContext(db: Database, groups: string[], channels: string[], now = Date.now()) {
+  const p = schema.dealPosts;
+  const ago = (min: number) => new Date(now - min * 60_000);
+  const scope = [
+    groups.length ? and(inArray(p.channelId, groups), gte(p.postedAt, ago(9 * 60))) : undefined,
+    channels.length
+      ? and(
+          inArray(p.channelId, channels),
+          gte(p.postedAt, ago(CROWD_MIN + 1)),
+          or(gte(p.postedAt, ago(FRESH_MIN + 1)), gte(p.reactions, CROWD_REACTIONS), gte(p.replies, CROWD_REPLIES)),
+        )
+      : undefined,
+  ].filter((x) => x !== undefined);
+  if (!scope.length) return [];
+  return db
+    .select({
+      id: p.id,
+      channelId: p.channelId,
+      externalId: p.externalId,
+      postedAt: p.postedAt,
+      text: p.text,
+      storeLinks: p.storeLinks,
+      links: p.links,
+      prices: p.prices,
+      discountPct: p.discountPct,
+      flags: p.flags,
+      reactions: p.reactions,
+      replies: p.replies,
+      fingerprint: p.fingerprint,
+      replyTo: p.replyTo,
+      previewTitle: p.previewTitle,
+    })
+    .from(p)
+    .where(and(gte(p.postedAt, ago(9 * 60)), or(...scope)));
+}
+
+/**
+ * Revisa los mensajes recientes (hasta 3 h) y marca como "oferta destacada" los que pasan el umbral
  * de cada usuario (con tope diario y sin repetir la misma oferta vista en otro grupo).
  */
 export async function scoreHotPosts(db: Database): Promise<number> {
-  // 9 h de contexto para medir la conversación; se avisan solo mensajes de las últimas 6 h.
-  const context = await db
-    .select()
-    .from(schema.dealPosts)
-    .where(gte(schema.dealPosts.postedAt, new Date(Date.now() - HOT_WINDOW_MS - 3 * 3_600_000)));
-  const posts = context.filter((p) => p.postedAt.getTime() >= Date.now() - HOT_WINDOW_MS);
+  const subs = await db
+    .select({ sub: schema.dealSubscriptions, profile: schema.profiles, kind: schema.dealChannels.kind })
+    .from(schema.dealSubscriptions)
+    .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealSubscriptions.channelId))
+    .where(and(eq(schema.dealSubscriptions.enabled, true), gt(schema.profiles.radarHotLevel, 0), eq(schema.profiles.pauseRadar, false)));
+  if (!subs.length) return 0;
+  const groups = new Set(subs.filter((s) => s.kind === "group").map((s) => s.sub.channelId));
+  const context = await hotContext(db, [...groups], [...new Set(subs.filter((s) => s.kind !== "group").map((s) => s.sub.channelId))]);
+  // Solo se evalúa lo que todavía puede avisarse (ver hotGate); lo más antiguo de los grupos es contexto.
+  const posts = context.filter(
+    (p) => p.postedAt.getTime() >= Date.now() - (CROWD_MIN + 1) * 60_000 && (p.links.length > 0 || (p.storeLinks as unknown[]).length > 0),
+  );
   if (!posts.length) return 0;
   const buzz = new Map<number, { count: number; word: string }>();
   const byChannel = new Map<string, typeof context>();
   for (const p of context) byChannel.set(p.channelId, [...(byChannel.get(p.channelId) ?? []), p]);
-  const groups = new Set(
-    (await db.select({ id: schema.dealChannels.id }).from(schema.dealChannels).where(eq(schema.dealChannels.kind, "group"))).map((c) => c.id),
-  );
   // La conversación solo cuenta en chats donde la gente escribe (no en canales automáticos).
   for (const [ch, list] of byChannel) if (groups.has(ch)) for (const [id, b] of chatBuzz(list)) buzz.set(id, b);
   // "link?", "¿dónde?": en chats, la gente pide el link de lo que vale la pena.
@@ -705,13 +756,6 @@ export async function scoreHotPosts(db: Database): Promise<number> {
     }));
     for (const [id, n] of linkAsksByPost(marked)) asks.set(id, n);
   }
-
-  const subs = await db
-    .select({ sub: schema.dealSubscriptions, profile: schema.profiles })
-    .from(schema.dealSubscriptions)
-    .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
-    .where(and(eq(schema.dealSubscriptions.enabled, true), gt(schema.profiles.radarHotLevel, 0), eq(schema.profiles.pauseRadar, false)));
-  if (!subs.length) return 0;
 
   // Mínimo histórico de las publicaciones enlazadas que ya conocemos.
   const urls = [...new Set(posts.flatMap((p) => (p.storeLinks as { url: string }[]).map((l) => l.url)))];
@@ -730,40 +774,47 @@ export async function scoreHotPosts(db: Database): Promise<number> {
   }
 
   let marked = 0;
-  const users = new Map<string, { recent: DealId[]; taste: Taste }>();
-  for (const { sub, profile } of subs) {
-    const level = HOT_LEVELS[profile.radarHotLevel as 1 | 2 | 3];
-    if (!level) continue;
+  // Lo de cada persona se lee una vez por pasada (antes: una vez por cada canal que sigue).
+  const loadUser = async (userId: string, keywords: string[]) => {
     const recent = await db
       .select({ fingerprint: schema.dealPosts.fingerprint, channelId: schema.dealPosts.channelId, at: schema.dealMatches.createdAt })
       .from(schema.dealMatches)
       .innerJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealMatches.postId))
       .where(
         and(
-          eq(schema.dealMatches.userId, sub.userId),
+          eq(schema.dealMatches.userId, userId),
           eq(schema.dealMatches.hot, true),
           gte(schema.dealMatches.createdAt, new Date(Date.now() - 86_400_000)),
         ),
       );
-    const seen = new Set(recent.map((r) => r.fingerprint));
+    const already = await db
+      .select({ postId: schema.dealMatches.postId })
+      .from(schema.dealMatches)
+      .where(and(eq(schema.dealMatches.userId, userId), inArray(schema.dealMatches.postId, posts.map((p) => p.id))));
     const channel1h = new Map<string, number>();
     for (const m of recent) if (m.at.getTime() >= Date.now() - 3_600_000) channel1h.set(m.channelId, (channel1h.get(m.channelId) ?? 0) + 1);
-    let used = recent.length;
-    let used6h = recent.filter((m) => m.at.getTime() >= Date.now() - 6 * 3_600_000).length;
+    return {
+      seen: new Set(recent.map((r) => r.fingerprint)),
+      channel1h,
+      used: recent.length,
+      used6h: recent.filter((m) => m.at.getTime() >= Date.now() - 6 * 3_600_000).length,
+      already: new Set(already.map((r) => r.postId)),
+      taste: await tasteOf(db, userId, keywords),
+      /** Avisos de los últimos días con su texto (pesado): se lee solo si hay una oferta lista para avisar. */
+      notified: undefined as DealId[] | undefined,
+    };
+  };
+  const withPosts = new Set(posts.map((p) => p.channelId));
+  const users = new Map<string, Awaited<ReturnType<typeof loadUser>>>();
+  for (const { sub, profile } of subs) {
+    const level = HOT_LEVELS[profile.radarHotLevel as 1 | 2 | 3];
+    if (!level || !withPosts.has(sub.channelId)) continue;
     let own = users.get(sub.userId);
     if (!own) {
-      own = { recent: await recentlyNotified(db, sub.userId), taste: await tasteOf(db, sub.userId, profile.radarKeywords) };
+      own = await loadUser(sub.userId, profile.radarKeywords);
       users.set(sub.userId, own);
     }
-    const { recent: notified, taste } = own;
-    const already = new Set(
-      (
-        await db
-          .select({ postId: schema.dealMatches.postId })
-          .from(schema.dealMatches)
-          .where(and(eq(schema.dealMatches.userId, sub.userId), inArray(schema.dealMatches.postId, posts.map((p) => p.id))))
-      ).map((r) => r.postId),
-    );
+    const { seen, channel1h, already, taste } = own;
 
     const candidates = posts
       .filter((p) => p.channelId === sub.channelId && p.postedAt >= sub.createdAt && !already.has(p.id))
@@ -790,11 +841,12 @@ export async function scoreHotPosts(db: Database): Promise<number> {
 
     for (const c of candidates) {
       if (c.p.fingerprint && seen.has(c.p.fingerprint)) continue;
-      const id = idOf(c.p);
-      if (isRepeatDeal(id, notified)) continue;
       const ageMin = (Date.now() - c.p.postedAt.getTime()) / 60_000;
       const inChannel = channel1h.get(c.p.channelId) ?? 0;
-      if (!hotGate({ ageMin, score: c.score, bornScore: c.born, level, used24h: used, used6h, channel1h: inChannel })) continue;
+      if (!hotGate({ ageMin, score: c.score, bornScore: c.born, level, used24h: own.used, used6h: own.used6h, channel1h: inChannel })) continue;
+      const id = idOf(c.p);
+      own.notified ??= await recentlyNotified(db, sub.userId);
+      if (isRepeatDeal(id, own.notified)) continue;
       const rows = await db
         .insert(schema.dealMatches)
         .values({ userId: sub.userId, postId: c.p.id, reasons: [`🔥 Oferta destacada: ${c.reasons.join(" · ")}`], hot: true })
@@ -802,10 +854,10 @@ export async function scoreHotPosts(db: Database): Promise<number> {
         .returning({ postId: schema.dealMatches.postId });
       if (rows.length) {
         marked++;
-        used++;
-        used6h++;
+        own.used++;
+        own.used6h++;
         if (c.p.fingerprint) seen.add(c.p.fingerprint);
-        notified.push(id);
+        own.notified.push(id);
         channel1h.set(c.p.channelId, inChannel + 1);
       }
     }
