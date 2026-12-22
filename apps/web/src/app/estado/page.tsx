@@ -87,7 +87,7 @@ export default async function EstadoPage() {
             {!isAdmin && " Para pausar o reintentar necesitas ser administrador (pnpm db:admin <tu correo>)."}
           </CardDescription>
         </CardHeader>
-        <CardContent className="overflow-x-auto p-0 sm:p-0">
+        <CardContent className="relative overflow-x-auto p-0 sm:p-0">
           <table className="w-full min-w-[720px] text-sm">
             <thead className="border-y bg-muted/50 text-left text-xs text-muted-foreground">
               <tr>

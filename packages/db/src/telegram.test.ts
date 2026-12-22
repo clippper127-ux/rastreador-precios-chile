@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { huntButton, huntReplyFrom, joinBlocks } from "./bot-replies";
+import { huntButton, huntReplyFrom, joinBlocks, parseTarget, targetInText } from "./bot-replies";
 import { isPrivateIp, parseCommand, urlsInMessage, validWebhookSecret, webhookSecret } from "./telegram";
 
 describe("links en mensajes de Telegram (ofertas reenviadas)", () => {
@@ -79,6 +79,18 @@ describe("respuestas del bot", () => {
     expect(html).toContain("&lt;b&gt;10%");
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("VIEJO10");
-    expect(html).toContain("Falta revisar");
+    expect(html).toContain("Sigo revisando");
+  });
+});
+
+describe("precio objetivo por chat", () => {
+  it("entiende precios chilenos", () => {
+    for (const t of ["25.000", "$25000", "25 lucas", "25k", "25 mil"]) expect(parseTarget(t), t).toBe(25000);
+    for (const t of ["25", "hola", "4567 8912 3456 7890", ""]) expect(parseTarget(t), t).toBeUndefined();
+  });
+  it("lo lee junto al link solo si lo pide", () => {
+    expect(targetInText("avísame bajo $25.000")).toBe(25000);
+    expect(targetInText("Avisame si baja de 30 lucas")).toBe(30000);
+    expect(targetInText("PS5 a $199.990")).toBeUndefined();
   });
 });

@@ -1,7 +1,9 @@
 import type { Database } from "@rastreador/db";
-import { claimTelegramHunts, failTelegramHunt, finishTelegramHunt, huntsNeedingWeb, runWebHunt, type TelegramHit } from "@rastreador/db/coupon-hunt";
+import { claimTelegramHunts, failTelegramHunt, finishTelegramHunt, huntsNeedingWeb, queueDailyHunts, runWebHunt, type TelegramHit } from "@rastreador/db/coupon-hunt";
+import { notifyFinishedHunts } from "@rastreador/db/telegram";
 import { extractCoupons } from "@rastreador/core";
 import { Api, type TelegramClient } from "telegram";
+import { env } from "./env";
 
 /*
  * Parte de Telegram del buscador de cupones, con la cuenta dedicada. SOLO LEE: no se une a canales ni grupos,
@@ -133,6 +135,8 @@ export async function huntTelegram(client: TelegramClient, store: string, extra?
  * `client`: cuenta dedicada ya conectada (o undefined si no hay).
  */
 export async function processCouponHunts(db: Database, client: TelegramClient | undefined, log: (...a: unknown[]) => void = console.log): Promise<void> {
+  // Búsqueda diaria (una tienda por persona) y, al final, los avisos de lo que terminó.
+  await queueDailyHunts(db).catch((err: Error) => log("Cupones (diaria):", err.message));
   for (const id of await huntsNeedingWeb(db).catch(() => [])) {
     await runWebHunt(db, id, { ifNoAi: "skip", budgetMs: 150_000 }).catch((err: Error) => log("Cupones (internet):", err.message));
   }
@@ -150,4 +154,5 @@ export async function processCouponHunts(db: Database, client: TelegramClient | 
       await failTelegramHunt(db, h.id, `error (${(err as Error).message.slice(0, 100)})`);
     }
   }
+  if (env.telegramToken) await notifyFinishedHunts(db, { token: env.telegramToken, appUrl: env.appUrl }).catch((err: Error) => log("Cupones (aviso):", err.message));
 }

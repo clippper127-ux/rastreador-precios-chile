@@ -136,6 +136,10 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "ss01", "cv11";
   }
+  /* Una grilla no se ensancha por un texto o link largo: cada celda se achica a su columna (celular). */
+  .grid > * {
+    min-width: 0;
+  }
   /* Precios: cifras tabulares para que no "bailen" al cambiar. */
   .tabular {
     font-variant-numeric: tabular-nums;
@@ -150,5 +154,14 @@
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+/* iPhone hace zoom al escribir en campos con letra de menos de 16 px. Fuera de capas: gana a text-sm / text-xs. */
+@media (max-width: 767px) {
+  input:not([type="checkbox"], [type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
   }
 }

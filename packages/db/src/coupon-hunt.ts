@@ -18,6 +18,7 @@ import {
   huntTarget,
   llmProviders,
   mergeHunt,
+  mergePromos,
   parseHuntAnswer,
   pagesText,
   parsePromoAnswer,
@@ -32,10 +33,11 @@ import {
   type LlmProvider,
   type WebSource,
 } from "@rastreador/core";
-import { and, desc, eq, gte, inArray, lt, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, ne, notInArray, or, sql, type AnyColumn } from "drizzle-orm";
 import { markAiKey, storedAiProviders, storedSearchProviders } from "./ai-keys";
 import type { Database } from "./client";
 import * as schema from "./schema";
+import { takeRateLimit } from "./rate-limit";
 
 /*
  * Buscador profundo de cupones (Cupones → Buscador). Tres partes, que se van sumando a la misma búsqueda:
@@ -62,12 +64,19 @@ const STALE_WEB_MS = 4 * 60_000;
 /** Búsquedas más viejas que esto ya no se procesan (si el radar estuvo apagado). */
 const MAX_AGE_MS = 3 * 3_600_000;
 
-export async function createHunt(db: Database, userId: string, store: string, extra?: string): Promise<string> {
+export async function createHunt(
+  db: Database,
+  userId: string,
+  store: string,
+  extra?: string,
+  /** notify: avisar por Telegram al terminar. auto: la pidió la búsqueda diaria. */
+  opts: { notify?: boolean; auto?: boolean } = {},
+): Promise<string> {
   // Limpieza: las búsquedas se guardan 30 días.
   await db.delete(schema.couponHunts).where(lt(schema.couponHunts.createdAt, new Date(Date.now() - 30 * 86_400_000)));
   const [row] = await db
     .insert(schema.couponHunts)
-    .values({ userId, store: store.trim().slice(0, 40), extra: extra?.trim().slice(0, 60) || null })
+    .values({ userId, store: store.trim().slice(0, 40), extra: extra?.trim().slice(0, 60) || null, ...opts })
     .returning({ id: schema.couponHunts.id });
   return row!.id;
 }
@@ -555,4 +564,81 @@ export async function finishTelegramHunt(db: Database, id: string, store: string
 
 export async function failTelegramHunt(db: Database, id: string, why: string): Promise<void> {
   await append(db, id, [], `Telegram: ${why}`, { telegramStatus: why.startsWith("sin ") ? "skipped" : "error" });
+}
+
+/** Búsquedas terminadas (internet y Telegram) que esperan su aviso. Las reserva: solo un radar avisa cada una. */
+export async function claimFinishedHunts(db: Database) {
+  const open = ["pending", "running"];
+  return db
+    .update(schema.couponHunts)
+    .set({ notify: false })
+    .where(
+      and(
+        eq(schema.couponHunts.notify, true),
+        or(
+          and(notInArray(schema.couponHunts.webStatus, open), notInArray(schema.couponHunts.telegramStatus, open)),
+          // Si alguna parte quedó pegada, a las 3 h se avisa con lo que haya.
+          lt(schema.couponHunts.createdAt, new Date(Date.now() - MAX_AGE_MS)),
+        ),
+      ),
+    )
+    .returning();
+}
+
+/** Códigos que ya salieron en otras búsquedas de la persona (30 días): en la búsqueda diaria no son novedad. */
+export async function knownCodes(db: Database, userId: string, exceptId: string): Promise<Set<string>> {
+  const rows = await db
+    .select({ c: schema.couponHunts.candidates })
+    .from(schema.couponHunts)
+    .where(and(eq(schema.couponHunts.userId, userId), ne(schema.couponHunts.id, exceptId)));
+  return new Set(rows.flatMap((r) => (r.c as HuntItem[]).filter((x): x is HuntCandidate => !isPromo(x)).map((x) => x.code)));
+}
+
+/**
+ * Búsqueda diaria: una por persona al día, rotando entre las tiendas de lo que sigue (la que lleva más tiempo sin
+ * buscarse). Una sola porque cada búsqueda gasta ~11 de las consultas mensuales gratis de Tavily.
+ */
+export async function queueDailyHunts(db: Database, now = new Date()): Promise<number> {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "America/Santiago", hour: "2-digit", hourCycle: "h23" }).format(now));
+  if (hour < 10 || hour >= 21) return 0;
+  const rows = (await db.execute(sql`
+    select distinct on (p.id) p.id as user_id, s.name as store
+    from profiles p
+    join watches w on w.user_id = p.id and w.active
+    join watch_listings wl on wl.watch_id = w.id and wl.enabled
+    join listings l on l.id = wl.listing_id and l.status = 'active'
+    join stores s on s.id = l.store_id
+    left join lateral (
+      select max(h.created_at) as at from coupon_hunts h where h.user_id = p.id and lower(h.store) = lower(s.name)
+    ) last on true
+    where p.telegram_chat_id is not null and p.auto_coupons and not p.pause_ai and not p.pause_alerts and not p.pause_radar
+      and not exists (select 1 from coupon_hunts h where h.user_id = p.id and h.auto and h.created_at > ${now.toISOString()}::timestamptz - interval '20 hours')
+    order by p.id, last.at asc nulls first, s.name
+    limit 20
+  `)) as unknown as { user_id: string; store: string }[];
+  let queued = 0;
+  for (const r of rows) {
+    if (!(await takeRateLimit(db, `auto-hunt:${r.user_id}`, 1, 86_400))) continue;
+    await createHunt(db, r.user_id, r.store, undefined, { notify: true, auto: true });
+    queued++;
+  }
+  return queued;
+}
+
+/** Líneas para el aviso de una baja: el mejor cupón y la mejor campaña bancaria conocidos de esa tienda. */
+export async function storeExtras(db: Database, userId: string, store: string): Promise<string[]> {
+  const hunts = await db
+    .select({ c: schema.couponHunts.candidates })
+    .from(schema.couponHunts)
+    .where(and(eq(schema.couponHunts.userId, userId), sql`lower(${schema.couponHunts.store}) = lower(${store})`, gte(schema.couponHunts.createdAt, new Date(Date.now() - 7 * 86_400_000))));
+  const today = chileToday();
+  const same = <T extends { store?: string }>(x: T) => !!x.store && foldText(x.store) === foldText(store);
+  const items = [...hunts.flatMap((h) => h.c as HuntItem[]), ...(await searchRadar(db, store, undefined, 7))].filter(same);
+  const coupon = mergeHunt(items, today).find((c) => c.status === "vigente" && c.confidence !== "baja");
+  const promo = mergePromos(items, today).find((p) => p.status === "vigente" && p.confidence !== "baja");
+  const clip = (s: string) => (s.length > 90 ? `${s.slice(0, 89)}…` : s);
+  return [
+    coupon && `🎟️ Prueba el cupón ${coupon.code}${coupon.benefit ? ` (${clip(coupon.benefit)})` : ""}`,
+    promo && `💳 ${promo.bank}: ${clip(promo.benefit)}`,
+  ].filter((x): x is string => !!x);
 }

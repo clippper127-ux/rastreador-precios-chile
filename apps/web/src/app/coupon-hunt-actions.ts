@@ -34,7 +34,7 @@ export async function startCouponHunt(_prev: HuntStartResult, form: FormData): P
   if (!(await takeRateLimit(db(), `coupon-hunt:${user.id}`, HUNTS_PER_DAY, 86_400)))
     return { error: `Llegaste al máximo de ${HUNTS_PER_DAY} búsquedas por día (cada una gasta varias búsquedas del plan gratis de la IA).` };
 
-  const id = await createHunt(db(), user.id, store, extra || undefined);
+  const id = await createHunt(db(), user.id, store, extra || undefined, { notify: true });
   after(() => runWebHunt(db(), id, { ifNoAi: "wait", budgetMs: 52_000 }).catch((err: Error) => console.error("[cupones]", err.message)));
   redirect(`/cupones/buscar?id=${id}`);
 }

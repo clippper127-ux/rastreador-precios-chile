@@ -105,6 +105,8 @@ export interface AlertMessageInput {
   cardName?: string | null;
   productUrl: string;
   storeUrl: string;
+  /** Cupón o campaña bancaria de la tienda, si se conoce. */
+  extras?: string[];
 }
 
 /** Mensaje en texto plano (Telegram y asunto/cuerpo del correo). */
@@ -115,6 +117,7 @@ export function formatAlertText(m: AlertMessageInput): { subject: string; text: 
     `🔔 ${m.productName}`,
     `${m.storeName}: ${price}${m.priceCard != null ? ` · ${formatCLP(m.priceCard)} con ${m.cardName ?? "tarjeta"}` : ""}`,
     ...m.reasons.map((r) => `• ${r}`),
+    ...(m.extras?.length ? ["", ...m.extras, "(sin probar en la caja: revisa que aplique a este producto)"] : []),
     "",
     `Ver historial: ${m.productUrl}`,
     `Ir a la tienda: ${m.storeUrl}`,

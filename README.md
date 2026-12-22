@@ -120,7 +120,8 @@ solo mensaje. Se configuran por producto (detalle → **Alertas**) y quedan toda
 
 El bot responde **al instante** por webhook (`/api/telegram` en la web publicada). Se activa solo: el worker comprueba
 que la web tenga el mismo `TELEGRAM_BOT_TOKEN` y lo registra. Si la web falla, vuelve a leer los mensajes en cada pasada.
-Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/clave`, `/ayuda`.
+Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/gustos`, `/diario`, `/clave`, `/ayuda`.
+Prueba sin enviar nada real: `pnpm --filter @rastreador/db exec tsx src/smoke-bot.ts` (base local).
 
 **Grupos de ofertas:** reenvíale al bot cualquier mensaje de un grupo (o pega un link). Si trae links de
 tiendas soportadas —también acortados o de afiliados— los sigue por ti y te responde con el link al historial.

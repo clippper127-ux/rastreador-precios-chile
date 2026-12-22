@@ -1,6 +1,7 @@
 import {
   analyzeDealText,
   blockedByFilters,
+  buildTaste,
   couponLooksDead,
   detectStore,
   extractBins,
@@ -11,20 +12,27 @@ import {
   suspiciousDiscount,
   dealCard,
   dealFingerprint,
+  dealId,
   HOT_LEVELS,
+  historyCheck,
   hotScore,
+  isRepeatDeal,
   formatCLP,
   matchDeal,
   parseChannelPage,
   storeLinks,
+  tasteScore,
+  type DealId,
   type Interest,
   type RawPost,
+  type Taste,
 } from "@rastreador/core";
-import { and, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { resolveLink } from "./telegram";
+import { takeRateLimit } from "./rate-limit";
 
 /*
  * Radar de ofertas de Telegram:
@@ -214,9 +222,9 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
   return { channels: channels.length, newPosts, errors };
 }
 
-type Filters = { include: string[]; exclude: string[]; blockWords: string[] };
+export type Filters = { include: string[]; exclude: string[]; blockWords: string[] };
 
-function filtersOf(p: typeof schema.profiles.$inferSelect | null | undefined): Filters {
+export function filtersOf(p: typeof schema.profiles.$inferSelect | null | undefined): Filters {
   return { include: p?.radarCatsInclude ?? [], exclude: p?.radarCatsExclude ?? [], blockWords: p?.radarBlockWords ?? [] };
 }
 
@@ -230,6 +238,42 @@ async function interestsOf(db: Database, userId: string): Promise<Interest[]> {
     where w.user_id = ${userId} and w.active
     group by p.id, p.canonical_name`);
   return rows.map((r) => ({ productId: r.product_id, name: r.name.replace(/^Pendiente:\s*/, ""), listingUrls: r.urls ?? [] }));
+}
+
+/** El mismo producto no se avisa de nuevo durante estos días (salvo que baje de precio). */
+const REPEAT_DAYS = 7;
+/** Avisos al día que son solo "error de precio" (no algo que sigue ni sus palabras). */
+const PRICE_ERRORS_PER_DAY = 5;
+const PRICE_ERROR = "Posible error de precio";
+
+const idOf = (p: Pick<typeof schema.dealPosts.$inferSelect, "text" | "previewTitle" | "storeLinks" | "links" | "prices">): DealId =>
+  dealId({ ...p, storeLinks: p.storeLinks as { url: string }[] });
+
+/** Ofertas avisadas a la persona en los últimos días, para no repetirlas. */
+async function recentlyNotified(db: Database, userId: string): Promise<DealId[]> {
+  const rows = await db
+    .select({ text: schema.dealPosts.text, previewTitle: schema.dealPosts.previewTitle, storeLinks: schema.dealPosts.storeLinks, links: schema.dealPosts.links, prices: schema.dealPosts.prices })
+    .from(schema.dealMatches)
+    .innerJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealMatches.postId))
+    .where(and(eq(schema.dealMatches.userId, userId), isNotNull(schema.dealMatches.notifiedAt), gte(schema.dealMatches.notifiedAt, new Date(Date.now() - REPEAT_DAYS * 86_400_000))))
+    .orderBy(desc(schema.dealMatches.notifiedAt))
+    .limit(300);
+  return rows.map(idOf);
+}
+
+/** Gustos: 👍 / 👎 de los últimos 6 meses, lo que sigue y sus palabras. */
+export async function tasteOf(db: Database, userId: string, keywords: string[]): Promise<Taste> {
+  const votes = await db
+    .select({ text: schema.dealPosts.text, vote: schema.dealMatches.vote })
+    .from(schema.dealMatches)
+    .innerJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealMatches.postId))
+    .where(and(eq(schema.dealMatches.userId, userId), isNotNull(schema.dealMatches.vote), gte(schema.dealMatches.createdAt, new Date(Date.now() - 180 * 86_400_000))))
+    .orderBy(desc(schema.dealMatches.createdAt))
+    .limit(300);
+  return buildTaste(
+    votes.map((v) => ({ text: v.text, vote: v.vote ?? 0 })),
+    [...(await interestsOf(db, userId)).map((i) => i.name), ...keywords],
+  );
 }
 
 /** Cruza mensajes nuevos con los suscriptores del canal (solo mensajes posteriores a la suscripción). */
@@ -386,7 +430,13 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     .limit(100);
 
   let sent = 0;
+  const ctx = new Map<string, { recent: DealId[]; taste: Taste }>();
   for (const { match, post, channel, profile } of rows) {
+    let c = ctx.get(match.userId);
+    if (!c) {
+      c = { recent: await recentlyNotified(db, match.userId), taste: await tasteOf(db, match.userId, profile?.radarKeywords ?? []) };
+      ctx.set(match.userId, c);
+    }
     // Se "reserva" el aviso antes de mandarlo: si el PC y GitHub corren a la vez, solo uno lo envía.
     const claimed = await db
       .update(schema.dealMatches)
@@ -396,6 +446,24 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     if (!claimed.length) continue;
     // Alertas o radar en pausa: queda marcado como avisado, sin enviar.
     if (profile?.pauseAlerts || profile?.pauseRadar) continue;
+    // Repetida (otro canal u otro texto), o "error de precio" dudoso o que no le interesa: queda sin enviar.
+    const id = idOf(post);
+    if (isRepeatDeal(id, c.recent)) continue;
+    const onlyError = !match.hot && !match.productIds.length && match.reasons.every((r) => r === PRICE_ERROR);
+    if (onlyError) {
+      if (suspiciousDiscount(post.text, post.prices, post.discountPct ?? 0) || (historyCheck(post.text)?.realPct ?? 1) <= 0) continue;
+      if (tasteScore(post.text, c.taste, !profile?.radarCatsInclude.length).score <= -3) continue;
+      if (!(await takeRateLimit(db, `price-error:${match.userId}`, PRICE_ERRORS_PER_DAY, 86_400))) continue;
+    }
+    // Lo que sigue llega siempre; el resto lleva botones para aprender qué le sirve.
+    const buttons = match.productIds.length
+      ? undefined
+      : [
+          [
+            { text: "👍 Me sirve", callback_data: `si:${post.id}` },
+            { text: "👎 No me interesa", callback_data: `no:${post.id}` },
+          ],
+        ];
     const { html, plain } = dealAlert({
       reasons: match.reasons,
       hot: match.hot,
@@ -419,13 +487,14 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
                 ? await opts.photoFor(channel.chatId, post.externalId)
                 : undefined
               : (post.photo ?? imageLink(post.links));
-          await transport.telegramRich(profile.telegramChatId, html, photo);
+          await transport.telegramRich(profile.telegramChatId, html, photo, buttons);
         } else await transport.telegram(profile.telegramChatId, plain);
       } else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${match.userId}`);
         if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
       }
       sent++;
+      c.recent.push(id);
     } catch {
       // Se libera para reintentar en la próxima pasada (hasta que pasen 2 días).
       await db
@@ -639,6 +708,7 @@ export async function scoreHotPosts(db: Database): Promise<number> {
   }
 
   let marked = 0;
+  const users = new Map<string, { recent: DealId[]; taste: Taste }>();
   for (const { sub, profile } of subs) {
     const level = HOT_LEVELS[profile.radarHotLevel as 1 | 2 | 3];
     if (!level) continue;
@@ -659,6 +729,12 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       if (m.at.getTime() >= Date.now() - HOT_WINDOW_MS) perChannel.set(m.channelId, (perChannel.get(m.channelId) ?? 0) + 1);
     }
     let used = recent.length;
+    let own = users.get(sub.userId);
+    if (!own) {
+      own = { recent: await recentlyNotified(db, sub.userId), taste: await tasteOf(db, sub.userId, profile.radarKeywords) };
+      users.set(sub.userId, own);
+    }
+    const { recent: notified, taste } = own;
     const already = new Set(
       (
         await db
@@ -688,7 +764,8 @@ export async function scoreHotPosts(db: Database): Promise<number> {
           },
           profile.radarHotWords,
         );
-        return { p, ...r };
+        const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length);
+        return { p, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
       })
       // Solo mensajes con link para comprar: sin link es una conversación (o el aviso no te sirve para comprar).
       .filter((c) => (c.p.links.length > 0 || (c.p.storeLinks as unknown[]).length > 0) && c.score >= level.minScore)
@@ -698,6 +775,8 @@ export async function scoreHotPosts(db: Database): Promise<number> {
     for (const c of candidates) {
       if (used >= level.dailyCap) break;
       if (c.p.fingerprint && seen.has(c.p.fingerprint)) continue;
+      const id = idOf(c.p);
+      if (isRepeatDeal(id, notified)) continue;
       // Máx. 2 por grupo en la ventana: un canal que publica en lote no copa los avisos.
       if ((perChannel.get(c.p.channelId) ?? 0) >= 2) continue;
       const rows = await db
@@ -709,6 +788,7 @@ export async function scoreHotPosts(db: Database): Promise<number> {
         marked++;
         used++;
         if (c.p.fingerprint) seen.add(c.p.fingerprint);
+        notified.push(id);
         perChannel.set(c.p.channelId, (perChannel.get(c.p.channelId) ?? 0) + 1);
       }
     }

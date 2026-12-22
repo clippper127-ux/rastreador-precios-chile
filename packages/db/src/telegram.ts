@@ -1,23 +1,34 @@
 import { EXTENSION_STORES, adapters, parseListingUrl } from "@rastreador/core";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
+  answerPending,
+  askTarget,
   binsReply,
   BOT_COMMANDS,
   cleanTerm,
   couponsReply,
+  dailyReply,
   dealsReply,
+  finishedHuntReply,
   helpReply,
   huntReply,
   listReply,
+  muteReply,
   pauseReply,
   searchReply,
+  setTarget,
+  targetInText,
+  tasteReply,
+  toggleTaste,
+  voteReply,
   type BotButton,
   type BotReply,
 } from "./bot-replies";
 import type { Database } from "./client";
+import { claimFinishedHunts } from "./coupon-hunt";
 import * as schema from "./schema";
 import { disableGroupRadar, enableGroupRadar, ingestGroupMessage } from "./radar";
 import { ensureTracked, takeRateLimit } from "./track";
@@ -80,6 +91,8 @@ export async function unlinkTelegram(db: Database, userId: string) {
   await db.update(schema.profiles).set({ telegramChatId: null, telegramLinkCode: null }).where(eq(schema.profiles.id, userId));
 }
 
+const keyboard = (rows: BotButton[][]) => rows.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data })));
+
 export async function sendTelegram(token: string, chatId: number, text: string, opts: { html?: boolean; buttons?: BotButton[][] } = {}) {
   await tg(token, "sendMessage", {
     chat_id: chatId,
@@ -87,7 +100,7 @@ export async function sendTelegram(token: string, chatId: number, text: string, 
     disable_web_page_preview: true,
     ...(opts.html && { parse_mode: "HTML" }),
     ...(opts.buttons?.length && {
-      reply_markup: { inline_keyboard: opts.buttons.map((row) => row.map((b) => (b.url ? { text: b.text, url: b.url } : { text: b.text, callback_data: b.data }))) },
+      reply_markup: { inline_keyboard: keyboard(opts.buttons) },
     }),
   });
 }
@@ -109,6 +122,8 @@ interface TgMessage {
   caption?: string;
   entities?: TgEntity[];
   caption_entities?: TgEntity[];
+  /** Presente si es un mensaje reenviado. */
+  forward_origin?: unknown;
 }
 
 /** URLs de un mensaje: texto plano y links con texto ("Ver oferta" → url). */
@@ -169,8 +184,10 @@ export async function resolveLink(url: string): Promise<string> {
 
 const SUPPORTED = [...adapters.map((a) => a.name), ...EXTENSION_STORES.map((s) => s.name)].join(", ");
 
-async function handleLinks(db: Database, userId: string, urls: string[], appUrl: string): Promise<string> {
+async function handleLinks(db: Database, userId: string, urls: string[], appUrl: string, target?: number): Promise<{ text: string; tracked: number; buttons: BotButton[][] }> {
   const lines: string[] = [];
+  const buttons: BotButton[][] = [];
+  let tracked = 0;
   for (const raw of urls) {
     const url = await resolveLink(raw);
     const parsed = parseListingUrl(url);
@@ -185,11 +202,12 @@ async function handleLinks(db: Database, userId: string, urls: string[], appUrl:
     }
     const { productId } = await ensureTracked(db, userId, parsed);
     const how = parsed.mode === "server" ? "el precio llega en la próxima revisión" : "abre la ficha con la extensión para traer el precio";
+    tracked++;
     lines.push(`✅ Siguiendo en ${parsed.storeName} (${how}).\n${appUrl.replace(/\/+$/, "")}/producto/${productId}`);
+    if (target) lines.push((await setTarget(db, userId, productId, target)).html);
+    else buttons.push([{ text: `🎯 Precio objetivo${urls.length > 1 ? ` (${parsed.storeName})` : ""}`, data: `obj:${productId}` }]);
   }
-  return lines.length
-    ? lines.join("\n\n")
-    : `No encontré links de tiendas que siga. Por ahora: ${SUPPORTED}.`;
+  return { text: lines.length ? lines.join("\n\n") : `No encontré links de tiendas que siga. Por ahora: ${SUPPORTED}.`, tracked, buttons };
 }
 
 /**
@@ -232,7 +250,7 @@ export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
   channel_post?: TgMessage;
-  callback_query?: { id: string; from: { id: number }; message?: { chat: { id: number; type: string } }; data?: string };
+  callback_query?: { id: string; from: { id: number }; message?: { message_id: number; chat: { id: number; type: string } }; data?: string };
 }
 
 export interface BotConfig {
@@ -266,6 +284,10 @@ async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: 
       return send(await binsReply(db, userId, cfg.appUrl, term));
     case "buscar":
       return send(await huntReply(db, userId, cfg.appUrl, term, () => sendTelegram(cfg.token, chatId, `🔎 Buscando cupones de "${term}" en internet. Tarda cerca de un minuto.`)));
+    case "gustos":
+      return send(await tasteReply(db, userId));
+    case "diario":
+      return send(await dailyReply(db, userId));
     case "pausa":
     case "reanudar":
       return send(await pauseReply(db, userId, name === "pausa"));
@@ -282,10 +304,23 @@ async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: 
 }
 
 const ownerOf = (db: Database, chatId: number) =>
-  db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true } });
+  db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true, botPending: true } });
 
 /** Botones que ejecutan un comando. /clave no está: cambiar la contraseña siempre se escribe. */
-const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar"]);
+const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar", "gustos"]);
+
+/** Botones que cambian algo o preguntan: 👍 / 👎, silenciar, precio objetivo y categorías. */
+async function runButton(db: Database, cfg: BotConfig, chatId: number, messageId: number, userId: string, name: string, arg: string): Promise<void> {
+  if (name === "gusto") {
+    await toggleTaste(db, userId, arg);
+    const r = await tasteReply(db, userId);
+    await tg(cfg.token, "editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: keyboard(r.buttons ?? []) } });
+    return;
+  }
+  const reply =
+    name === "si" || name === "no" ? await voteReply(db, userId, arg, name === "si" ? 1 : -1) : name === "obj" ? await askTarget(db, userId, arg) : await muteReply(db, userId, name, arg);
+  if (reply) await sendReply(cfg, chatId, reply);
+}
 
 async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage): Promise<{ linked?: boolean; tracked?: number }> {
   const chatId = msg.chat.id;
@@ -302,6 +337,8 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
       await sendTelegram(cfg.token, chatId, "Ese código venció o no es válido. Genera uno nuevo en Ajustes → Telegram.");
       return {};
     }
+    // Un chat pertenece a una sola cuenta: la última que se vinculó con un código válido.
+    await db.update(schema.profiles).set({ telegramChatId: null }).where(and(eq(schema.profiles.telegramChatId, chatId), ne(schema.profiles.id, profile.id)));
     await sendTelegram(cfg.token, chatId, "✅ Listo: te avisaré aquí cuando bajen los precios que sigues.");
     await runCommand(db, cfg, chatId, profile.id, "ayuda", "");
     return { linked: true };
@@ -323,9 +360,16 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
   }
   const urls = urlsInMessage(msg);
   if (urls.length) {
-    const reply = await handleLinks(db, owner.id, urls, cfg.appUrl);
-    await sendTelegram(cfg.token, chatId, reply);
-    return { tracked: (reply.match(/✅/g) ?? []).length };
+    // "avísame bajo 25.000" junto al link. En un reenvío los precios son de la oferta, no un pedido.
+    const own = msg.forward_origin ? "" : (msg.text ?? msg.caption ?? "").replace(/https?:\/\/\S+/g, " ");
+    const reply = await handleLinks(db, owner.id, urls, cfg.appUrl, targetInText(own));
+    await sendTelegram(cfg.token, chatId, reply.text, { buttons: reply.buttons });
+    return { tracked: reply.tracked };
+  }
+  const answer = await answerPending(db, owner.id, owner.botPending, text);
+  if (answer) {
+    await sendReply(cfg, chatId, answer);
+    return {};
   }
   // Texto corto ("paris", "zapatillas vans"): se busca en su lista y en los cupones. Lo demás → ayuda.
   // Con muchos dígitos seguidos no se busca ni se repite: podría ser el número de una tarjeta.
@@ -364,11 +408,30 @@ export async function handleUpdate(db: Database, cfg: BotConfig, u: TgUpdate): P
     const [name = "", ...arg] = (cb.data ?? "").split(":");
     if (!owner) await sendTelegram(cfg.token, chatId, "Este chat no está vinculado a ninguna cuenta.");
     else if (BUTTON_COMMANDS.has(name)) await runCommand(db, cfg, chatId, owner.id, name, arg.join(":"));
+    else await runButton(db, cfg, chatId, cb.message!.message_id, owner.id, name, arg.join(":"));
   } catch (err) {
     console.warn("Telegram: error procesando un mensaje:", (err as Error).message.slice(0, 160));
     await sendTelegram(cfg.token, chatId, "Algo falló al responderte. Prueba de nuevo en un momento.").catch(() => undefined);
   }
   return {};
+}
+
+/** Avisa por Telegram las búsquedas de cupones que terminaron en segundo plano. Devuelve cuántas avisó. */
+export async function notifyFinishedHunts(db: Database, cfg: BotConfig): Promise<number> {
+  let sent = 0;
+  for (const hunt of await claimFinishedHunts(db)) {
+    const p = await db.query.profiles.findFirst({ where: eq(schema.profiles.id, hunt.userId), columns: { telegramChatId: true, pauseAlerts: true } });
+    if (!p?.telegramChatId || p.pauseAlerts) continue;
+    try {
+      const reply = await finishedHuntReply(db, hunt, cfg.appUrl);
+      if (!reply) continue;
+      await sendReply(cfg, p.telegramChatId, reply);
+      sent++;
+    } catch (err) {
+      console.warn("Telegram: no se pudo avisar una búsqueda:", (err as Error).message.slice(0, 160));
+    }
+  }
+  return sent;
 }
 
 // ─── Webhook ─────────────────────────────────────────────────────────────────

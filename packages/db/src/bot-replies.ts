@@ -1,10 +1,27 @@
-import { chileToday, dealCard, detectStore, formatCLP, mergeHunt, mergePromos, type HuntItem } from "@rastreador/core";
+import {
+  blockedByFilters,
+  chileToday,
+  dealCard,
+  dealCategories,
+  dealId,
+  DEAL_CATEGORIES,
+  DEAL_CATEGORY_IDS,
+  detectStore,
+  formatCLP,
+  isRepeatDeal,
+  mergeHunt,
+  mergePromos,
+  muteWords,
+  type DealCategory,
+  type DealId,
+  type HuntItem,
+} from "@rastreador/core";
 import { and, desc, eq, gte, inArray, isNull, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "./client";
-import { createHunt, getHunt, HUNTS_PER_DAY, runWebHunt } from "./coupon-hunt";
-import { buyLinks, originalMessageUrl } from "./radar";
+import { createHunt, getHunt, HUNTS_PER_DAY, knownCodes, runWebHunt } from "./coupon-hunt";
+import { buyLinks, filtersOf, originalMessageUrl } from "./radar";
 import * as schema from "./schema";
-import { takeRateLimit } from "./track";
+import { takeRateLimit } from "./rate-limit";
 
 /*
  * Respuestas del bot de Telegram (/lista, /cupones, /buscar...). Solo datos del dueño del chat: cada consulta
@@ -60,9 +77,11 @@ export function huntButton(term: string): BotButton[][] {
 export const BOT_COMMANDS = [
   { command: "lista", description: "Lo que sigues y su mejor precio" },
   { command: "ofertas", description: "Últimas ofertas del Radar para ti" },
+  { command: "gustos", description: "Elegir qué ofertas te interesan" },
   { command: "cupones", description: "Cupones recientes (ej: /cupones paris)" },
   { command: "buscar", description: "Buscar cupones en internet (ej: /buscar paris)" },
   { command: "tarjetas", description: "BIN con descuento bancario (ej: /tarjetas santander)" },
+  { command: "diario", description: "Encender o apagar la búsqueda diaria de cupones" },
   { command: "pausa", description: "Dejar de recibir avisos por ahora" },
   { command: "reanudar", description: "Volver a recibir avisos" },
   { command: "clave", description: "Contraseña temporal para entrar a la app" },
@@ -88,6 +107,7 @@ export function helpReply(appUrl: string): BotReply {
         { text: "🎟️ Cupones", data: "cupones" },
         { text: "💳 Tarjetas", data: "tarjetas" },
       ],
+      [{ text: "🎯 Elegir qué ofertas me interesan", data: "gustos" }],
       ...urlButton("Abrir la app", base(appUrl)),
     ],
   };
@@ -133,15 +153,27 @@ export async function listReply(db: Database, userId: string, appUrl: string, te
 // ─── Radar: /ofertas, /cupones, /tarjetas ────────────────────────────────────
 
 export async function dealsReply(db: Database, userId: string, appUrl: string): Promise<BotReply> {
-  const rows = await db
-    .select({ post: schema.dealPosts, ch: schema.dealChannels })
+  const profile = await db.query.profiles.findFirst({ where: eq(schema.profiles.id, userId) });
+  const found = await db
+    .select({ post: schema.dealPosts, ch: schema.dealChannels, match: schema.dealMatches })
     .from(schema.dealMatches)
     .innerJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealMatches.postId))
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealPosts.channelId))
     .where(and(eq(schema.dealMatches.userId, userId), gte(schema.dealPosts.postedAt, new Date(Date.now() - 48 * 3_600_000))))
     .orderBy(desc(schema.dealPosts.postedAt))
-    .limit(8);
-  if (!rows.length) return { html: "🔥 Sin ofertas para ti en los últimos 2 días. Puedes ajustar qué te aviso en la página Radar.", buttons: urlButton("Abrir Radar", `${base(appUrl)}/radar`) };
+    .limit(80);
+  // Sin repetidas, sin lo que marcó con 👎 y con los filtros de hoy (lo que sigue no se filtra).
+  const shown: DealId[] = [];
+  const rows = found
+    .filter(({ post, match }) => match.vote !== -1 && (match.productIds.length > 0 || !blockedByFilters(post.text, filtersOf(profile)).blocked))
+    .filter(({ post }) => {
+      const id = dealId({ ...post, storeLinks: post.storeLinks as { url: string }[] });
+      if (isRepeatDeal(id, shown)) return false;
+      shown.push(id);
+      return true;
+    })
+    .slice(0, 8);
+  if (!rows.length) return { html: "🔥 Sin ofertas para ti en los últimos 2 días. Con /gustos eliges qué te interesa.", buttons: urlButton("Abrir Radar", `${base(appUrl)}/radar`) };
   const blocks = rows.map(({ post, ch }) => {
     const stores = post.storeLinks as { url: string; storeName: string }[];
     const store = stores[0]?.storeName ?? detectStore(post.text, post.links);
@@ -270,7 +302,7 @@ export function huntReplyFrom(items: HuntItem[], term: string, url: string, done
   ];
   if (!blocks.length) blocks.push(`No encontré cupones ni campañas vigentes de "${escHtml(term)}".`);
   else blocks.push("<i>Confianza: 🟢 alta, 🟡 media, ⚪ baja. No los pruebo en la caja de la tienda.</i>");
-  if (!done) blocks.push("<i>Falta revisar algunas fuentes: lo que aparezca queda en la app en unos minutos.</i>");
+  if (!done) blocks.push("<i>Sigo revisando Telegram y otras fuentes: te escribo si aparece algo más.</i>");
   return { html: joinBlocks(blocks), buttons: urlButton("Ver detalle en la app", url) };
 }
 
@@ -282,10 +314,200 @@ export async function huntReply(db: Database, userId: string, appUrl: string, te
   if (!(await takeRateLimit(db, `coupon-hunt:${userId}`, HUNTS_PER_DAY, 86_400))) return { html: `Llegaste al máximo de ${HUNTS_PER_DAY} búsquedas por día. Mañana puedes seguir.` };
   const started = Date.now();
   await onStart();
-  const id = await createHunt(db, userId, term);
+  const id = await createHunt(db, userId, term, undefined, { notify: true });
   await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: budgetMs - (Date.now() - started) });
   const hunt = await getHunt(db, userId, id);
-  return huntReplyFrom((hunt?.candidates ?? []) as HuntItem[], term, `${base(appUrl)}/cupones/buscar?id=${id}`, hunt?.webStatus === "done");
+  const items = (hunt?.candidates ?? []) as HuntItem[];
+  const open = ["pending", "running"];
+  const done = !open.includes(hunt?.webStatus ?? "") && !open.includes(hunt?.telegramStatus ?? "");
+  // Lo que ya se muestra aquí no se repite en el aviso final.
+  await db.update(schema.couponHunts).set({ sentCodes: mergeHunt(items, chileToday()).map((c) => c.code) }).where(eq(schema.couponHunts.id, id));
+  return huntReplyFrom(items, term, huntUrl(appUrl, id), done);
+}
+
+const huntUrl = (appUrl: string, id: string) => `${base(appUrl)}/cupones/buscar?id=${id}`;
+
+/**
+ * Aviso de una búsqueda que terminó en segundo plano. null = no hay nada que valga la pena decir.
+ * - Pedida en el chat: solo códigos que no se habían mostrado.
+ * - Pedida en la web: el resultado completo.
+ * - Diaria: solo códigos vigentes, confiables y que no salieron en otra búsqueda.
+ */
+export async function finishedHuntReply(db: Database, hunt: typeof schema.couponHunts.$inferSelect, appUrl: string): Promise<BotReply | null> {
+  const today = chileToday();
+  const items = hunt.candidates as HuntItem[];
+  const term = hunt.store || hunt.extra || "todas las tiendas";
+  if (!hunt.auto && !hunt.sentCodes.length) return huntReplyFrom(items, term, huntUrl(appUrl, hunt.id), true, today);
+  const known = hunt.auto ? await knownCodes(db, hunt.userId, hunt.id) : new Set(hunt.sentCodes);
+  const fresh = new Set(
+    mergeHunt(items, today)
+      .filter((c) => !known.has(c.code) && c.status !== "vencido" && (!hunt.auto || (c.status === "vigente" && c.confidence !== "baja")))
+      .map((c) => c.code),
+  );
+  if (!fresh.size) return null;
+  const r = huntReplyFrom(items.filter((x) => "code" in x && fresh.has(x.code)), term, huntUrl(appUrl, hunt.id), true, today);
+  const intro = hunt.auto ? `🗓️ Cupones nuevos en ${escHtml(term)}, una tienda que sigues.` : "Terminé de revisar todo y apareció algo más:";
+  return { html: `${intro}\n\n${r.html}${hunt.auto ? "\n\n<i>Para no recibir esto: /diario</i>" : ""}`, buttons: r.buttons };
+}
+
+/** Enciende o apaga la búsqueda diaria de cupones. */
+export async function dailyReply(db: Database, userId: string): Promise<BotReply> {
+  const [p] = await db
+    .update(schema.profiles)
+    .set({ autoCoupons: sql`not ${schema.profiles.autoCoupons}` })
+    .where(eq(schema.profiles.id, userId))
+    .returning({ on: schema.profiles.autoCoupons });
+  return {
+    html: p?.on
+      ? "🗓️ Búsqueda diaria encendida: cada día reviso una de las tiendas que sigues y te escribo solo si hay un cupón nuevo y confiable."
+      : "🗓️ Búsqueda diaria apagada. La enciendes de nuevo con /diario.",
+  };
+}
+
+// ─── Gustos: /gustos y los botones 👍 / 👎 ───────────────────────────────────
+
+const isCategory = (c: string): c is DealCategory => (DEAL_CATEGORY_IDS as string[]).includes(c);
+
+/** Botones de categorías: marcada = "solo avísame de esto". */
+export async function tasteReply(db: Database, userId: string): Promise<BotReply> {
+  const p = await db.query.profiles.findFirst({ where: eq(schema.profiles.id, userId), columns: { radarCatsInclude: true, radarCatsExclude: true } });
+  const on = new Set(p?.radarCatsInclude ?? []);
+  const off = new Set(p?.radarCatsExclude ?? []);
+  const all = DEAL_CATEGORY_IDS.map((c) => ({ text: `${on.has(c) ? "✅" : off.has(c) ? "🚫" : "▫️"} ${DEAL_CATEGORIES[c].label}`, data: `gusto:${c}` }));
+  const rows: BotButton[][] = [];
+  for (let i = 0; i < all.length; i += 2) rows.push(all.slice(i, i + 2));
+  return {
+    html: [
+      "🎯 <b>¿Qué ofertas te sirven?</b>",
+      "Toca las categorías que te interesan (✅). Desde ahí solo te aviso de esas.",
+      "",
+      "Sin ninguna marcada, te aviso de todo menos lo que está en 🚫.",
+      "Los productos que sigues y tus palabras te llegan siempre.",
+    ].join("\n"),
+    buttons: rows,
+  };
+}
+
+export async function toggleTaste(db: Database, userId: string, cat: string): Promise<void> {
+  if (!isCategory(cat)) return;
+  // En una sola instrucción: dos toques seguidos no se pisan.
+  await db
+    .update(schema.profiles)
+    .set({
+      radarCatsInclude: sql`case when ${cat} = any(${schema.profiles.radarCatsInclude}) then array_remove(${schema.profiles.radarCatsInclude}, ${cat}) else array_append(${schema.profiles.radarCatsInclude}, ${cat}) end`,
+      radarCatsExclude: sql`array_remove(${schema.profiles.radarCatsExclude}, ${cat})`,
+    })
+    .where(eq(schema.profiles.id, userId));
+}
+
+/** 👍 / 👎 en un aviso. Solo sobre ofertas que se le avisaron a esta persona. */
+export async function voteReply(db: Database, userId: string, postId: string, vote: 1 | -1): Promise<BotReply | null> {
+  if (!/^\d{1,15}$/.test(postId)) return null;
+  const id = Number(postId);
+  const rows = await db
+    .update(schema.dealMatches)
+    .set({ vote })
+    .where(and(eq(schema.dealMatches.userId, userId), eq(schema.dealMatches.postId, id)))
+    .returning({ postId: schema.dealMatches.postId });
+  if (!rows.length) return null;
+  if (vote > 0) return { html: "👍 Anotado: te mostraré más como esa." };
+  const post = await db.query.dealPosts.findFirst({ where: eq(schema.dealPosts.id, id) });
+  const card = post ? dealCard({ text: post.text, previewTitle: post.previewTitle, links: post.links }) : undefined;
+  const ch = post ? await db.query.dealChannels.findFirst({ where: eq(schema.dealChannels.id, post.channelId) }) : undefined;
+  const cats = post ? dealCategories(post.text).slice(0, 2) : [];
+  const words = card ? muteWords(card.title || post!.text) : [];
+  const fits = (b: BotButton) => Buffer.byteLength(b.data ?? "") <= 64;
+  return {
+    html: "👎 Anotado: menos como esa. ¿Quieres quitar algo del todo?",
+    buttons: [
+      ...cats.map((c) => [{ text: `🚫 Nada de ${DEAL_CATEGORIES[c].label}`, data: `nocat:${c}` }]),
+      ...words.map((w) => [{ text: `🚫 Nada con "${w}"`, data: `nopal:${w}` }]),
+      ...(ch ? [[{ text: `🔕 Silenciar ${short(ch.title ?? ch.handle ?? "este canal", 30)}`, data: `nocanal:${id}` }]] : []),
+      [{ text: "🎯 Elegir mis categorías", data: "gustos" }],
+    ].filter((row) => row.every(fits)),
+  };
+}
+
+export async function muteReply(db: Database, userId: string, what: string, arg: string): Promise<BotReply | null> {
+  const p = schema.profiles;
+  if (what === "nocat" && isCategory(arg)) {
+    await db
+      .update(p)
+      .set({ radarCatsExclude: sql`array_append(array_remove(${p.radarCatsExclude}, ${arg}), ${arg})`, radarCatsInclude: sql`array_remove(${p.radarCatsInclude}, ${arg})` })
+      .where(eq(p.id, userId));
+    return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
+  }
+  if (what === "nopal") {
+    const w = cleanTerm(arg, 30).toLowerCase();
+    if (w.length < 2) return null;
+    const done = await db
+      .update(p)
+      .set({ radarBlockWords: sql`array_append(array_remove(${p.radarBlockWords}, ${w}), ${w})` })
+      .where(and(eq(p.id, userId), sql`coalesce(array_length(${p.radarBlockWords}, 1), 0) < 40`))
+      .returning({ id: p.id });
+    return { html: done.length ? `🚫 Listo: nada que diga "${escHtml(w)}". Se cambia en la página Radar.` : "Ya tienes 40 palabras bloqueadas. Borra alguna en la página Radar." };
+  }
+  if (what === "nocanal" && /^\d{1,15}$/.test(arg)) {
+    const post = await db.query.dealPosts.findFirst({ where: eq(schema.dealPosts.id, Number(arg)), columns: { channelId: true } });
+    if (!post) return null;
+    const done = await db
+      .update(schema.dealSubscriptions)
+      .set({ enabled: false })
+      .where(and(eq(schema.dealSubscriptions.userId, userId), eq(schema.dealSubscriptions.channelId, post.channelId)))
+      .returning({ id: schema.dealSubscriptions.channelId });
+    return done.length ? { html: "🔕 Canal silenciado. Lo activas de nuevo en la página Radar." } : null;
+  }
+  return null;
+}
+
+// ─── Precio objetivo ─────────────────────────────────────────────────────────
+
+/** "25.000", "$25000", "25 lucas", "25k", "25 mil" → 25000. Undefined si no es un precio razonable. */
+export function parseTarget(text: string): number | undefined {
+  const m = text.trim().match(/^\$?\s*(\d{1,3}(?:[.,]\d{3})+|\d{1,9})\s*(k|mil|lucas?|pesos|clp)?\.?$/i);
+  if (!m) return undefined;
+  const n = Number(m[1]!.replace(/[.,]/g, "")) * (/^(k|mil|lucas?)$/i.test(m[2] ?? "") ? 1000 : 1);
+  return n >= 500 && n <= 100_000_000 ? n : undefined;
+}
+
+/** "avísame bajo 25.000", "avísame si baja de $25.000" (el texto no debe traer los links). */
+export function targetInText(text: string): number | undefined {
+  const m = text.match(/av[ií]sa(?:me)?\b[^\d$]{0,40}(\$?\s*\d[\d.,]*\s*(?:k|mil|lucas?)?)\b/i);
+  return m ? parseTarget(m[1]!.replace(/[.,]\s*$/, "")) : undefined;
+}
+
+const PENDING_MS = 60 * 60_000;
+
+export async function askTarget(db: Database, userId: string, productId: string): Promise<BotReply | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(productId)) return null;
+  const watch = await db.query.watches.findFirst({ where: and(eq(schema.watches.userId, userId), eq(schema.watches.productId, productId)), columns: { id: true } });
+  if (!watch) return null;
+  await db.update(schema.profiles).set({ botPending: `target:${productId}:${Date.now()}` }).where(eq(schema.profiles.id, userId));
+  return { html: "🎯 ¿Bajo qué precio te aviso? Escríbelo, por ejemplo: <i>25.000</i>" };
+}
+
+export async function setTarget(db: Database, userId: string, productId: string, price: number): Promise<BotReply> {
+  const [watch] = await db
+    .update(schema.watches)
+    .set({ targetPrice: price })
+    .where(and(eq(schema.watches.userId, userId), eq(schema.watches.productId, productId)))
+    .returning({ id: schema.watches.id });
+  if (!watch) return { html: "Ya no sigues ese producto." };
+  await db.update(schema.watchListings).set({ targetArmed: true }).where(eq(schema.watchListings.watchId, watch.id));
+  return { html: `🎯 Listo: te aviso cuando baje de ${formatCLP(price)}.` };
+}
+
+/** Respuesta a "¿bajo qué precio te aviso?". null = el mensaje no era eso. La pregunta vale una hora y una vez. */
+export async function answerPending(db: Database, userId: string, pending: string | null, text: string): Promise<BotReply | null> {
+  const m = pending?.match(/^target:([0-9a-f-]{36}):(\d+)$/i);
+  if (!m || Date.now() - Number(m[2]) > PENDING_MS) return null;
+  const price = parseTarget(text);
+  if (!price) {
+    if (/^\$?\s*[\d.,]+/.test(text.trim())) return { html: "No entendí ese precio. Escríbelo completo, por ejemplo: <i>25.000</i>" };
+    return null;
+  }
+  await db.update(schema.profiles).set({ botPending: null }).where(eq(schema.profiles.id, userId));
+  return setTarget(db, userId, m[1]!, price);
 }
 
 /** Pausa o reanuda los avisos (el mismo interruptor de Ajustes → Pausas). */

@@ -7,6 +7,7 @@ import {
 } from "@rastreador/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./client";
+import { storeExtras } from "./coupon-hunt";
 import * as schema from "./schema";
 
 /*
@@ -107,7 +108,7 @@ export async function queueAlertsForSnapshot(
 export interface Transport {
   telegram(chatId: number, text: string): Promise<void>;
   /** Mensaje con formato HTML de Telegram y, si hay, foto (bytes o URL https). Si la foto falla, va sin foto. */
-  telegramRich?(chatId: number, html: string, photo?: Buffer | string): Promise<void>;
+  telegramRich?(chatId: number, html: string, photo?: Buffer | string, buttons?: { text: string; callback_data: string }[][]): Promise<void>;
   email(to: string, subject: string, text: string): Promise<void>;
 }
 
@@ -131,7 +132,7 @@ export function httpTransport(cfg: DeliveryConfig): Transport {
       });
       if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`);
     },
-    async telegramRich(chatId, html, photo) {
+    async telegramRich(chatId, html, photo, buttons) {
       if (!cfg.telegramToken) throw new Error("Falta TELEGRAM_BOT_TOKEN");
       const api = `https://api.telegram.org/bot${cfg.telegramToken}`;
       // Con foto, el texto va como leyenda (máx. 1024 caracteres visibles; los links no cuentan).
@@ -140,6 +141,7 @@ export function httpTransport(cfg: DeliveryConfig): Transport {
         form.set("chat_id", String(chatId));
         form.set("caption", html);
         form.set("parse_mode", "HTML");
+        if (buttons?.length) form.set("reply_markup", JSON.stringify({ inline_keyboard: buttons }));
         if (typeof photo === "string") form.set("photo", photo);
         else form.set("photo", new Blob([new Uint8Array(photo)], { type: "image/jpeg" }), "oferta.jpg");
         const res = await fetch(`${api}/sendPhoto`, { method: "POST", body: form, signal: AbortSignal.timeout(30_000) }).catch(() => undefined);
@@ -148,7 +150,13 @@ export function httpTransport(cfg: DeliveryConfig): Transport {
       const res = await fetch(`${api}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text: html, parse_mode: "HTML", disable_web_page_preview: true }),
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: html,
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+          ...(buttons?.length && { reply_markup: { inline_keyboard: buttons } }),
+        }),
         signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) throw new Error(`Telegram ${res.status}: ${(await res.text()).slice(0, 200)}`);
@@ -240,6 +248,7 @@ export async function deliverPendingAlerts(
       cardName: g.card_name,
       productUrl: `${cfg.appUrl.replace(/\/+$/, "")}/producto/${g.product_id}`,
       storeUrl: g.url,
+      extras: await storeExtras(db, g.user_id, g.store_name).catch(() => []),
     });
 
     try {
