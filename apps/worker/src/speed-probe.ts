@@ -51,11 +51,32 @@ try {
   console.log(`# BIN mensajes 30 días=${posts.length}, con 6 dígitos=${six.length}, que hablan de BIN=${named.length}, ambas=${named.filter((p) => six.includes(p)).length}, reconocidos=${posts.filter((p) => extractBins(p.text).length).length}`);
   const count = (re: RegExp) => posts.filter((p) => re.test(p.text)).length;
   console.log(`# BIN otros formatos: con X/*=${count(/(?<!\d)[2-6]\d{3}[\s.-]?\d{2}[\s-]?[xX*•]{2}/)}, 8 dígitos junto a tarjeta=${count(/(tarjeta|visa|master|banco)[^\n]{0,40}(?<!\d)[45]\d{7}(?!\d)/i)}, 4 dígitos junto a tarjeta=${count(/(empie|comien|inici|bin)[^\n]{0,25}(?<!\d)[45]\d{3}(?!\d)/i)}, tarjeta o banco con descuento=${count(/(tarjeta|banco|cmr|tenpo|mach|santander|bci|itau|scotiabank)[\s\S]{0,80}\d{1,2}\s?%|\d{1,2}\s?%[\s\S]{0,80}(tarjeta|banco|cmr|tenpo|mach|santander|bci|itau|scotiabank)/i)}`);
-  // Solo la forma (a = letra, 9 = número), sin contenido.
-  for (const p of named) {
-    const i = p.text.search(/\bbin(es)?\b|primeros? (6|seis)|(empiec|empiez|comienc|comienz|inici)\w* (con|por|en)/i);
-    console.log(`# BIN forma: ${p.text.slice(i, i + 60).replace(/\d/g, "9").replace(/\p{L}/gu, "a").replace(/\s+/g, " ")}`);
+  // Solo la forma: números como 9 y las palabras que no son genéricas como "·".
+  const KEEP = new Set("los las el la de del con para por en que y o primeros primer primeras seis 6 digitos digito numeros numero tarjeta tarjetas bin bines banco bancos descuento dcto dto credito debito visa mastercard santander bci itau scotiabank falabella cmr chile estado bice security ripley consorcio internacional varsovienne cupon codigo codigos clave ingresar ingresa ingresen poner pongan usar usen usa compra minimo tope carro pagar pago pagando solo funciona sirve aplica empieza empiezan termina terminan ultimos cualquier otro alguien tiene".split(" "));
+  const fold = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const shape = (t: string) => fold(t).replace(/https?:\S+/g, "URL").replace(/\n+/g, " ⏎ ").replace(/\d/g, "9").replace(/[\p{L}]+/gu, (w) => (KEEP.has(w) || w === "url" ? w : "·")).replace(/\s+/g, " ");
+  const recent = await db
+    .select({ text: schema.dealPosts.text, at: schema.dealPosts.postedAt, kind: schema.dealChannels.kind, channelId: schema.dealPosts.channelId, ext: schema.dealPosts.externalId })
+    .from(schema.dealPosts)
+    .innerJoin(schema.dealChannels, sql`${schema.dealChannels.id} = ${schema.dealPosts.channelId}`)
+    .where(gte(schema.dealPosts.postedAt, new Date(Date.now() - 14 * 86_400_000)));
+  const hours = (d: Date) => Math.round((Date.now() - d.getTime()) / 3_600_000);
+  const vars = recent.filter((p) => /varso/i.test(p.text));
+  console.log(`# EJEMPLO tienda en 14 días=${vars.length}`);
+  for (const p of vars.sort((x, y) => y.at.getTime() - x.at.getTime()).slice(0, 14)) {
+    console.log(`# EJEMPLO hace ${hours(p.at)} h (${p.kind}): ${shape(p.text).slice(0, 260)}`);
+    // Lo que se dijo justo después en el mismo chat, si trae 6 u 8 dígitos sueltos.
+    for (const q of recent.filter((q) => q.channelId === p.channelId && q.ext > p.ext && q.ext <= p.ext + 15 && /(?<!\d)\d{4}\s?\d{2}(\d{2})?(?!\d)/.test(q.text)).slice(0, 3)) console.log(`#    +${q.ext - p.ext}: ${shape(q.text).slice(0, 160)}`);
   }
+  const talk = recent.filter((p) => /digito|primeros? (n[uú]mero|6|seis)|\bbin(es)?\b/i.test(fold(p.text)));
+  console.log(`# DIGITOS mensajes en 14 días=${talk.length}`);
+  for (const p of talk.slice(-35)) {
+    const t = fold(p.text), i = t.search(/digito|primeros? (numero|6|seis)|\bbin(es)?\b/);
+    console.log(`# DIGITOS (${p.kind}): ${shape(t.slice(Math.max(0, i - 70), i + 90))}`);
+  }
+  // Mensajes que son casi solo un número de 6 dígitos (respuesta a "¿cuál es el BIN?").
+  const bare = recent.filter((p) => /^\D{0,25}(?<!\d)[2-6]\d{3}\s?\d{2}(?!\d)\D{0,40}$/.test(p.text.trim()));
+  console.log(`# SOLO NÚMERO=${bare.length}: ${bare.slice(-12).map((p) => shape(p.text)).join(" | ")}`);
 } finally {
   await db.$client.end();
 }
