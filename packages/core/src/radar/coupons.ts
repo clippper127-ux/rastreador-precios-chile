@@ -45,6 +45,15 @@ const STORES: [string, string[]][] = [
   ["Trial", ["trial"]],
   ["Lápiz López", ["lapiz lopez"]],
   ["Entel", ["entel"]],
+  ["Varsovienne", ["varsovienne", "varsoviene", "la varsovienne"]],
+  ["Bravissimo", ["bravissimo"]],
+  ["Starbucks", ["starbucks"]],
+  ["Dunkin", ["dunkin"]],
+  ["Juan Maestro", ["juan maestro"]],
+  ["Papa John's", ["papa johns", "papa john"]],
+  ["Cinemark", ["cinemark"]],
+  ["Cineplanet", ["cineplanet"]],
+  ["Cinépolis", ["cinepolis", "hoyts"]],
   ["Wom", ["wom"]],
 ];
 

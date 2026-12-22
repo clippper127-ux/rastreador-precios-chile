@@ -7,6 +7,7 @@ import { useState, useTransition } from "react";
 import { trackUrl } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { AddSitePrompt } from "./add-site-prompt";
+import { startNavigation } from "./nav-progress";
 import { PhotoSearchButton } from "./photo-search";
 
 const EXAMPLES = [
@@ -37,7 +38,8 @@ export function SearchHero({ aiEnabled = false }: { aiEnabled?: boolean }) {
       });
       return;
     }
-    router.push(`/buscar?q=${encodeURIComponent(value)}`);
+    startNavigation();
+    startTransition(() => router.push(`/buscar?q=${encodeURIComponent(value)}`));
   }
 
   const isLink = /^https?:\/\//i.test(query.trim());

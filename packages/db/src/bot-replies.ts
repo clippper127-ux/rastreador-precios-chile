@@ -15,6 +15,10 @@ import {
   type DealCategory,
   type DealId,
   type HuntItem,
+  CARD_TIERS,
+  CARD_TYPES,
+  type CardTier,
+  type CardType,
 } from "@rastreador/core";
 import { and, desc, eq, gte, inArray, isNull, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "./client";
@@ -251,17 +255,17 @@ export async function binsReply(db: Database, userId: string, appUrl: string, te
         .orderBy(desc(schema.dealBins.lastSeenAt))
         .limit(40)
     : [];
-  const buttons = urlButton("Comprobar mi tarjeta en la app", `${base(appUrl)}/cupones`);
+  const buttons = urlButton("Comprobar mi tarjeta en la app", `${base(appUrl)}/cupones/tarjetas`);
   if (!rows.length) return { html: `💳 No hay BIN ${term ? `de "${escHtml(term)}" ` : ""}publicados en tus canales en los últimos 30 días.`, buttons };
   // Una campaña suele traer varios BIN: se juntan los del mismo banco, tienda y beneficio.
   const groups = new Map<string, typeof rows>();
   for (const r of rows) {
-    const key = `${r.bank}|${r.store}|${r.benefit}`;
+    const key = `${r.bank}|${r.store}|${r.benefit}|${r.cardType}|${r.cardTier}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   const blocks = [...groups.values()].map((g) => {
     const f = g[0]!;
-    const head = [f.bank ?? "Banco sin identificar", f.store].filter(Boolean).join(" · ");
+    const head = [f.bank ?? "Banco sin identificar", CARD_TYPES[f.cardType as CardType], CARD_TIERS[f.cardTier as CardTier], f.store].filter(Boolean).join(" · ");
     return `<b>${escHtml(head)}</b> · ${agoText(f.lastSeenAt)}\n${f.benefit ? `${escHtml(short(f.benefit, 120))}\n` : ""}${g.map((r) => `<code>${escHtml(r.bin)}</code>`).join(" ")}`;
   });
   return {

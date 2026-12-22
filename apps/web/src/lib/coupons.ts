@@ -1,6 +1,7 @@
 import "server-only";
+import { anonymize, detectStore, extractBankPromos, type CardTier, type CardType } from "@rastreador/core";
 import { schema } from "@rastreador/db";
-import { and, desc, eq, gte, ilike, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, gte, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "./db";
 
 export interface CouponRow {
@@ -35,7 +36,8 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
 
   const since = new Date(Date.now() - (opts.days ?? 14) * 86_400_000);
   const base = and(inArray(schema.dealCoupons.channelId, channelIds), gte(schema.dealCoupons.lastSeenAt, since));
-  const rows = await d
+  const all = d.select({ store: schema.dealCoupons.store }).from(schema.dealCoupons).where(base);
+  const found = d
     .select({ c: schema.dealCoupons, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId } })
     .from(schema.dealCoupons)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealCoupons.channelId))
@@ -56,9 +58,9 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
     .orderBy(desc(schema.dealCoupons.lastSeenAt))
     .limit(200);
 
-  const all = await d.select({ store: schema.dealCoupons.store }).from(schema.dealCoupons).where(base);
+  const [rows, allRows] = await Promise.all([found, all]);
   const counts = new Map<string, number>();
-  for (const r of all) counts.set(r.store ?? NO_STORE, (counts.get(r.store ?? NO_STORE) ?? 0) + 1);
+  for (const r of allRows) counts.set(r.store ?? NO_STORE, (counts.get(r.store ?? NO_STORE) ?? 0) + 1);
 
   return {
     coupons: rows.map(
@@ -97,39 +99,126 @@ export async function userCanSeeCoupon(userId: string, couponId: number): Promis
 }
 
 export interface BinRow {
+  id: number;
   bin: string;
   bank: string | null;
   store: string | null;
   benefit: string | null;
+  type: CardType | null;
+  tier: CardTier | null;
+  /** A cuántas personas les funcionó o no, y qué dijiste tú. */
+  yes: number;
+  no: number;
+  mine: boolean | null;
   lastSeenAt: Date;
   channelTitle: string;
   messageUrl: string | null;
 }
 
-/** BIN de descuentos bancarios de los canales y grupos que el usuario tiene activos en el Radar (últimos `days` días). */
-export async function getBins(userId: string, days = 30): Promise<BinRow[]> {
-  const d = db();
-  const subs = await d
+async function activeChannelIds(userId: string): Promise<string[]> {
+  const subs = await db()
     .select({ id: schema.dealSubscriptions.channelId })
     .from(schema.dealSubscriptions)
     .where(and(eq(schema.dealSubscriptions.userId, userId), eq(schema.dealSubscriptions.enabled, true)));
-  const channelIds = subs.map((s) => s.id);
-  if (!channelIds.length) return [];
-  const rows = await d
-    .select({ b: schema.dealBins, ch: schema.dealChannels, post: { externalId: schema.dealPosts.externalId } })
+  return subs.map((s) => s.id);
+}
+
+/** BIN de los canales y grupos que el usuario tiene activos en el Radar (30 días) y campañas con tarjetas (14 días). */
+export async function getCards(userId: string): Promise<{ bins: BinRow[]; promos: PromoRow[] }> {
+  const ids = await activeChannelIds(userId);
+  if (!ids.length) return { bins: [], promos: [] };
+  const [bins, promos] = await Promise.all([getBins(userId, ids), getPromos(ids)]);
+  return { bins, promos };
+}
+
+async function getBins(userId: string, channelIds: string[], days = 30): Promise<BinRow[]> {
+  const v = schema.dealBinVotes;
+  const rows = await db()
+    .select({
+      b: schema.dealBins,
+      ch: schema.dealChannels,
+      post: { externalId: schema.dealPosts.externalId },
+      yes: sql<number>`(select count(*)::int from ${v} where ${v.binId} = ${schema.dealBins.id} and ${v.works})`,
+      no: sql<number>`(select count(*)::int from ${v} where ${v.binId} = ${schema.dealBins.id} and not ${v.works})`,
+      mine: v.works,
+    })
     .from(schema.dealBins)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealBins.channelId))
     .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealBins.postId))
+    .leftJoin(v, and(eq(v.binId, schema.dealBins.id), eq(v.userId, userId)))
     .where(and(inArray(schema.dealBins.channelId, channelIds), gte(schema.dealBins.lastSeenAt, new Date(Date.now() - days * 86_400_000))))
     .orderBy(desc(schema.dealBins.lastSeenAt))
     .limit(200);
-  return rows.map(({ b, ch, post }) => ({
+  return rows.map(({ b, ch, post, yes, no, mine }) => ({
+    id: b.id,
     bin: b.bin,
     bank: b.bank,
     store: b.store,
     benefit: b.benefit,
+    type: b.cardType as CardType | null,
+    tier: b.cardTier as CardTier | null,
+    yes,
+    no,
+    mine,
     lastSeenAt: b.lastSeenAt,
     channelTitle: ch.title ?? ch.handle ?? "Telegram",
     messageUrl: ch.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
   }));
+}
+
+export interface PromoRow {
+  bank: string;
+  store: string | null;
+  benefit: string;
+  postedAt: Date;
+  channelTitle: string;
+  messageUrl: string | null;
+}
+
+/** Descuentos con tarjetas y bancos publicados en los grupos (duran poco: 14 días). */
+async function getPromos(channelIds: string[]): Promise<PromoRow[]> {
+  const p = schema.dealPosts;
+  const rows = await db()
+    .select({ text: p.text, links: p.links, externalId: p.externalId, postedAt: p.postedAt, title: schema.dealChannels.title, handle: schema.dealChannels.handle })
+    .from(p)
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, p.channelId))
+    .where(
+      and(
+        inArray(p.channelId, channelIds),
+        gte(p.postedAt, new Date(Date.now() - 14 * 86_400_000)),
+        sql`${p.text} ~* '(tarjeta|banco|cuotas|cashback|cmr|mach|tenpo|santander|bci|itau|itaú|scotiabank)'`,
+        sql`${p.text} ~* '[0-9]+ ?%|sin inter|[$] ?[0-9]'`,
+      ),
+    )
+    .orderBy(desc(p.postedAt))
+    .limit(400);
+  const out = new Map<string, PromoRow>();
+  for (const r of rows)
+    for (const x of extractBankPromos(r.text)) {
+      // "¿Alguien sabe si con BCI hay 30%?" es una pregunta, no una campaña.
+      if (x.benefit.includes("?")) continue;
+      const store = detectStore(r.text, r.links) ?? null;
+      const key = `${x.bank}|${store}|${(x.benefit.match(/\d+/g) ?? []).join("-")}`;
+      if (!out.has(key))
+        out.set(key, {
+          bank: x.bank,
+          store,
+          benefit: anonymize(x.benefit),
+          postedAt: r.postedAt,
+          channelTitle: r.title ?? r.handle ?? "Telegram",
+          messageUrl: r.handle ? `https://t.me/${r.handle}/${r.externalId}` : null,
+        });
+    }
+  return [...out.values()].slice(0, 60);
+}
+
+/** ¿Este BIN viene de un grupo que el usuario tiene en su Radar? (para poder votarlo o corregirlo). */
+export async function userCanSeeBin(userId: string, binId: number): Promise<boolean> {
+  const [row] = await db()
+    .select({ id: schema.dealBins.id })
+    .from(schema.dealBins)
+    .innerJoin(schema.dealSubscriptions, and(eq(schema.dealSubscriptions.channelId, schema.dealBins.channelId), eq(schema.dealSubscriptions.userId, userId)))
+    .where(eq(schema.dealBins.id, binId))
+    .limit(1);
+  return !!row;
 }

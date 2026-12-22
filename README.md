@@ -66,6 +66,7 @@ Reglas: respetar `robots.txt`, User-Agent honesto, nada con login, preferir dato
 ## Desplegar
 
 - **Web → Vercel Hobby:** importa el repo, *Root Directory* `apps/web`, y agrega las variables de `.env.example` que empiezan con `NEXT_PUBLIC_` más `DATABASE_URL`.
+  La web corre en São Paulo (`apps/web/vercel.json`, `gru1`), la misma región de la base en Supabase (`sa-east-1`): si mueves la base, cambia también esa región.
 - **Worker → GitHub Actions** (repo **privado**): en *Settings → Secrets and variables → Actions* crea los secrets
   `DATABASE_URL` (transaction pooler), `DATABASE_URL_MIGRATIONS` (session pooler, para el respaldo) y,
   si usas Healthchecks.io, `HEALTHCHECK_URL`. El workflow `Worker` corre cada 4 h y se puede lanzar a mano;

@@ -625,6 +625,10 @@ export const dealBins = pgTable(
     /** Para la unicidad (store o ""). */
     storeKey: text("store_key").notNull().default(""),
     benefit: text("benefit"),
+    /** credito | debito | prepago (lo dice el grupo o lo corrige una persona). */
+    cardType: text("card_type"),
+    /** black | signature | infinite | platinum | gold | clasica */
+    cardTier: text("card_tier"),
     postId: bigint("post_id", { mode: "number" }).references(() => dealPosts.id, { onDelete: "set null" }),
     channelId: text("channel_id")
       .notNull()
@@ -633,4 +637,18 @@ export const dealBins = pgTable(
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
   },
   (t) => [uniqueIndex("deal_bins_bin_store_uq").on(t.bin, t.storeKey), index("deal_bins_seen_idx").on(t.lastSeenAt.desc())],
+);
+
+/** "Me funcionó" / "No me funcionó" de cada persona sobre un BIN. */
+export const dealBinVotes = pgTable(
+  "deal_bin_votes",
+  {
+    binId: bigint("bin_id", { mode: "number" })
+      .notNull()
+      .references(() => dealBins.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull(),
+    works: boolean("works").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("deal_bin_votes_uq").on(t.binId, t.userId)],
 );

@@ -18,7 +18,8 @@ export async function proxy(request: NextRequest) {
       },
     },
   });
-  await supabase.auth.getUser();
+  // Verifica la firma de la sesión aquí mismo y la renueva si venció; cada página vuelve a validarla contra Supabase.
+  await supabase.auth.getClaims();
   return response;
 }
 

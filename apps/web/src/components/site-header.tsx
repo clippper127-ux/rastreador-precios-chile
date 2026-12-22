@@ -1,14 +1,12 @@
 import { LogIn } from "lucide-react";
 import Link from "next/link";
+import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
 import { getUser } from "@/lib/supabase/server";
 import { DesktopNav } from "./nav-links";
 import { ThemeToggle } from "./theme-toggle";
 
-export async function SiteHeader() {
-  const user = await getUser();
-  const initial = (user?.email?.[0] ?? "?").toUpperCase();
-
+export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-transparent bg-background/80 backdrop-blur-lg supports-[backdrop-filter]:bg-background/70">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
@@ -21,25 +19,34 @@ export async function SiteHeader() {
 
         <div className="flex items-center gap-1">
           <ThemeToggle />
-          {user ? (
-            <Link
-              href="/configuracion"
-              aria-label={`Cuenta de ${user.email}`}
-              className="ml-1 grid size-9 place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground"
-            >
-              {initial}
-            </Link>
-          ) : (
-            <Button asChild size="sm" className="ml-1">
-              <Link href="/login">
-                <LogIn aria-hidden />
-                Entrar
-              </Link>
-            </Button>
-          )}
+          <Suspense fallback={<span aria-hidden className="ml-1 size-9 animate-pulse rounded-full bg-muted" />}>
+            <Account />
+          </Suspense>
         </div>
       </div>
     </header>
+  );
+}
+
+async function Account() {
+  const user = await getUser();
+  if (!user)
+    return (
+      <Button asChild size="sm" className="ml-1">
+        <Link href="/login">
+          <LogIn aria-hidden />
+          Entrar
+        </Link>
+      </Button>
+    );
+  return (
+    <Link
+      href="/configuracion"
+      aria-label={`Cuenta de ${user.email}`}
+      className="ml-1 grid size-9 place-items-center rounded-full bg-accent text-sm font-semibold text-accent-foreground"
+    >
+      {(user.email?.[0] ?? "?").toUpperCase()}
+    </Link>
   );
 }
 

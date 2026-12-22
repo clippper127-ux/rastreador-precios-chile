@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
-import { Skeleton } from "@/components/ui/skeleton";
+import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
 import { capturedResults, knownListings, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
@@ -36,9 +36,12 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
     }
   }
 
-  const user = await getUser();
-  const stores = await db().select().from(schema.stores);
+  // Las tiendas se consultan desde ya, sin esperar lo demás.
+  const live = Promise.all([searchServerStores(q), searchSoloTodo(q)]);
+  live.catch(() => {}); // Si falla, el error sale donde se usa.
+  const [user, stores] = await Promise.all([getUser(), db().select().from(schema.stores)]);
   const names = Object.fromEntries([...OPEN_SHOPS, ...stores].map((s) => [s.id, s.name]));
+  const google = user ? searchGoogle(user.id, q) : Promise.resolve(undefined);
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -54,6 +57,8 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       captured: capturedIds.has(s.id),
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
+
+  const common = { q, loose, live, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
 
   return (
     <div className="flex flex-col gap-6">
@@ -71,8 +76,11 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         </p>
       )}
 
-      <Suspense fallback={<ResultsSkeleton />}>
-        <Results q={q} loose={loose} userId={user?.id} captured={[...known, ...captured.flatMap((c) => c.results)]} names={names} />
+      {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
+      <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>
+        <Suspense fallback={user ? <Results {...common} waiting /> : <ResultsSkeleton />}>
+          <Results {...common} google={google} />
+        </Suspense>
       </Suspense>
 
       <section aria-labelledby="otras" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
@@ -90,14 +98,21 @@ async function Results({
   userId,
   captured,
   names: storeNames,
+  live: liveSearch,
+  google: googleSearch,
+  waiting = false,
 }: {
   q: ReturnType<typeof parseQuery>;
   loose: boolean;
   userId?: string;
   captured: SearchResult[];
   names: Record<string, string>;
+  live: Promise<[Awaited<ReturnType<typeof searchServerStores>>, Awaited<ReturnType<typeof searchSoloTodo>>]>;
+  google?: ReturnType<typeof searchGoogle>;
+  /** Adelanto mientras Google Shopping responde. */
+  waiting?: boolean;
 }) {
-  const [stores, solotodo, google] = await Promise.all([searchServerStores(q), searchSoloTodo(q), userId ? searchGoogle(userId, q) : undefined]);
+  const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
   const small = new Set(["vans", ...OPEN_SHOPS.map((s) => s.id)]);
   const server = [...stores.filter((s) => !small.has(s.storeId)), solotodo, ...(google ? [google] : [])];
@@ -128,6 +143,7 @@ async function Results({
 
   return (
     <section aria-label="Resultados" className="flex flex-col gap-4">
+      {waiting && <LoadingLabel>Buscando en más tiendas…</LoadingLabel>}
       {issues.length > 0 && (
         <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">
           {issues.map((s) => `${s.storeName}: ${s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no respondió"}`).join(" · ")}
@@ -167,7 +183,7 @@ async function Results({
           ))}
         </nav>
       )}
-      {!groups.length ? (
+      {!groups.length && waiting ? null : !groups.length ? (
         <>
           <EmptyState
             icon={SearchX}
@@ -194,7 +210,7 @@ async function Results({
             {inStores.slice(0, 10).map((s) => `${names[s.storeId] ?? s.storeId} (${s.count})`).join(", ")}
             {inStores.length > 10 && ` y ${inStores.length - 10} más`}
           </p>
-          {userId && !google && (
+          {userId && !google && !waiting && (
             <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">
               ¿Quieres comparar más tiendas (Paris, Ripley, Mercado Libre…)? Activa Google Shopping gratis en{" "}
               <Link href="/configuracion#ias" className="font-medium text-brand underline-offset-4 hover:underline">
@@ -216,20 +232,13 @@ async function Results({
 
 function ResultsSkeleton() {
   return (
-    <div role="status" aria-label="Buscando" className="grid gap-4 lg:grid-cols-2">
-      {Array.from({ length: 4 }, (_, i) => (
-        <div key={i} className="rounded-xl border bg-card p-5 shadow-soft">
-          <div className="flex gap-4">
-            <Skeleton className="size-20 rounded-lg" />
-            <div className="flex-1 space-y-2">
-              <Skeleton className="h-4 w-full" />
-              <Skeleton className="h-4 w-2/3" />
-              <Skeleton className="h-6 w-32" />
-            </div>
-          </div>
-          <Skeleton className="mt-4 h-10 w-full" />
-        </div>
-      ))}
+    <div role="status">
+      <LoadingLabel>Buscando en las tiendas…</LoadingLabel>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {Array.from({ length: 4 }, (_, i) => (
+          <CardSkeleton key={i} />
+        ))}
+      </div>
     </div>
   );
 }

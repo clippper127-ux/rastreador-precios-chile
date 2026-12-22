@@ -3,6 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { User } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { getSupabaseEnv } from "./env";
 
 export async function createClient() {
@@ -24,13 +25,13 @@ export async function createClient() {
   });
 }
 
-/** Usuario actual validado contra Supabase (no confía solo en la cookie). */
-export async function getUser(): Promise<User | null> {
+/** Usuario actual validado contra Supabase (no confía solo en la cookie). Una sola vez por página, aunque lo pidan la cabecera y la página. */
+export const getUser = cache(async (): Promise<User | null> => {
   const supabase = await createClient();
   if (!supabase) return null;
   const { data } = await supabase.auth.getUser();
   return data.user;
-}
+});
 
 /** Para páginas privadas: redirige al login si no hay sesión. */
 export async function requireUser(next: string): Promise<User> {

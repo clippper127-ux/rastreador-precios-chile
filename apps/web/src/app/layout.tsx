@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { Suspense } from "react";
 import { MobileNav } from "@/components/nav-links";
+import { NavProgress } from "@/components/nav-progress";
 import { SiteHeader } from "@/components/site-header";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
@@ -31,6 +33,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           >
             Saltar al contenido
           </a>
+          <Suspense>
+            <NavProgress />
+          </Suspense>
           <SiteHeader />
           <main id="contenido" className="mx-auto w-full max-w-6xl px-4 pt-6 pb-28 sm:px-6 md:pb-16">
             {children}

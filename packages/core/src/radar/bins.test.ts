@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binMatches, extractBins } from "./bins";
+import { binMatches, cardCategory, extractBins, findBins } from "./bins";
 
 describe("extractBins", () => {
   it("toma los BIN de un descuento bancario", () => {
@@ -33,5 +33,46 @@ describe("extractBins", () => {
     expect(binMatches("456789", "4567 8912")).toBe(true);
     expect(binMatches("456789", "4568")).toBe(false);
     expect(binMatches("456789", "45")).toBe(false);
+  });
+});
+
+describe("findBins: BIN en una conversación de grupo", () => {
+  it("la respuesta trae solo el número y la pregunta el banco y la tienda", () => {
+    expect(findBins("456789 30%", ["Hola, alguien tiene cupon bci para varsovienne?"])).toEqual([
+      { bin: "456789", bank: "BCI", store: "Varsovienne", benefit: "30%" },
+    ]);
+    expect(findBins("456789 ❤️", ["quien tiene los 6 primeros digitos de su tarjeta itau black credito 🙏"])[0]).toMatchObject({ bin: "456789", bank: "Itaú", type: "credito", tier: "black" });
+    expect(findBins("523456 cmr")[0]).toMatchObject({ bin: "523456", bank: "Banco Falabella / CMR" });
+  });
+  it("«solo con los dígitos funciona 456789»", () => {
+    const r = findBins("No es un cupon, solo con los digitos funciona 456789🤗", ["gracias!!", "alguien tiene un cupon para varsovienne?"]);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ bin: "456789", store: "Varsovienne" });
+  });
+  it("tienda desconocida al final de la pregunta", () => {
+    expect(findBins("456789", ["alguien tiene los digitos de santander para bombonella?"])[0]).toMatchObject({ store: "Bombonella" });
+    expect(findBins("456789", ["alguien tiene los digitos de santander para comprar?"])[0]!.store).toBeUndefined();
+  });
+  it("no confunde precios, pedidos, códigos ni números sueltos", () => {
+    const ask = ["alguien tiene cupon bci?"];
+    expect(findBins("299990", ask)).toEqual([]);
+    expect(findBins("me salió 459.990", ask)).toEqual([]);
+    expect(findBins("mi pedido 456789 no llega", ask)).toEqual([]);
+    expect(findBins("código de verificación 456789", ask)).toEqual([]);
+    expect(findBins("456789", ["buenos días", "qué calor"])).toEqual([]);
+    expect(findBins("456789")).toEqual([]);
+  });
+  it("nunca una tarjeta completa ni fraude", () => {
+    const ask = ["los 6 primeros digitos de su tarjeta?"];
+    expect(findBins("4567 8912 3456 7890", ask)).toEqual([]);
+    expect(findBins("4567891234567890", ask)).toEqual([]);
+    expect(findBins("456789 123 cvv", ask)).toEqual([]);
+    expect(findBins("456789", ["busco bin con cvv para generar tarjetas"])).toEqual([]);
+  });
+  it("categoría", () => {
+    expect(cardCategory("Santander débito")).toEqual({ type: "debito" });
+    expect(cardCategory("crédito y débito")).toEqual({});
+    expect(cardCategory("oferta Black Friday")).toEqual({});
+    expect(cardCategory("Visa Signature crédito")).toEqual({ type: "credito", tier: "signature" });
   });
 });

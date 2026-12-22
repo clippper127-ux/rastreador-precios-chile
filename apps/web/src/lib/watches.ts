@@ -144,15 +144,17 @@ export async function listWatchCards(userId: string): Promise<WatchCard[]> {
   // 90 días: el veredicto usa estadísticas de 90 días; el sparkline muestra los últimos 30.
   const since = new Date(Date.now() - 90 * 86_400_000);
   const sparkFrom = Date.now() - 30 * 86_400_000;
-  const events = await saleEvents();
-  const snaps = listingIds.length
-    ? await d
+  const [events, stores, snaps] = await Promise.all([
+    saleEvents(),
+    storesMap(),
+    listingIds.length
+    ? d
         .select()
         .from(schema.priceSnapshots)
         .where(and(inArray(schema.priceSnapshots.listingId, listingIds), gte(schema.priceSnapshots.observedAt, since)))
         .orderBy(asc(schema.priceSnapshots.observedAt))
-    : [];
-  const stores = await storesMap();
+    : [],
+  ]);
 
   return watches.map(({ watch, product }) => {
     const listings = links.filter((l) => l.watchId === watch.id).map((l) => toView(l.listing, stores));

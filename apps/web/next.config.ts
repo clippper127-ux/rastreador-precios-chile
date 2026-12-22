@@ -22,7 +22,8 @@ const nextConfig: NextConfig = {
   },
   transpilePackages: ["@rastreador/core", "@rastreador/db"],
   // Búsqueda por foto: la imagen ya viene reducida (~1280 px), pero se deja margen.
-  experimental: { serverActions: { bodySizeLimit: "2mb" } },
+  // Volver a una pestaña visitada hace menos de 30 s no vuelve a pedirla al servidor.
+  experimental: { serverActions: { bodySizeLimit: "2mb" }, staleTimes: { dynamic: 30 } },
   images: {
     // Imágenes de producto de las tiendas. Se amplía al agregar adaptadores.
     remotePatterns: [

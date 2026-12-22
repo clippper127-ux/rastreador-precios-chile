@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { identifyPhoto } from "@/app/photo-actions";
 import { Button } from "@/components/ui/button";
+import { startNavigation } from "./nav-progress";
 
 /*
  * Buscar con una foto:
@@ -73,6 +74,7 @@ export function PhotoSearchButton({ aiEnabled }: { aiEnabled: boolean }) {
       const canvas = downscale(await loadImage(file));
       const ean = await readBarcode(canvas);
       if (ean) {
+        startNavigation();
         router.push(`/buscar?q=${ean}`);
         return;
       }
@@ -93,6 +95,7 @@ export function PhotoSearchButton({ aiEnabled }: { aiEnabled: boolean }) {
         setStatus({ kind: "error", text: res.error });
         return;
       }
+      startNavigation();
       router.push(`/buscar?q=${encodeURIComponent(res.query)}`);
     } catch (err) {
       setStatus({ kind: "error", text: (err as Error).message || "No pudimos leer la foto." });

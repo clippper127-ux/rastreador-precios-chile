@@ -3,7 +3,7 @@ import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@ra
 import { listAiKeys } from "@rastreador/db/ai-keys";
 import { recentSummaries } from "@rastreador/db/summaries";
 import { schema } from "@rastreador/db";
-import { and, desc, eq, gte, inArray, like } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
 import { db } from "./db";
 
 export interface RadarSource {
@@ -33,6 +33,15 @@ export interface RadarPost {
 
 export async function getRadar(userId: string) {
   const d = db();
+  const week = new Date(Date.now() - 7 * 86_400_000);
+  // Todo lo que no depende de tus canales se pide a la vez.
+  const rest = Promise.all([
+    d.query.profiles.findFirst({ where: eq(schema.profiles.id, userId) }),
+    listAiKeys(d, userId),
+    recentSummaries(d, userId),
+    d.select({ id: schema.botState.id }).from(schema.botState).where(and(or(eq(schema.botState.id, "ai_ready"), like(schema.botState.id, "ai:%")), gte(schema.botState.updatedAt, week))),
+  ]);
+  rest.catch(() => {}); // Si falla, el error sale en el await de más abajo.
   const subs = await d
     .select({ sub: schema.dealSubscriptions, channel: schema.dealChannels })
     .from(schema.dealSubscriptions)
@@ -60,7 +69,7 @@ export async function getRadar(userId: string) {
           schema.dealMatches,
           and(eq(schema.dealMatches.postId, schema.dealPosts.id), eq(schema.dealMatches.userId, userId)),
         )
-        .where(and(inArray(schema.dealPosts.channelId, ids), gte(schema.dealPosts.postedAt, new Date(Date.now() - 7 * 86_400_000))))
+        .where(and(inArray(schema.dealPosts.channelId, ids), gte(schema.dealPosts.postedAt, week)))
         .orderBy(desc(schema.dealPosts.postedAt))
         .limit(80)
     : [];
@@ -80,9 +89,9 @@ export async function getRadar(userId: string) {
     categories: dealCategories(post.text).map((c) => DEAL_CATEGORIES[c].label),
   }));
 
-  const profile = await d.query.profiles.findFirst({ where: eq(schema.profiles.id, userId) });
+  const [profile, aiKeys, summaries, aiState] = await rest;
   // IAs pegadas en Ajustes (sin descifrar: solo nombres).
-  const savedAi = (await listAiKeys(d, userId)).map((k) => k.name);
+  const savedAi = aiKeys.map((k) => k.name);
   return {
     sources,
     posts,
@@ -94,7 +103,7 @@ export async function getRadar(userId: string) {
     catsExclude: profile?.radarCatsExclude ?? [],
     blockWords: profile?.radarBlockWords ?? [],
     telegramLinked: !!profile?.telegramChatId,
-    summaries: (await recentSummaries(d, userId)).map(({ s: x, title, handle }) => ({
+    summaries: summaries.map(({ s: x, title, handle }) => ({
       id: x.id,
       chat: title ?? handle ?? "Chat",
       title: x.title,
@@ -107,19 +116,12 @@ export async function getRadar(userId: string) {
     aiEnabled:
       llmAvailable() ||
       savedAi.length > 0 ||
-      !!(await d.query.botState.findFirst({
-        where: and(eq(schema.botState.id, "ai_ready"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))),
-      })),
+      aiState.some((r) => r.id === "ai_ready"),
     // IAs puestas (en Vercel o, según la marca del worker, en el PC/GitHub), en el orden en que se prueban.
     aiNames: [
       ...new Set([
         ...llmProviders().map((p) => p.name),
-        ...(
-          await d
-            .select({ id: schema.botState.id })
-            .from(schema.botState)
-            .where(and(like(schema.botState.id, "ai:%"), gte(schema.botState.updatedAt, new Date(Date.now() - 7 * 86_400_000))))
-        ).map((r) => r.id.slice(3)),
+        ...aiState.filter((r) => r.id.startsWith("ai:")).map((r) => r.id.slice(3)),
         ...savedAi,
       ]),
     ],

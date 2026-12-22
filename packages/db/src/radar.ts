@@ -4,7 +4,7 @@ import {
   buildTaste,
   couponLooksDead,
   detectStore,
-  extractBins,
+  findBins,
   extractCoupons,
   channelHandle,
   chatBuzz,
@@ -28,7 +28,7 @@ import {
   type RawPost,
   type Taste,
 } from "@rastreador/core";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -866,15 +866,42 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
   return coupons.length;
 }
 
+/** Lo que se dijo antes en el mismo grupo (3 h, 15 mensajes): primero el mensaje al que responde, después del más cercano al más lejano. */
+async function talkBefore(db: Database, postId: number): Promise<string[]> {
+  const [p] = await db
+    .select({ channelId: schema.dealPosts.channelId, ext: schema.dealPosts.externalId, at: schema.dealPosts.postedAt, replyTo: schema.dealPosts.replyTo })
+    .from(schema.dealPosts)
+    .where(eq(schema.dealPosts.id, postId));
+  if (!p) return [];
+  const rows = await db
+    .select({ text: schema.dealPosts.text, ext: schema.dealPosts.externalId })
+    .from(schema.dealPosts)
+    .where(
+      and(
+        eq(schema.dealPosts.channelId, p.channelId),
+        lt(schema.dealPosts.externalId, p.ext),
+        or(
+          p.replyTo ? eq(schema.dealPosts.externalId, p.replyTo) : undefined,
+          and(gte(schema.dealPosts.externalId, p.ext - 15), gte(schema.dealPosts.postedAt, new Date(p.at.getTime() - 3 * 3_600_000))),
+        ),
+      ),
+    )
+    .orderBy(desc(schema.dealPosts.externalId));
+  return rows.sort((a, b) => Number(b.ext === p.replyTo) - Number(a.ext === p.replyTo)).map((r) => r.text);
+}
+
 /** Guarda los BIN del mensaje (uno por BIN y tienda; si se repite, se actualiza cuándo se vio y el beneficio). */
 export async function saveBins(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
-  const bins = extractBins(text);
+  // Casi ningún mensaje trae 6 dígitos sueltos: solo en ese caso se mira la conversación anterior.
+  if (!/(?<!\d)[2-6]\d{3}[\s.-]?\d{2}/.test(text)) return 0;
+  const bins = findBins(text, await talkBefore(db, postId));
   if (!bins.length) return 0;
-  const store = detectStore(text, links) ?? null;
+  const inText = detectStore(text, links);
   for (const b of bins) {
+    const store = inText ?? b.store ?? null;
     await db
       .insert(schema.dealBins)
-      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, postId, channelId })
+      .values({ bin: b.bin, bank: b.bank ?? null, store, storeKey: store ?? "", benefit: b.benefit ?? null, cardType: b.type ?? null, cardTier: b.tier ?? null, postId, channelId })
       .onConflictDoUpdate({
         target: [schema.dealBins.bin, schema.dealBins.storeKey],
         set: {
@@ -883,20 +910,24 @@ export async function saveBins(db: Database, postId: number, channelId: string, 
           channelId,
           bank: sql`coalesce(excluded.bank, ${schema.dealBins.bank})`,
           benefit: sql`coalesce(excluded.benefit, ${schema.dealBins.benefit})`,
+          // Manda lo que ya había: pudo corregirlo una persona.
+          cardType: sql`coalesce(${schema.dealBins.cardType}, excluded.card_type)`,
+          cardTier: sql`coalesce(${schema.dealBins.cardTier}, excluded.card_tier)`,
         },
       });
   }
   return bins.length;
 }
 
-/** La primera vez (tabla vacía): BIN de los mensajes ya guardados de los últimos 14 días. */
+/** La primera vez (tabla vacía): BIN de los mensajes ya guardados de los últimos 30 días. */
 export async function backfillBinsOnce(db: Database): Promise<number> {
   const [any] = await db.select({ id: schema.dealBins.id }).from(schema.dealBins).limit(1);
   if (any) return 0;
   const posts = await db
     .select({ id: schema.dealPosts.id, channelId: schema.dealPosts.channelId, text: schema.dealPosts.text, links: schema.dealPosts.links })
     .from(schema.dealPosts)
-    .where(and(gte(schema.dealPosts.postedAt, new Date(Date.now() - 14 * 86_400_000)), sql`${schema.dealPosts.text} ~ '[0-9]{4}[ .-]?[0-9]{2}'`));
+    .where(and(gte(schema.dealPosts.postedAt, new Date(Date.now() - 30 * 86_400_000)), sql`${schema.dealPosts.text} ~ '(^|[^0-9])[2-6][0-9]{3}[ .-]?[0-9]{2}($|[^0-9])'`))
+    .orderBy(schema.dealPosts.postedAt);
   let n = 0;
   for (const p of posts) n += await saveBins(db, p.id, p.channelId, p.text, p.links);
   return n;
