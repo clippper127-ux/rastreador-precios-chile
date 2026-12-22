@@ -16,7 +16,8 @@
     "./sites": "./src/sites.ts",
     "./ai-keys": "./src/ai-keys.ts",
     "./image-reader": "./src/image-reader.ts",
-    "./coupon-hunt": "./src/coupon-hunt.ts"
+    "./coupon-hunt": "./src/coupon-hunt.ts",
+    "./stock-check": "./src/stock-check.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

@@ -21,6 +21,7 @@ import type { Database } from "./client";
 import { createHunt, getHunt, HUNTS_PER_DAY, knownCodes, runWebHunt } from "./coupon-hunt";
 import { buyLinks, filtersOf, originalMessageUrl } from "./radar";
 import * as schema from "./schema";
+import { SOLD_OUT } from "./stock-check";
 import { takeRateLimit } from "./rate-limit";
 
 /*
@@ -165,7 +166,7 @@ export async function dealsReply(db: Database, userId: string, appUrl: string): 
   // Sin repetidas, sin lo que marcó con 👎 y con los filtros de hoy (lo que sigue no se filtra).
   const shown: DealId[] = [];
   const rows = found
-    .filter(({ post, match }) => match.vote !== -1 && (match.productIds.length > 0 || !blockedByFilters(post.text, filtersOf(profile)).blocked))
+    .filter(({ post, match }) => match.vote !== -1 && !post.flags.includes(SOLD_OUT) && (match.productIds.length > 0 || !blockedByFilters(post.text, filtersOf(profile)).blocked))
     .filter(({ post }) => {
       const id = dealId({ ...post, storeLinks: post.storeLinks as { url: string }[] });
       if (isRepeatDeal(id, shown)) return false;

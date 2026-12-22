@@ -31,6 +31,7 @@ import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, sql } from "drizzle
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
+import { checkDealStock, SOLD_OUT, stockLine, type DealStock } from "./stock-check";
 import { resolveLink } from "./telegram";
 import { takeRateLimit } from "./rate-limit";
 
@@ -344,6 +345,8 @@ export interface DealAlertInput {
   prices: number[];
   discountPct: number | null;
   originalUrl?: string;
+  /** Resultado de revisar el stock antes de avisar (HTML ya escapado). */
+  stockLine?: string;
   /** Página del Radar en la app. */
   radarUrl?: string;
 }
@@ -392,6 +395,7 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
     historyLine,
     [store && `🏬 ${esc(store)}`, o.channelTitle && `📣 ${esc(o.channelTitle)}`].filter(Boolean).join("  ·  "),
     suspiciousDiscount(o.text, o.prices, o.discountPct ?? 0) ? "⚠️ Descuento dudoso: el precio anterior parece inflado." : "",
+    o.stockLine ?? "",
     coupons.length ? `🎟️ Cupón: ${coupons.map((c) => `<code>${esc(c.code)}</code>`).join(", ")}` : "",
     why.length ? `<i>Por qué: ${esc([...new Set(why)].join(", "))}</i>` : "",
     "",
@@ -416,6 +420,10 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
 export interface NotifyOptions {
   /** Descarga la foto de un mensaje leído con la cuenta dedicada (photo = "tg"). */
   photoFor?: (chatId: number, messageId: number) => Promise<Buffer | undefined>;
+  /** Tiempo total para revisar stock en esta pasada; lo que no alcance se avisa "sin confirmar". */
+  stockBudgetMs?: number;
+  /** Para las pruebas. */
+  checkStock?: typeof checkDealStock;
 }
 
 /** Avisa las coincidencias pendientes (Telegram si está vinculado; si no, correo si está activo). */
@@ -430,6 +438,8 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     .limit(100);
 
   let sent = 0;
+  const stockUntil = Date.now() + (opts.stockBudgetMs ?? 60_000);
+  const stockSeen = new Map<number, DealStock>();
   const ctx = new Map<string, { recent: DealId[]; taste: Taste }>();
   for (const { match, post, channel, profile } of rows) {
     let c = ctx.get(match.userId);
@@ -455,6 +465,16 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       if (tasteScore(post.text, c.taste, !profile?.radarCatsInclude.length).score <= -3) continue;
       if (!(await takeRateLimit(db, `price-error:${match.userId}`, PRICE_ERRORS_PER_DAY, 86_400))) continue;
     }
+    // Último filtro (el único que consulta a la tienda): si ya se agotó, no se avisa.
+    let stock = stockSeen.get(post.id);
+    if (!stock) {
+      stock = Date.now() < stockUntil ? await (opts.checkStock ?? checkDealStock)(db, post).catch((): DealStock => ({ state: "unknown" })) : { state: "unknown" };
+      stockSeen.set(post.id, stock);
+    }
+    if (stock.state === "out") {
+      await db.update(schema.dealPosts).set({ flags: sql`array_append(array_remove(${schema.dealPosts.flags}, ${SOLD_OUT}), ${SOLD_OUT})` }).where(eq(schema.dealPosts.id, post.id));
+      continue;
+    }
     // Lo que sigue llega siempre; el resto lleva botones para aprender qué le sirve.
     const buttons = match.productIds.length
       ? undefined
@@ -475,6 +495,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       prices: post.prices,
       discountPct: post.discountPct,
       originalUrl: originalMessageUrl(channel, post.externalId),
+      stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0),
       radarUrl: `${appUrl.replace(/\/+$/, "")}/radar`,
     });
     try {

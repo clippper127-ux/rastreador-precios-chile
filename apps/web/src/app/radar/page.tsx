@@ -23,6 +23,7 @@ const FLAG_LABEL: Record<string, string> = {
   liquidacion: "Liquidación",
   envio_gratis: "Envío gratis",
   descuento: "Descuento",
+  agotada: "Agotada",
 };
 
 export default async function RadarPage() {

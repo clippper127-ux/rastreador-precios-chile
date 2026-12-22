@@ -12,6 +12,7 @@
     "radar:once": "tsx --use-system-ca src/radar-once.ts",
     "telegram:login": "tsx --use-system-ca src/telegram-login.ts",
     "radar:live": "tsx --use-system-ca src/radar-live.ts",
+    "stock:probe": "tsx --use-system-ca src/stock-probe.ts",
     "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts"
   },
   "dependencies": {

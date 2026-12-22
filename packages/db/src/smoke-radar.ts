@@ -65,7 +65,7 @@ try {
   const again = await ingestGroupMessage(db, chatId, { id: 2, postedAt: new Date(), text: msgs[1]!.text, links: [] });
   check("3. El mismo mensaje no se guarda dos veces", again === false);
 
-  const notified = await notifyDealMatches(db, "http://localhost:3000", fake);
+  const notified = await notifyDealMatches(db, "http://localhost:3000", fake, { checkStock: async () => ({ state: "unknown" }) });
   check("4. Avisos enviados por Telegram (uno por coincidencia)", notified === 4 && sent.length === 4, { avisos: notified });
   check("   El aviso trae canal, motivo y precio", !!sent[0]?.includes("Ofertas de prueba") && sent.some((t) => t.includes("$199.990")), "\n" + sent[0]);
   const again2 = await notifyDealMatches(db, "http://localhost:3000", fake);

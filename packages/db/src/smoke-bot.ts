@@ -188,6 +188,25 @@ try {
   await handleUpdate(db, cfg, same);
   await handleUpdate(db, cfg, same);
   check("Un mensaje repetido se atiende una vez", texts().length === 1);
+  // Stock: agotada no llega; con stock y más cara lo dice; sin confirmar llega con la nota.
+  {
+    const { checkDealStock, stockLine } = await import("./stock-check");
+    const post = (url: string) => ({ text: "Producto $10.000", previewTitle: null, links: [url], storeLinks: [{ url, storeName: "x" }] });
+    const page = (status: number, body = "") => (async (u: string) => (u.endsWith("robots.txt") ? new Response("", { status: 404 }) : new Response(body, { status }))) as never;
+    check("Sin link: no afirma nada", (await checkDealStock(db, { text: "Hola", previewTitle: null, links: [], storeLinks: [] })).state === "unknown");
+    const st = await checkDealStock(db, post("https://www.falabella.com/falabella-cl/product/123456/x"), page(403));
+    check("Falabella nunca se abre directo", st.state === "unknown" && st.host === "falabella.com");
+    check("Aviso con stock y precio distinto", stockLine({ state: "in", price: 15_000 }, 10_000, false).includes("15.000"));
+    check("Con cupón no compara precio", !stockLine({ state: "in", price: 15_000 }, 10_000, true).includes("Ojo"));
+    for (const [state, llega] of [["out", 0], ["in", 1], ["unknown", 1]] as const) {
+      const [p] = (await db.execute(sql`select id from deal_posts where channel_id = ${`g:${group}`} order by id desc limit 1`)) as unknown as { id: number }[];
+      await db.execute(sql`delete from deal_matches where user_id = ${userId}`);
+      await db.execute(sql`insert into deal_matches (user_id, post_id, reasons, hot) values (${userId}, ${p!.id}, ${sql`array['Prueba']`}, true)`);
+      calls = [];
+      await notifyDealMatches(db, cfg.appUrl, httpTransport({ appUrl: cfg.appUrl, telegramToken: token }), { checkStock: async () => ({ state }) });
+      check(`Stock ${state}: ${llega ? "llega" : "no llega"}`, texts().length === llega, texts());
+    }
+  }
   await say("/stop");
   check("/stop desvincula", (await say("/lista")).includes("vincula tu cuenta"));
 } finally {

@@ -12,6 +12,10 @@ on:
         description: Solo listar modelos y probar las claves (sin buscar)
         default: ""
 
+      stock:
+        description: Escribe "si" para medir la revisión de stock con ofertas recientes (sin cupones ni avisos)
+        default: ""
+
 permissions:
   contents: read
 
@@ -27,7 +31,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @rastreador/worker coupon:probe "$STORE"
+      - if: ${{ inputs.stock != '' }}
+        run: pnpm --filter @rastreador/worker stock:probe
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - if: ${{ inputs.stock == '' }}
+        run: pnpm --filter @rastreador/worker coupon:probe "$STORE"
         env:
           STORE: ${{ inputs.store }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}

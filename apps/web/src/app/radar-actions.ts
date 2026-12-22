@@ -85,7 +85,7 @@ export async function checkRadarNow(): Promise<RadarMsg> {
   const r = await pollPublicChannels(d);
   await scoreHotPosts(d);
   const cfg = deliveryConfig();
-  await notifyDealMatches(d, cfg.appUrl, httpTransport(cfg));
+  await notifyDealMatches(d, cfg.appUrl, httpTransport(cfg), { stockBudgetMs: 8_000 });
   revalidatePath("/radar");
   return { ok: r.newPosts ? `${r.newPosts} mensajes nuevos` : "Sin mensajes nuevos" };
 }

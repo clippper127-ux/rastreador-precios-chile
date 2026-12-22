@@ -66,7 +66,7 @@ export async function safeFetch(input: string, init: RequestInit = {}): Promise<
   throw new Error("Demasiadas redirecciones.");
 }
 
-async function robotsAllow(url: URL): Promise<boolean> {
+export async function robotsAllow(url: URL): Promise<boolean> {
   try {
     const res = await safeFetch(`${url.origin}/robots.txt`);
     if (!res.ok) return true; // sin robots.txt: se permite
@@ -76,7 +76,7 @@ async function robotsAllow(url: URL): Promise<boolean> {
   }
 }
 
-export type SiteProbe = { ok: true; snapshot: ProductSnapshot; name: string; host: string } | { ok: false; error: string };
+export type SiteProbe = { ok: true; snapshot: ProductSnapshot; name: string; host: string } | { ok: false; error: string; kind?: "blocked" | "not_found" | "robots" };
 
 /** Prueba un link de una tienda desconocida: ¿permite leerlo y publica nombre y precio? (1 o 2 requests). */
 export async function probeSite(rawUrl: string): Promise<SiteProbe> {
@@ -87,7 +87,7 @@ export async function probeSite(rawUrl: string): Promise<SiteProbe> {
   } catch (err) {
     return { ok: false, error: (err as Error).message.startsWith("Invalid") ? "Eso no parece un link válido." : (err as Error).message };
   }
-  if (!(await robotsAllow(url))) return { ok: false, error: "Ese sitio no permite que programas lean sus páginas (robots.txt). Puedes ingresar el precio a mano." };
+  if (!(await robotsAllow(url))) return { ok: false, kind: "robots", error: "Ese sitio no permite que programas lean sus páginas (robots.txt). Puedes ingresar el precio a mano." };
   const host = url.hostname.replace(/^www\./, "");
   const storeId = siteStoreId(host);
   try {
@@ -102,6 +102,7 @@ export async function probeSite(rawUrl: string): Promise<SiteProbe> {
     const kind = (err as { kind?: string }).kind;
     return {
       ok: false,
+      ...((kind === "blocked" || kind === "not_found") && { kind }),
       error:
         kind === "blocked"
           ? "Ese sitio bloquea a los programas que leen precios. Puedes ingresar el precio a mano."
