@@ -1,6 +1,6 @@
 import { dealCard, parseListingUrl, solotodoSearch, type SoloTodoOffer } from "@rastreador/core";
 import { createDb, schema } from "@rastreador/db";
-import { safeFetch } from "@rastreador/db/sites";
+import { robotsAllow, safeFetch } from "@rastreador/db/sites";
 import { checkDealStock } from "@rastreador/db/stock-check";
 import { desc, sql } from "drizzle-orm";
 import { env } from "./env";
@@ -22,6 +22,31 @@ const words = (s: string, n: number) =>
 
 try {
   const posts = await db.select().from(schema.dealPosts).where(sql`${schema.dealPosts.postedAt} > now() - interval '5 days'`).orderBy(desc(schema.dealPosts.postedAt)).limit(400);
+  // Sitios de ofertas y links cortos: ¿dejan leer la página y trae el link de la tienda o dice que venció?
+  const pages = new Map<string, number>();
+  const AGG = ["ofertasshark.cl", "ofertitas.cl", "knasta.cl", "meli.la"];
+  await Promise.all(
+    AGG.map(async (h) => {
+      const urls = [...new Set(posts.flatMap((p) => p.links).filter((l) => URL.canParse(l) && new URL(l).hostname.replace(/^www\./, "") === h))];
+      pages.set(`${h}: links distintos`, urls.length);
+      for (const u of urls.slice(0, 6)) {
+        const out = await (async () => {
+          if (!(await robotsAllow(new URL(u)))) return "robots.txt no lo permite";
+          const res = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(8_000), headers: { "user-agent": env.userAgent } });
+          const to = res.headers.get("location");
+          if (to) {
+            const t = new URL(to, u);
+            return `${res.status} → ${KNOWN.test(t.hostname) ? t.hostname : "otro"} /${t.pathname.split("/")[1]?.replace(/\d+/g, "9").slice(0, 12)} robots=${await robotsAllow(t)}`;
+          }
+          const html = await res.text();
+          const stores = [...new Set([...html.matchAll(/https?:(?:\\?\/){2}([\w.-]+)/g)].map((m) => m[1]!).filter((x) => KNOWN.test(x)))].slice(0, 4);
+          return `${res.status} ${html.length > 20_000 ? "larga" : "corta"} tiendas=[${stores}] ficha=${/"@type"\s*:\s*"Product"/.test(html)} disponibilidad=${(html.match(/schema\.org\\?\/(\w*Stock)/) ?? [])[1] ?? "-"} vencida=${/agotad|expirad|vencid|finalizad/i.test(html)} captcha=${/captcha/i.test(html)}`;
+        })().catch((e: Error) => `error ${e.name}`);
+        count(pages, `${h}: ${out}`);
+      }
+    }),
+  );
+  print("Páginas", pages);
   const kinds = new Map<string, number>();
   const results = new Map<string, number>();
   const search = new Map<string, number>();
