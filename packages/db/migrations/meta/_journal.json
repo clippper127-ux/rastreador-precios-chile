@@ -204,6 +204,13 @@
       "when": 1797990821380,
       "tag": "0028_ofertas_enviadas",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797993305916,
+      "tag": "0029_ofertas_vivas",
+      "breakpoints": true
     }
   ]
 }

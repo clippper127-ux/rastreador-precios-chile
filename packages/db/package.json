@@ -18,6 +18,7 @@
     "./image-reader": "./src/image-reader.ts",
     "./coupon-hunt": "./src/coupon-hunt.ts",
     "./falabella": "./src/falabella.ts",
+    "./live-deals": "./src/live-deals.ts",
     "./stock-check": "./src/stock-check.ts"
   },
   "scripts": {

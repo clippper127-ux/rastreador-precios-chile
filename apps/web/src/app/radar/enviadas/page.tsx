@@ -1,5 +1,5 @@
 import { formatCLP } from "@rastreador/core";
-import { ExternalLink, MessagesSquare, Search, Send, ShoppingCart } from "lucide-react";
+import { CircleCheck, CircleHelp, CircleX, ExternalLink, MessagesSquare, Search, Send, ShoppingCart, TrendingUp } from "lucide-react";
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
@@ -14,11 +14,18 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getSentDeals, SENT_VIEWS, type SentDeal, type SentView } from "@/lib/sent-deals";
 import { requireUser } from "@/lib/supabase/server";
+import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Ofertas enviadas" };
 
-const VIEW_LABEL: Record<SentView, string> = { todas: "Todas", sirven: "Me sirven", sigo: "De lo que sigo" };
+const VIEW_LABEL: Record<SentView, string> = { todas: "Todas", vivas: "Siguen vivas", sirven: "Me sirven", sigo: "De lo que sigo" };
+const EMPTY: Record<SentView, { title: string; description: string }> = {
+  todas: { title: "Todavía no hay ofertas aquí", description: "Cuando el bot te mande una oferta por Telegram, quedará guardada aquí." },
+  vivas: { title: "Ninguna confirmada por ahora", description: "Se revisan cada 4 horas. Muchas tiendas no dejan ver su precio: esas se quedan en “Todas”." },
+  sirven: { title: "Todavía no marcas ninguna", description: "Toca 👍 en una oferta, aquí o en Telegram, para guardarla en esta lista." },
+  sigo: { title: "Nada de lo que sigues por ahora", description: "Aparecen cuando un canal publica algo de tus Seguimientos." },
+};
 const TZ = "America/Santiago";
 const dayKey = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
 const time = (d: Date) => d.toLocaleTimeString("es-CL", { timeZone: TZ, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -60,7 +67,7 @@ export default async function EnviadasPage({ searchParams }: { searchParams: Pro
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Ofertas enviadas"
-        description="Todo lo que el bot te mandó por Telegram. Los precios son los del momento del aviso: pueden haber cambiado."
+        description="Todo lo que el bot te mandó por Telegram, con el precio del aviso. Donde se puede, abajo dice si hoy sigue igual."
       />
       <RadarTabs current="enviadas" />
 
@@ -96,14 +103,8 @@ export default async function EnviadasPage({ searchParams }: { searchParams: Pro
       {!deals.length ? (
         <EmptyState
           icon={Send}
-          title={query ? "Ninguna oferta con esa búsqueda" : view === "sirven" ? "Todavía no marcas ninguna" : "Todavía no hay ofertas aquí"}
-          description={
-            query
-              ? "Prueba con otra palabra o borra la búsqueda."
-              : view === "sirven"
-                ? "Toca 👍 en una oferta, aquí o en Telegram, para guardarla en esta lista."
-                : "Cuando el bot te mande una oferta por Telegram, quedará guardada aquí."
-          }
+          title={query ? "Ninguna oferta con esa búsqueda" : EMPTY[view].title}
+          description={query ? "Prueba con otra palabra o borra la búsqueda." : EMPTY[view].description}
         />
       ) : (
         days.map((day) => (
@@ -142,6 +143,52 @@ export default async function EnviadasPage({ searchParams }: { searchParams: Pro
   );
 }
 
+/** Búsqueda corta para el buscador de la app: con el título entero casi nada calza. */
+const searchHref = (title: string) => {
+  const words = title.replace(/^(gen[eé]ric[oa]|abc)\s+/i, "").split(/\s+/).slice(0, 7).join(" ");
+  return `/buscar?q=${encodeURIComponent(words)}`;
+};
+
+/** ¿Sigue viva? Siempre con ícono y texto (no solo color), y con la antigüedad del dato. */
+function LiveLine({ d }: { d: SentDeal }) {
+  const l = d.live;
+  if (!l || (d.soldOut && l.state !== "out")) {
+    if (d.soldOut) return null; // La insignia "Agotada" ya lo dice.
+    return (
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          <CircleHelp aria-hidden className="size-3.5 shrink-0" />
+          Sin confirmar si sigue
+        </span>
+        <Link href={searchHref(d.title)} prefetch={false} className="font-medium text-brand underline-offset-4 hover:underline">
+          Buscar precio hoy
+        </Link>
+      </p>
+    );
+  }
+  const when = timeAgo(l.at);
+  const price = l.price != null ? formatCLP(l.price) : undefined;
+  const cheaper = l.price != null && d.now != null && l.price < d.now;
+  const [Icon, tone, text] =
+    l.state === "out"
+      ? ([CircleX, "text-danger", l.via === "grupo" ? "En el grupo dijeron que se agotó" : "Ya no está disponible"] as const)
+      : l.state === "up"
+        ? ([TrendingUp, "text-caution", price ? `Subió a ${price}` : "Subió de precio"] as const)
+        : ([CircleCheck, "text-deal", cheaper ? `Bajó más: ${price}` : price ? `Sigue a ${price}` : "Sigue con stock"] as const);
+  return (
+    <p className={cn("flex items-start gap-1.5 text-xs font-medium", tone)}>
+      <Icon aria-hidden className="mt-px size-3.5 shrink-0" />
+      <span>
+        {text}
+        <span className="font-normal text-muted-foreground">
+          {" "}
+          · {l.via === "canal" ? `publicada de nuevo ${when}` : `revisado ${when}`}
+        </span>
+      </span>
+    </p>
+  );
+}
+
 function DealItem({ d }: { d: SentDeal }) {
   return (
     <li className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-soft">
@@ -173,6 +220,9 @@ function DealItem({ d }: { d: SentDeal }) {
             )}
           </p>
         )}
+        <div className="mt-2 empty:hidden">
+          <LiveLine d={d} />
+        </div>
       </div>
 
       {(d.soldOut || d.followed || d.coupons.length > 0) && (

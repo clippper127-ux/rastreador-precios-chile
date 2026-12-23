@@ -125,6 +125,7 @@ function isImageUrl(h: URL): boolean {
   return (
     /\.(jpe?g|png|gif|webp|avif|svg|mp4)$/i.test(h.pathname) ||
     /(^|\.)(cdn\d*|img\d*|images?\d*|static|assets)\b|vtexassets|cdn\.shopify|cloudfront|mlstatic/.test(host) ||
+    /^media\.(falabella|sodimac|tottus)\./.test(host) ||
     /\/(rs|resize):[a-z]+:\d+/i.test(h.pathname)
   );
 }

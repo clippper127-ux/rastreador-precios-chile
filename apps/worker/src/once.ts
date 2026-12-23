@@ -1,6 +1,7 @@
 import { createDb, schema } from "@rastreador/db";
 import { deliverPendingAlerts, httpTransport } from "@rastreador/db/alerts";
 import { falabellaPass } from "@rastreador/db/falabella";
+import { refreshSentDeals } from "@rastreador/db/live-deals";
 import { checkCollectionBudgets } from "@rastreador/db/collections";
 import { notifyDealMatches, pollPublicChannels } from "@rastreador/db/radar";
 import { soloTodoPass } from "@rastreador/db/solotodo";
@@ -66,6 +67,16 @@ async function main() {
     } catch (err) {
       console.warn("Radar no disponible:", (err as Error).message);
     }
+    // Radar → Enviadas: ¿siguen vivas las ofertas que se mandaron esta semana?
+    let live = { checked: 0, alive: 0, up: 0, out: 0, unknown: 0 };
+    try {
+      live = await refreshSentDeals(db, {
+        fetch: (u, init) =>
+          fetch(u, { ...init, headers: { "user-agent": env.userAgent, "accept-language": "es-CL,es;q=0.9", ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(15_000) }),
+      });
+    } catch (err) {
+      console.warn("Revisión de ofertas enviadas:", (err as Error).message);
+    }
     const listsNotified = await checkCollectionBudgets(db, env.appUrl, httpTransport(deliveryCfg));
     await db
       .update(schema.fetchRuns)
@@ -74,7 +85,7 @@ async function main() {
         listingsChecked: summary.checked,
         snapshotsInserted: summary.snapshots,
         errors: summary.errors,
-        summary: { ...summary, solotodo, falabella, bot, delivery, radar, listsNotified },
+        summary: { ...summary, solotodo, falabella, bot, delivery, radar, live, listsNotified },
       })
       .where(eq(schema.fetchRuns.id, run!.id));
 
@@ -87,6 +98,7 @@ async function main() {
     console.log(`  solotodo: ${solotodo.refreshed} actualizados, ${solotodo.resolved} enlazados, ${solotodo.history} puntos de historial, ${solotodo.changed} cambios, ${solotodo.errors} errores`);
     console.log(`  falabella (buscador): ${falabella.refreshed} actualizados, ${falabella.changed} cambios, ${falabella.missing} no encontrados, ${falabella.errors} errores`);
     console.log(`  alertas: ${delivery.sent} enviadas, ${delivery.failed} fallidas · bot: ${bot.processed} mensajes · radar: ${radar.channels} canales, ${radar.newPosts} mensajes nuevos, ${radar.notified} avisos`);
+    console.log(`  ofertas enviadas: ${live.checked} revisadas, ${live.alive} siguen, ${live.up} subieron, ${live.out} agotadas, ${live.unknown} sin confirmar`);
     for (const [store, s] of Object.entries(summary.byStore)) console.log(`  ${store}: ${s.ok} ok, ${s.errors} errores`);
     await ping(summary.errors > 0 && summary.checked === 0 ? "fail" : "success", JSON.stringify(summary));
   } catch (err) {

@@ -427,6 +427,17 @@ export const dealPosts = pgTable(
     previewTitle: text("preview_title"),
     /** Cuándo la IA leyó la foto (ofertas publicadas como imagen). null = sin leer. */
     imageReadAt: ts("image_read_at"),
+    /** ¿Sigue viva? Solo para ofertas enviadas (live-deals.ts): in (mismo precio o menos) · up (subió) · out (agotada). */
+    liveState: text("live_state").$type<"in" | "up" | "out">(),
+    livePrice: integer("live_price"),
+    /** De dónde salió: canal (publicada de nuevo), grupo (respondieron), tienda o solotodo. */
+    liveVia: text("live_via").$type<"canal" | "grupo" | "tienda" | "solotodo">(),
+    /** Link directo a la tienda, si se encontró. */
+    liveUrl: text("live_url"),
+    /** De cuándo es ese dato. */
+    liveAt: ts("live_at"),
+    /** Última vez que se intentó (aunque no se haya podido confirmar nada). */
+    liveTriedAt: ts("live_tried_at"),
     createdAt: createdAt(),
   },
   (t) => [
