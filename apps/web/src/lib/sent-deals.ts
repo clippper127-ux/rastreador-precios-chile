@@ -1,9 +1,9 @@
 import "server-only";
-import { dealCard, detectStore, extractCoupons } from "@rastreador/core";
+import { dealCard, detectStore, extractCoupons, pickToTeach } from "@rastreador/core";
 import { schema } from "@rastreador/db";
-import { buyLinks, originalMessageUrl } from "@rastreador/db/radar";
+import { buyLinks, originalMessageUrl, tasteOf } from "@rastreador/db/radar";
 import { SOLD_OUT } from "@rastreador/db/stock-check";
-import { and, desc, eq, ilike, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./db";
 
 export const SENT_VIEWS = ["todas", "vivas", "sirven", "sigo"] as const;
@@ -109,4 +109,40 @@ export async function getSentDeals(userId: string, opts: { view?: SentView; q?: 
     };
   });
   return { deals, counts: counts ?? { todas: 0, vivas: 0, sirven: 0, sigo: 0 }, next: rows.length > PAGE ? deals.at(-1)!.sentAt : undefined };
+}
+
+/** Una oferta para votar rápido: solo lo que hace falta para decidir. */
+export interface TeachDeal {
+  id: number;
+  title: string;
+  now?: number;
+  before?: number;
+  pct?: number;
+  store?: string;
+}
+
+/** Hasta 20 ofertas enviadas y sin voto, elegidas para aprender lo más posible (ver `pickToTeach`). */
+export async function getTeachDeck(userId: string): Promise<TeachDeal[]> {
+  const m = schema.dealMatches;
+  const p = schema.dealPosts;
+  const [rows, taste, profile] = await Promise.all([
+    db()
+      .select({ id: p.id, text: p.text, previewTitle: p.previewTitle, links: p.links, storeLinks: p.storeLinks, discountPct: p.discountPct })
+      .from(m)
+      .innerJoin(p, eq(p.id, m.postId))
+      .where(and(eq(m.userId, userId), isNotNull(m.sentAt), isNull(m.vote)))
+      .orderBy(desc(m.sentAt))
+      .limit(200),
+    tasteOf(db(), userId, []),
+    db().query.profiles.findFirst({ where: eq(schema.profiles.id, userId), columns: { radarCatsExclude: true } }),
+  ]);
+  const deals = rows.flatMap((r) => {
+    const stores = r.storeLinks as { url: string; storeName: string }[];
+    const store = stores[0]?.storeName ?? detectStore(r.text, r.links) ?? undefined;
+    const card = dealCard({ text: r.text, previewTitle: r.previewTitle, links: [...stores.map((l) => l.url), ...r.links], store });
+    // Sin nombre o sin precio es conversación: votar eso no enseña nada.
+    if (!card.title || (card.now == null && r.discountPct == null)) return [];
+    return [{ text: r.text, deal: { id: r.id, title: card.title, now: card.now, before: card.before, pct: card.pct ?? (card.now ? undefined : (r.discountPct ?? undefined)), store } }];
+  });
+  return pickToTeach(deals, taste, { skipCats: profile?.radarCatsExclude }).map((d) => d.deal);
 }

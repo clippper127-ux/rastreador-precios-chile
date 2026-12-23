@@ -1,5 +1,5 @@
 import { formatCLP } from "@rastreador/core";
-import { CircleCheck, CircleHelp, CircleX, ExternalLink, MessagesSquare, Search, Send, ShoppingCart, TrendingUp } from "lucide-react";
+import { CircleCheck, CircleHelp, CircleX, ExternalLink, MessagesSquare, Search, Send, ShoppingCart, ThumbsUp, TrendingUp } from "lucide-react";
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
@@ -70,6 +70,21 @@ export default async function EnviadasPage({ searchParams }: { searchParams: Pro
         description="Todo lo que el bot te mandó por Telegram, con el precio del aviso. Donde se puede, abajo dice si hoy sigue igual."
       />
       <RadarTabs current="enviadas" />
+
+      {counts.todas > 0 && !before && !query && (
+        <aside className="flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-soft sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-medium">Enséñale al bot qué te sirve</h2>
+            <p className="mt-0.5 text-sm text-muted-foreground">Vota hasta 20 ofertas en un minuto y te llegará menos de lo que no te interesa.</p>
+          </div>
+          <Button asChild variant="brand" className="self-start sm:self-auto">
+            <Link href="/radar/enviadas/votar" prefetch={false}>
+              <ThumbsUp aria-hidden />
+              Empezar a votar
+            </Link>
+          </Button>
+        </aside>
+      )}
 
       <Form action="/radar/enviadas" className="flex gap-2" role="search">
         {view !== "todas" && <input type="hidden" name="ver" value={view} />}

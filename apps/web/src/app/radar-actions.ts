@@ -1,9 +1,9 @@
 "use server";
 
-import { DEAL_CATEGORY_IDS } from "@rastreador/core";
+import { DEAL_CATEGORIES, DEAL_CATEGORY_IDS, tasteSummary } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { notifyDealMatches, pollPublicChannels, scoreHotPosts, subscribeChannel } from "@rastreador/db/radar";
+import { notifyDealMatches, pollPublicChannels, scoreHotPosts, subscribeChannel, tasteOf } from "@rastreador/db/radar";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -37,6 +37,32 @@ export async function voteDeal(postId: number, vote: 1 | -1 | null): Promise<voi
     .set({ vote })
     .where(and(eq(schema.dealMatches.userId, uid), eq(schema.dealMatches.postId, postId)));
   revalidatePath("/radar/enviadas");
+}
+
+/** Voto de la pantalla rápida: no vuelve a cargar la página en cada uno (eso lo hace `finishTeaching`). */
+export async function teachVote(postId: number, vote: 1 | -1 | null): Promise<void> {
+  const uid = await userId();
+  if (!Number.isSafeInteger(postId) || !(vote === null || vote === 1 || vote === -1)) return;
+  await db()
+    .update(schema.dealMatches)
+    .set({ vote })
+    .where(and(eq(schema.dealMatches.userId, uid), eq(schema.dealMatches.postId, postId)));
+}
+
+export interface Learned {
+  label: string;
+  up: number;
+  down: number;
+  state: "more" | "less" | "learning";
+}
+
+/** Al terminar: qué aprendió el bot con todos los votos, y Enviadas queda al día. */
+export async function finishTeaching(): Promise<Learned[]> {
+  const uid = await userId();
+  const learned = tasteSummary(await tasteOf(db(), uid, []));
+  revalidatePath("/radar/enviadas");
+  revalidatePath("/radar/enviadas/votar");
+  return learned.map(({ cat, ...n }) => ({ label: DEAL_CATEGORIES[cat].label, ...n }));
 }
 
 export async function toggleSource(channelId: string, enabled: boolean): Promise<void> {

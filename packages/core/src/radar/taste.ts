@@ -107,3 +107,67 @@ export function muteWords(text: string, max = 2): string[] {
     .filter((w, i, all) => w.length >= 4 && !/\d/.test(w) && !STOP.has(w) && !CHAT_STOP.has(w) && all.indexOf(w) === i)
     .slice(0, max);
 }
+
+export interface CategoryTaste {
+  cat: DealCategory;
+  up: number;
+  down: number;
+  /** Con 2 votos de diferencia ya cambia lo que se avisa (ver `tasteScore`); antes, todavía aprende. */
+  state: "more" | "less" | "learning";
+}
+
+/** Qué se aprendió de los votos, por categoría: primero lo que ya cambia los avisos. */
+export function tasteSummary(taste: Taste): CategoryTaste[] {
+  const by = new Map<DealCategory, { up: number; down: number }>();
+  for (const v of taste.votes)
+    for (const c of v.cats) {
+      const n = by.get(c) ?? { up: 0, down: 0 };
+      if (v.vote > 0) n.up++;
+      else n.down++;
+      by.set(c, n);
+    }
+  return [...by]
+    .map(([cat, n]): CategoryTaste => ({ cat, ...n, state: n.up - n.down >= 2 ? "more" : n.down - n.up >= 2 ? "less" : "learning" }))
+    .sort((a, b) => Number(a.state === "learning") - Number(b.state === "learning") || b.up + b.down - (a.up + a.down));
+}
+
+/**
+ * Qué ofertas conviene votar para aprender más con pocos votos: hasta 3 de cada categoría que aún no está clara
+ * (con una sola no se alcanza la diferencia de 2), partiendo por las que más llegan, y sin productos parecidos.
+ * Quedan intercaladas para que no salgan seguidas. Lo que no tiene categoría o ya está claro solo rellena.
+ */
+export function pickToTeach<T extends { text: string }>(items: T[], taste: Taste, opts: { count?: number; skipCats?: string[] } = {}): T[] {
+  const count = opts.count ?? 20;
+  const clear = new Set(tasteSummary(taste).filter((c) => c.state !== "learning").map((c) => c.cat));
+  const groups = new Map<DealCategory, { item: T; words: Set<string> }[]>();
+  const rest: { item: T; words: Set<string> }[] = [];
+  for (const item of items) {
+    const cats = dealCategories(item.text);
+    if (cats.some((c) => opts.skipCats?.includes(c))) continue;
+    const entry = { item, words: productWords(item.text) };
+    const cat = cats.find((c) => !clear.has(c));
+    if (cat) groups.set(cat, [...(groups.get(cat) ?? []), entry]);
+    else rest.push(entry);
+  }
+  const picked: Set<string>[] = [];
+  const take = (from: { item: T; words: Set<string> }[], max: number): T[] => {
+    const out: T[] = [];
+    for (const e of from) {
+      if (out.length >= max) break;
+      if (picked.some((w) => similarity(w, e.words) >= 0.5)) continue;
+      picked.push(e.words);
+      out.push(e.item);
+    }
+    return out;
+  };
+  let left = count;
+  const columns: T[][] = [];
+  for (const [, list] of [...groups].sort((a, b) => b[1].length - a[1].length)) {
+    if (left <= 0) break;
+    const some = take(list, Math.min(3, left));
+    left -= some.length;
+    columns.push(some);
+  }
+  const mixed = [0, 1, 2].flatMap((i) => columns.flatMap((c) => c.slice(i, i + 1)));
+  return [...mixed, ...take(rest, left)];
+}
