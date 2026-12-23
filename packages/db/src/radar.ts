@@ -37,7 +37,7 @@ import {
   type RawPost,
   type Taste,
 } from "@rastreador/core";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -605,9 +605,19 @@ export async function radarWanted(db: Database): Promise<boolean> {
   return !!row;
 }
 
-/** Estado de un grupo leído por la cuenta dedicada (id "u:<chat_id>"); `undefined` si es la primera vez. */
-export async function readerChatState(db: Database, chatId: number) {
-  return db.query.dealChannels.findFirst({ where: eq(schema.dealChannels.id, `u:${chatId}`) });
+/** Estado de un grupo leído por la cuenta dedicada: hasta qué mensaje se leyó. */
+export interface ReaderChatState {
+  lastPostId: number;
+}
+
+/**
+ * Estado de TODOS los grupos que lee la cuenta dedicada, por id de chat, en una sola consulta corta (antes era una
+ * por grupo en cada pasada). Un grupo que no está es nuevo.
+ */
+export async function readerChatStates(db: Database): Promise<Map<number, ReaderChatState>> {
+  const c = schema.dealChannels;
+  const rows = await db.select({ chatId: c.chatId, lastPostId: c.lastPostId }).from(c).where(like(c.id, "u:%"));
+  return new Map(rows.filter((r) => r.chatId != null).map((r) => [r.chatId!, { lastPostId: r.lastPostId }]));
 }
 
 /**
@@ -619,11 +629,10 @@ export async function ingestReaderChat(
   db: Database,
   chat: { chatId: number; title: string; handle?: string; broadcast?: boolean },
   posts: RawPost[],
-  /** Estado del grupo si quien llama ya lo leyó (evita bajarlo dos veces en cada pasada). */
-  known?: Awaited<ReturnType<typeof readerChatState>>,
+  /** Estado del grupo (readerChatStates); `undefined` si es la primera vez que aparece. */
+  existing: ReaderChatState | undefined,
 ): Promise<number> {
   const id = `u:${chat.chatId}`;
-  const existing = known ?? (await readerChatState(db, chat.chatId));
   if (!existing) {
     await db
       .insert(schema.dealChannels)

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
-import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, readerChatState, scoreHotPosts } from "@rastreador/db/radar";
+import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, readerChatStates, scoreHotPosts } from "@rastreador/db/radar";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -118,9 +118,15 @@ async function main() {
       setTimeout(poll, POLL_MS);
       return;
     }
-    for (const { info, entity } of chats.values()) {
+    // Una sola consulta por vuelta para todos los grupos; si falla (sin conexión), se reintenta en la siguiente.
+    const states = await readerChatStates(db).catch((err: Error) => {
+      log("No se pudo leer el estado de los grupos:", err.message.slice(0, 200));
+      return undefined;
+    });
+    let fresh = 0;
+    for (const { info, entity } of states ? chats.values() : []) {
       try {
-        const state = await readerChatState(db, info.chatId);
+        const state = states!.get(info.chatId);
         if (!state) continue; // grupo nuevo: lo agrega la relectura (punto de partida sin avisos)
         const msgs = (await client.getMessages(entity, { minId: state.lastPostId, limit: 50 })).filter(
           (m): m is Api.Message => m instanceof Api.Message,
@@ -129,13 +135,14 @@ async function main() {
         received += msgs.length;
         for (const m of msgs) if (m.mentioned) await alertVerification(db, env.telegramToken, info, m);
         if (process.env.RADAR_DEBUG) log(`${msgs.length} mensajes en ${info.title.slice(0, 30)}`);
-        await ingestReaderChat(db, info, toRawPosts(msgs));
-        scheduleNotify();
+        fresh += await ingestReaderChat(db, info, toRawPosts(msgs), state);
       } catch (err) {
         log(`Error leyendo ${info.title.slice(0, 30)}:`, (err as Error).message.slice(0, 200));
       }
       await new Promise((r) => setTimeout(r, 300));
     }
+    // Se puntúa una vez por vuelta y solo si llegó algo (cada cálculo baja la conversación reciente de Supabase).
+    if (fresh) scheduleNotify();
     setTimeout(poll, POLL_MS);
   };
   void poll();

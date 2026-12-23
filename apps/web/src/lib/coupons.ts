@@ -37,9 +37,29 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
 
   const since = new Date(Date.now() - (opts.days ?? 14) * 86_400_000);
   const base = and(inArray(schema.dealCoupons.channelId, channelIds), gte(schema.dealCoupons.lastSeenAt, since));
-  const all = d.select({ store: schema.dealCoupons.store }).from(schema.dealCoupons).where(base);
+  // El conteo por tienda lo hace la base, y de cada cupón baja solo lo que se muestra (tráfico gratis de Supabase).
+  const k = schema.dealCoupons;
+  const all = d
+    .select({ store: k.store, count: sql<number>`count(*)::int` })
+    .from(k)
+    .where(base)
+    .groupBy(k.store);
   const found = d
-    .select({ c: schema.dealCoupons, ch: { title: schema.dealChannels.title, handle: schema.dealChannels.handle }, post: { externalId: schema.dealPosts.externalId } })
+    .select({
+      c: {
+        id: k.id,
+        code: k.code,
+        store: k.store,
+        benefit: k.benefit,
+        minPurchase: k.minPurchase,
+        firstSeenAt: k.firstSeenAt,
+        lastSeenAt: k.lastSeenAt,
+        expiredAt: k.expiredAt,
+        expiredReason: k.expiredReason,
+      },
+      ch: { title: schema.dealChannels.title, handle: schema.dealChannels.handle },
+      post: { externalId: schema.dealPosts.externalId },
+    })
     .from(schema.dealCoupons)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealCoupons.channelId))
     .leftJoin(schema.dealPosts, eq(schema.dealPosts.id, schema.dealCoupons.postId))
@@ -61,7 +81,7 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
 
   const [rows, allRows] = await Promise.all([found, all]);
   const counts = new Map<string, number>();
-  for (const r of allRows) counts.set(r.store ?? NO_STORE, (counts.get(r.store ?? NO_STORE) ?? 0) + 1);
+  for (const r of allRows) counts.set(r.store ?? NO_STORE, (counts.get(r.store ?? NO_STORE) ?? 0) + r.count);
 
   return {
     coupons: rows.map(
