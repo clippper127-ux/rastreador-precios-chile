@@ -19,6 +19,15 @@ describe("analyzeDealText", () => {
 });
 
 describe("dealCard", () => {
+  it("oferta leída de una foto: el nombre es el producto, no la marca '📷 Leído de la imagen' (caso real)", () => {
+    const text = "https://meli.la/2CYeUZs\n\n📷 Leído de la imagen:\nZapatilla Hombre Brooklyn Ls Negro/café Vans\nTienda: Mercado Libre\n$64.990 -> $25.990 (60%)";
+    expect(dealCard({ text })).toMatchObject({ title: "Zapatilla Hombre Brooklyn Ls Negro/café Vans", now: 25990, before: 64990 });
+  });
+
+  it("quita también la etiqueta SRank del canal", () => {
+    expect(dealCard({ text: "🔥 SRank 💥 Construmart Rehau Tapacanto Pvc Nogal 22 X 0,40 Mm\n$2.540 -> $250 (90%)" }).title).toMatch(/^Construmart Rehau/);
+  });
+
   it("formato de bot con ranking, tienda y cadena de precios", () => {
     const c = dealCard({
       text: "✅ CRank 💥 Mercado Libre Genérica Organizador De Cubiertos Extensible. 🔎 | 🦈 \nVendedor Disparo\n\n$16.490 -> $15.195 -> $6.440 (60.95%)  \nPRODUCTO (1)\n\nPrecio histórico 📉\n26/11/2026 $15.195",

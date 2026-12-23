@@ -201,13 +201,16 @@ function DealItem({ d }: { d: SentDeal }) {
             </Button>
           )}
           {d.trackUrl && <TrackLinkButton url={d.trackUrl} />}
+        </span>
+        {/* En celular ocupa la fila completa: mensaje a la izquierda, votos a la derecha. */}
+        <span className="flex grow items-center justify-between gap-3 sm:grow-0">
           {d.messageUrl && (
             <a href={d.messageUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
               Mensaje <ExternalLink aria-hidden className="size-3" />
             </a>
           )}
+          <DealVote postId={d.id} vote={d.vote} title={d.title} />
         </span>
-        <DealVote postId={d.id} vote={d.vote} title={d.title} />
       </footer>
     </li>
   );

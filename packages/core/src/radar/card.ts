@@ -52,12 +52,12 @@ export function historyStart(text: string): number {
 
 const URL_RE = /https?:\/\/\S+/gi;
 // Líneas que no son el nombre del producto (formato de los bots de ofertas).
-const JUNK = /^(vendedor|producto|precio|historial|ver producto|vis[ií]tanos|oferta|link|comprar|cup[oó]n|c[oó]digo|env[ií]o|stock|disponible|aprovecha|corre|r[aá]pido)\b/i;
+const JUNK = /^(le[ií]do de la imagen|vendedor|producto|precio|historial|ver producto|vis[ií]tanos|oferta|link|comprar|cup[oó]n|c[oó]digo|env[ií]o|stock|disponible|aprovecha|corre|r[aá]pido)\b/i;
 
 function cleanLine(line: string, store?: string): string {
   let s = line
     .replace(URL_RE, " ")
-    .replace(/\b[A-D]\s?Rank\b/gi, " ")
+    .replace(/\b[A-DS]\s?Rank\b/gi, " ")
     .replace(/#[\wÁÉÍÓÚáéíóúñÑ]+/g, " ")
     .replace(/\b(dscto|dcto|desc|descuento)\.?\s*\d{1,2}(?:[.,]\d+)?\s?%/gi, " ")
     .replace(/\(?\d{1,2}(?:[.,]\d+)?\s?%\)?\s*(off|dcto|real)?/gi, " ")
