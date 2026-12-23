@@ -90,7 +90,8 @@ export async function getSentDeals(userId: string, opts: { view?: SentView; q?: 
       now: card.now,
       before: card.before,
       pct: card.pct ?? (card.now ? undefined : (p.discountPct ?? undefined)),
-      store,
+      // El botón nombra el sitio que se abre: lo de Sodimac y Tottus se encuentra en Falabella.
+      store: p.liveUrl && /^https:\/\/(www\.)?falabella\.com\//.test(p.liveUrl) ? "Falabella" : store,
       // Mejor el link directo que se encontró en la tienda que el del canal (suele pasar por una página intermedia).
       buyUrl: p.liveUrl ?? stores[0]?.url ?? buyLinks(p.links, [])[0],
       trackUrl: p.liveUrl ?? stores[0]?.url,
