@@ -499,7 +499,10 @@ export const dealMatches = pgTable(
     hot: boolean("hot").notNull().default(false),
     /** 👍 (1) o 👎 (-1) en el aviso de Telegram; enseña qué ofertas mandar. */
     vote: smallint("vote"),
+    /** Cuándo se procesó el aviso. También lo tienen las que NO se mandaron (repetidas, agotadas, en pausa). */
     notifiedAt: ts("notified_at"),
+    /** Cuándo salió de verdad por Telegram o correo (página Radar → Enviadas). */
+    sentAt: ts("sent_at"),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.postId] }), index("deal_matches_user_idx").on(t.userId, t.createdAt.desc())],

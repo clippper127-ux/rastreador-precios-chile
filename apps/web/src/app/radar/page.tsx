@@ -5,6 +5,7 @@ import Link from "next/link";
 import { removeSource, toggleSource } from "@/app/radar-actions";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { RadarTabs } from "@/components/radar-tabs";
 import { AddChannelForm, CheckNowButton, RadarPrefsForm } from "@/components/radar-forms";
 import { TrackLinkButton } from "@/components/track-link-button";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,7 @@ export default async function RadarPage() {
         description="Lee canales y grupos de Telegram y te avisa cuando aparece algo que te interesa."
         actions={r.sources.length ? <CheckNowButton /> : undefined}
       />
+      <RadarTabs current="radar" />
 
       {r.radarPaused && (
         <p role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-caution/40 bg-caution-soft p-3 text-sm">

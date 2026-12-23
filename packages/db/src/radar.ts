@@ -521,7 +521,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       discountPct: post.discountPct,
       originalUrl: originalMessageUrl(channel, post.externalId),
       stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0, post.postedAt),
-      radarUrl: `${appUrl.replace(/\/+$/, "")}/radar`,
+      radarUrl: `${appUrl.replace(/\/+$/, "")}/radar/enviadas`,
     });
     try {
       if (profile?.telegramChatId) {
@@ -537,10 +537,17 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
         } else await transport.telegram(profile.telegramChatId, plain);
       } else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${match.userId}`);
-        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
-      }
+        if (!u?.email) continue;
+        await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
+      } else continue; // Sin Telegram ni correo: no hay a dónde mandarla.
       sent++;
       c.recent.push(id);
+      // Queda en Radar → Enviadas. Si esto falla, el aviso ya salió: no se reintenta (llegaría dos veces).
+      await db
+        .update(schema.dealMatches)
+        .set({ sentAt: new Date() })
+        .where(and(eq(schema.dealMatches.userId, match.userId), eq(schema.dealMatches.postId, match.postId)))
+        .catch(() => {});
     } catch {
       // Se libera para reintentar en la próxima pasada (hasta que pasen 2 días).
       await db

@@ -28,6 +28,17 @@ export async function addChannel(_prev: RadarMsg, form: FormData): Promise<Radar
   return "error" in r ? r : { ok: `Agregado: ${r.title}` };
 }
 
+/** 👍 (1) / 👎 (-1) / quitar (null) de una oferta que el bot le mandó. Enseña qué mandar, igual que en Telegram. */
+export async function voteDeal(postId: number, vote: 1 | -1 | null): Promise<void> {
+  const uid = await userId();
+  if (!Number.isSafeInteger(postId) || !(vote === null || vote === 1 || vote === -1)) return;
+  await db()
+    .update(schema.dealMatches)
+    .set({ vote })
+    .where(and(eq(schema.dealMatches.userId, uid), eq(schema.dealMatches.postId, postId)));
+  revalidatePath("/radar/enviadas");
+}
+
 export async function toggleSource(channelId: string, enabled: boolean): Promise<void> {
   const uid = await userId();
   await db()
