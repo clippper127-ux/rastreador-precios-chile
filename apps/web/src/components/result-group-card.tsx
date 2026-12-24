@@ -103,7 +103,7 @@ export function ResultGroupCard({ group, storeNames, query, seen }: { group: Res
   // Con el mejor precio que se puede pagar hoy (con tarjeta, si es más bajo).
   const best = Math.min(group.bestNoCard ?? Infinity, group.bestWithCard ?? Infinity);
   const verdict = seenVerdict(Number.isFinite(best) ? best : undefined, seen);
-  const live = seen?.live && seen.live.price < best * 0.99 && seen.live.price >= best * 0.25 ? seen.live : undefined;
+  const live = seen?.live && seen.live.price < best * 0.99 && seen.live.price >= best * 0.4 ? seen.live : undefined;
   const showCard = group.bestWithCard != null && group.bestNoCard != null && group.bestWithCard < group.bestNoCard;
 
   return (

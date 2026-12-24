@@ -14,6 +14,9 @@ const NOISE = new Set(
 /** Cambian el producto: tienen que estar en los dos o en ninguno. */
 const EXACT = "pro max plus mini ultra lite fe se neo slim kit repuesto funda carcasa estuche cargador cable soporte filtro correa control papel bolsa tapa mujer hombre nino bebe".split(" ");
 
+const COLOR_SET = new Set(COLORS.split(" "));
+const colorsOf = (title: string) => [...new Set(tokenize(title).filter((t) => COLOR_SET.has(t)))].sort().join(" ");
+
 export function sameOffer(a: { title: string; brand?: string | null }, b: { title: string; brand?: string | null }): boolean {
   if (isRefurbished(a.title) !== isRefurbished(b.title)) return false;
   const tokens = (x: { title: string; brand?: string | null }) => new Set(tokenize(`${x.title} ${x.brand ?? ""}`).filter((t) => !NOISE.has(t)));
@@ -30,6 +33,9 @@ export function sameOffer(a: { title: string; brand?: string | null }, b: { titl
   }
   const numbers = (s: Set<string>) => pick(s, (t) => /\d/.test(t)).join(" ");
   if (numbers(ta) !== numbers(tb)) return false;
+  // El color no cambia el producto si hay un modelo ("Duramo RC2 azul"); sin modelo puede ser parte del nombre ("Cloud Pink").
+  const hasModel = [...ta].some((t) => /\d/.test(t) && !isMeasureToken(t));
+  if (!hasModel && colorsOf(a.title) !== colorsOf(b.title)) return false;
   const common = [...ta].filter((t) => tb.has(t)).length;
   const small = Math.min(ta.size, tb.size);
   return small >= 3 && common / small >= 0.85 && common / Math.max(ta.size, tb.size) >= 0.6;
@@ -53,9 +59,12 @@ const clp = (n: number) => `$${n.toLocaleString("es-CL")}`;
 const dm = (d: Date) => `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 
 /** Qué decir en el buscador: precio de hoy contra el mejor que publicaron los canales. */
-export function seenVerdict(now: number | undefined, h: Pick<OwnHistory, "min" | "minAt"> | undefined): SeenVerdict | undefined {
-  // Menos de un cuarto del precio de hoy: fue un error de precio u otro formato, no una referencia.
-  if (!now || !h || h.min < now * 0.25) return undefined;
+export function seenVerdict(now: number | undefined, h: Pick<OwnHistory, "min" | "minAt" | "days"> | undefined): SeenVerdict | undefined {
+  if (!now || !h) return undefined;
+  // Muy por debajo de hoy: error de precio u otro formato, salvo que se haya visto varios días.
+  if (h.min < now * (h.days >= 4 ? 0.25 : 0.4)) return undefined;
+  // Muy por encima de hoy: "Charge 6" a menos de la mitad de lo normal suele ser una copia u otro producto. No se felicita.
+  if (now < h.min * 0.6) return undefined;
   const when = `${clp(h.min)} el ${dm(h.minAt)}`;
   if (now < h.min * 0.99) return { tone: "deal", text: `Más barato que en tus canales: lo mejor fue ${when}` };
   if (now <= h.min * 1.01) return { tone: "deal", text: `Igual a su mejor precio en tus canales (${dm(h.minAt)})` };
