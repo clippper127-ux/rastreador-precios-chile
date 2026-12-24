@@ -218,6 +218,13 @@
       "when": 1798074962202,
       "tag": "0030_historial_y_pedidos",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798154500003,
+      "tag": "0031_compras_y_consumo",
+      "breakpoints": true
     }
   ]
 }
