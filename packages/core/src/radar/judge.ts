@@ -66,7 +66,8 @@ const key = (s: string) => foldText(s).replace(/\.(cl|com)$/, "").replace(/[^a-z
 export function couponFor(product: { title: string; price?: number | null; store: string }, coupons: StoreCoupon[]): StoreCoupon | undefined {
   const cats = dealCategories(product.title);
   return coupons.find((c) => {
-    if (key(c.store) !== key(product.store)) return false;
+    // Sin saber qué da (o si es de otra tienda) no se sugiere.
+    if (!c.benefit || key(c.store) !== key(product.store)) return false;
     if (c.minPurchase && product.price && c.minPurchase > product.price) return false;
     const wants = dealCategories(c.benefit ?? "");
     return !wants.length || wants.some((x) => cats.includes(x));

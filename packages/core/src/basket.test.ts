@@ -34,6 +34,15 @@ describe("lista de compras", () => {
     });
     expect(picks).toEqual({ a: { title: "Leche Descremada 1 L", price: 1090, url: expect.any(String) } });
   });
+  it("«arroz» no es galletas de arroz; la marca adelante no molesta", () => {
+    const picks = pickBasket("arroz", { a: [r("Galletitas de arroz 100 g", 800)], b: [r("Cuisine & Co - Arroz Grado 1 1 kg", 1500), r("Tucapel Arroz 1 kg", 1600, { brand: "Tucapel" })] });
+    expect(Object.keys(picks)).toEqual(["b"]);
+    expect(picks.b!.price).toBe(1500);
+  });
+  it("si nadie lo tiene en ese tamaño, el más parecido y lo dice", () => {
+    const picks = pickBasket("detergente ariel 3 litros", { a: [r("Detergente Líquido Ariel 2,8 L", 9990), r("Detergente Líquido Ariel 400 ml", 1990)], b: [r("Detergente Omo 3 L", 7990)] });
+    expect(picks).toEqual({ a: expect.objectContaining({ price: 9990, otherSize: "2,8 L" }) });
+  });
   it("mejor tienda y cuánto se ahorra repartiendo", () => {
     const p = (price: number) => ({ title: "x", price, url: "https://x.cl" });
     const s = summarizeBasket(

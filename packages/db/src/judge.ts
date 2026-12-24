@@ -31,7 +31,7 @@ export interface Judged extends Judgement {
   history?: Seen;
 }
 
-/** Cupones vigentes de los canales de la persona (últimos 7 días), del más nuevo al más antiguo. */
+/** Cupones vigentes de los canales de la persona (últimos 3 días: duran poco), del más nuevo al más antiguo. */
 export async function activeCoupons(db: Database, userId: string): Promise<StoreCoupon[]> {
   const c = schema.dealCoupons;
   const s = schema.dealSubscriptions;
@@ -39,7 +39,7 @@ export async function activeCoupons(db: Database, userId: string): Promise<Store
     .select({ code: c.code, store: c.store, benefit: c.benefit, minPurchase: c.minPurchase })
     .from(c)
     .innerJoin(s, and(eq(s.channelId, c.channelId), eq(s.userId, userId), eq(s.enabled, true)))
-    .where(and(isNotNull(c.store), isNull(c.expiredAt), gte(c.lastSeenAt, new Date(Date.now() - 7 * 86_400_000))))
+    .where(and(isNotNull(c.store), isNull(c.expiredAt), gte(c.lastSeenAt, new Date(Date.now() - 3 * 86_400_000))))
     .orderBy(desc(c.lastSeenAt))
     .limit(80);
   return rows.map((r) => ({ ...r, store: r.store! }));

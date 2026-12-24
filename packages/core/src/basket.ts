@@ -1,5 +1,5 @@
 import { bestPriceNoCard } from "./price";
-import { isMeasureToken, matchesQuery, measureLabel, parseQuery, tokenize, variantOf } from "./search";
+import { foldText, isMeasureToken, matchesQuery, measureLabel, normalizeMeasures, parseQuery, tokenize, variantOf } from "./search";
 import type { SearchResult } from "./types";
 
 /*
@@ -45,19 +45,48 @@ export interface BasketPick {
 
 const sizeOf = (title: string) => variantOf(title).find((t) => /(g|ml|un)$/.test(t) && !/gb$/.test(t));
 
+/** ¿El título parte por lo que se pide? "Galletitas de arroz" no es arroz; "Colun - Leche descremada" sí es leche. */
+function startsWith(name: string, r: SearchResult): boolean {
+  const want = tokenize(name).find((t) => !isMeasureToken(t));
+  const title = tokenize(r.title);
+  const brand = new Set(tokenize(`${r.brand ?? ""} ${r.title.includes(" - ") ? r.title.split(" - ")[0]! : ""}`));
+  const at = title.findIndex((t) => t === want || (!!want && want.length >= 4 && (t.startsWith(want) || (t.length >= 4 && want.startsWith(t)))));
+  return at >= 0 && title.slice(0, at).every((t) => brand.has(t));
+}
+
+const amount = (t: string | undefined) => Number(t?.match(/^\d+(?:_\d+)?/)?.[0].replace("_", ".") ?? NaN);
+
 /** Lo más barato de cada tienda para un producto, en el mismo tamaño. */
 export function pickBasket(name: string, byStore: Record<string, SearchResult[]>): Record<string, BasketPick> {
-  const q = parseQuery(name);
-  const asked = tokenize(name).some(isMeasureToken);
-  const options = Object.entries(byStore).flatMap(([store, list]) =>
-    list.flatMap((r) => {
-      const price = bestPriceNoCard(r);
-      if (!price || r.stockStatus === "out_of_stock" || !matchesQuery(q, r.title, r.brand)) return [];
-      return [{ store, r, price, size: sizeOf(r.title) }];
-    }),
-  );
-  let size: string | undefined;
-  if (!asked) {
+  const find = (text: string) => {
+    const q = parseQuery(text);
+    return Object.entries(byStore).flatMap(([store, list]) =>
+      list.flatMap((r) => {
+        const price = bestPriceNoCard(r);
+        if (!price || r.stockStatus === "out_of_stock" || !matchesQuery(q, r.title, r.brand) || !startsWith(text, r)) return [];
+        return [{ store, r, price, size: sizeOf(r.title) }];
+      }),
+    );
+  };
+  const wanted = sizeOf(name);
+  let options = find(name);
+  let size: string | undefined = wanted;
+  if (wanted && !options.length) {
+    // Nadie lo vende en ese tamaño: el más parecido, avisando que es otro.
+    const plain = normalizeMeasures(foldText(name)).split(/\s+/).filter((w) => !isMeasureToken(w)).join(" ");
+    const unit = wanted.replace(/^[\d_]+/, "");
+    const near = find(plain).filter((o) => o.size?.endsWith(unit));
+    const gap = (t: string | undefined) => Math.abs(Math.log(amount(t) / amount(wanted)));
+    const closest = [...near].sort((a, b) => gap(a.size) - gap(b.size))[0]?.size;
+    options = near.filter((o) => gap(o.size) <= Math.log(1.6));
+    const out: Record<string, BasketPick> = {};
+    for (const store of Object.keys(byStore)) {
+      const best = options.filter((o) => o.store === store).sort((a, b) => Number(b.size === closest) - Number(a.size === closest) || a.price - b.price)[0];
+      if (best) out[store] = toPick(best.r, best.price, measureLabel(best.size!));
+    }
+    return out;
+  }
+  if (!wanted) {
     const seen = new Map<string, { stores: Set<string>; n: number }>();
     for (const o of options)
       if (o.size) {
@@ -72,17 +101,12 @@ export function pickBasket(name: string, byStore: Record<string, SearchResult[]>
   for (const store of Object.keys(byStore)) {
     const mine = options.filter((o) => o.store === store).sort((a, b) => a.price - b.price);
     const best = (size && mine.find((o) => o.size === size)) || mine[0];
-    if (best)
-      out[store] = {
-        title: best.r.title,
-        price: best.price,
-        url: best.r.url,
-        ...(best.r.imageUrl && { imageUrl: best.r.imageUrl }),
-        ...(size && best.size !== size && { otherSize: best.size ? measureLabel(best.size) : "tamaño no indicado" }),
-      };
+    if (best) out[store] = toPick(best.r, best.price, size && best.size !== size ? (best.size ? measureLabel(best.size) : "tamaño no indicado") : undefined);
   }
   return out;
 }
+
+const toPick = (r: SearchResult, price: number, otherSize?: string): BasketPick => ({ title: r.title, price, url: r.url, ...(r.imageUrl && { imageUrl: r.imageUrl }), ...(otherSize && { otherSize }) });
 
 export interface BasketRow extends ShoppingLine {
   picks: Record<string, BasketPick>;
@@ -114,7 +138,8 @@ export function summarizeBasket(rows: BasketRow[], stores: string[]): BasketSumm
     })
     .filter((t) => t.found)
     .sort((a, b) => b.found - a.found || a.total - b.total);
-  const cheapest = (r: BasketRow) => Object.entries(r.picks).sort((a, b) => a[1].price - b[1].price)[0];
+  // Un tamaño distinto no compite en precio con el que sí corresponde.
+  const cheapest = (r: BasketRow) => Object.entries(r.picks).sort((a, b) => Number(!!a[1].otherSize) - Number(!!b[1].otherSize) || a[1].price - b[1].price)[0];
   const best = rows.flatMap((r) => {
     const c = cheapest(r);
     return c ? [{ store: c[0], total: c[1].price * r.qty, row: r }] : [];
@@ -123,7 +148,7 @@ export function summarizeBasket(rows: BasketRow[], stores: string[]): BasketSumm
   return {
     stores: totals,
     split: { total: best.reduce((n, b) => n + b.total, 0), stores: [...new Set(best.map((b) => b.store))] },
-    splitSaves: top ? top.total - best.filter((b) => b.row.picks[top.store]).reduce((n, b) => n + b.total, 0) : 0,
+    splitSaves: top ? Math.max(0, top.total - best.filter((b) => b.row.picks[top.store]).reduce((n, b) => n + b.total, 0)) : 0,
     nowhere: rows.filter((r) => !cheapest(r)).map((r) => r.name),
   };
 }
