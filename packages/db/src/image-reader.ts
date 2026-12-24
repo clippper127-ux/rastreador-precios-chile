@@ -2,6 +2,7 @@ import { analyzeDealText, askLlmJson, IMAGE_PROMPT, imageDealText, llmProviders,
 import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { markAiKey, storedAiProviders } from "./ai-keys";
 import type { Database } from "./client";
+import { cardColumns, savePrices } from "./prices";
 import { matchPosts } from "./radar";
 import * as schema from "./schema";
 
@@ -67,6 +68,9 @@ export async function readPostImages(
       externalId: schema.dealPosts.externalId,
       chatId: schema.dealChannels.chatId,
       postedAt: schema.dealPosts.postedAt,
+      previewTitle: schema.dealPosts.previewTitle,
+      links: schema.dealPosts.links,
+      storeLinks: schema.dealPosts.storeLinks,
     })
     .from(schema.dealPosts)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealPosts.channelId))
@@ -117,8 +121,9 @@ export async function readPostImages(
     const a = analyzeDealText(text);
     await db
       .update(schema.dealPosts)
-      .set({ text, prices: a.prices, discountPct: a.discountPct ?? null, flags: a.flags })
+      .set({ text, prices: a.prices, discountPct: a.discountPct ?? null, flags: a.flags, ...cardColumns({ ...p, text }) })
       .where(eq(schema.dealPosts.id, p.id));
+    await savePrices(db, [{ ...p, text }]).catch(() => 0);
     opts.log?.(`imagen leída (${answer!.provider.name}): ${deal.product.slice(0, 50)} ${deal.now}`);
   }
   // Con el texto nuevo, las palabras clave de cada persona pueden coincidir (las destacadas se calculan después).

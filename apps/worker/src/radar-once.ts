@@ -1,6 +1,7 @@
 import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { backfillBinsOnce, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
+import { backfillPrices } from "@rastreador/db/prices";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -62,6 +63,8 @@ async function main() {
     // BIN: una sola vez se rellenan con los mensajes de los últimos 30 días (al final, para no atrasar los avisos).
     const bins = await backfillBinsOnce(db).catch(() => 0);
     if (bins) console.log(`BIN de descuentos bancarios recuperados de mensajes anteriores: ${bins}`);
+    const prices = await backfillPrices(db).catch((err: Error) => (console.warn("Historial de precios:", err.message.slice(0, 160)), 0));
+    if (prices) console.log(`Historial de precios: ${prices} precios recuperados de mensajes anteriores`);
     const binAlerts = await notifyNewBins(db, env.appUrl, transport).catch(() => 0);
     if (binAlerts) console.log(`Avisos de BIN nuevos: ${binAlerts}`);
     console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · imágenes leídas: ${images.read} (${images.offers} ofertas) · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);

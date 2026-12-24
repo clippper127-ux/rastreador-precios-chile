@@ -18,6 +18,13 @@ export interface RawPost {
   /** Total de reacciones y de respuestas (solo grupos leídos con la cuenta dedicada). */
   reactions?: number;
   replies?: number;
+  /** Reacciones negativas (👎, 💩…): no cuentan en `reactions`. */
+  badReactions?: number;
+  /** Vistas y veces que se reenvió. */
+  views?: number;
+  forwards?: number;
+  /** El autor lo editó después de publicarlo. */
+  edited?: boolean;
   /** Id del mensaje al que responde, si es una respuesta. */
   replyTo?: number;
   /** Foto del mensaje o de la vista previa del link: URL https, o "tg" si se descarga con la cuenta dedicada. */
@@ -196,3 +203,5 @@ export * from "./live";
 export * from "./bins";
 export * from "./taste";
 export * from "./sold-out";
+export * from "./prices";
+export * from "./requests";

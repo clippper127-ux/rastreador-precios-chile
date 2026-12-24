@@ -131,6 +131,9 @@ export interface BinRow {
   /** A cuántas personas les funcionó o no, y qué dijiste tú. */
   yes: number;
   no: number;
+  /** Lo que dijeron en los grupos ("me sirvió", "no pasó"). */
+  groupYes: number;
+  groupNo: number;
   mine: boolean | null;
   lastSeenAt: Date;
   channelTitle: string;
@@ -187,6 +190,8 @@ async function getBins(userId: string, channelIds: string[], days = 30): Promise
     yes,
     no,
     mine,
+    groupYes: b.groupYes,
+    groupNo: b.groupNo,
     lastSeenAt: b.lastSeenAt,
     channelTitle: ch ? (ch.title ?? ch.handle ?? "Telegram") : "Agregado a mano",
     messageUrl: ch?.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,

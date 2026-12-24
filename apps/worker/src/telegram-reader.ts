@@ -1,6 +1,7 @@
 import type { RawPost } from "@rastreador/core";
 import type { Database } from "@rastreador/db";
-import { ingestReaderChat, readerChatStates, updateEngagement } from "@rastreador/db/radar";
+import { ingestReaderChat, readerChatStates, savePinned, updateEngagement } from "@rastreador/db/radar";
+import { takeRateLimit } from "@rastreador/db/track";
 import { Api, TelegramClient } from "telegram";
 import { LogLevel } from "telegram/extensions/Logger.js";
 import { StringSession } from "telegram/sessions/index.js";
@@ -36,6 +37,7 @@ export function readerClient(cfg: { apiId: number; apiHash: string; session?: st
   return client;
 }
 
+const BAD_REACTIONS = new Set(["👎", "💩", "🤮", "🤡", "🤬", "😡", "🥱", "🖕"]);
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 
 /** Mensaje de Telegram → mensaje del radar (texto + links del texto, de los enlaces con texto y de los botones). */
@@ -51,7 +53,13 @@ export function toRawPost(m: Api.Message): RawPost | undefined {
     }
   }
   if (!text.trim() && !links.size) return undefined;
-  const reactions = (m.reactions?.results ?? []).reduce((n, r) => n + (r.count ?? 0), 0);
+  // Las negativas van aparte: un 👎 no es una señal de buena oferta.
+  let reactions = 0;
+  let badReactions = 0;
+  for (const r of m.reactions?.results ?? []) {
+    if (r.reaction instanceof Api.ReactionEmoji && BAD_REACTIONS.has(r.reaction.emoticon)) badReactions += r.count ?? 0;
+    else reactions += r.count ?? 0;
+  }
   const replyTo = m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId : undefined;
   // Foto del mensaje o de la vista previa del link: no se descarga aquí, solo al mandar un aviso ("tg").
   const page = m.media instanceof Api.MessageMediaWebPage && m.media.webpage instanceof Api.WebPage ? m.media.webpage : undefined;
@@ -63,7 +71,12 @@ export function toRawPost(m: Api.Message): RawPost | undefined {
     text,
     links: [...links],
     reactions,
+    badReactions,
     replies: m.replies?.replies ?? 0,
+    views: m.views ?? 0,
+    forwards: m.forwards ?? 0,
+    // `editHide`: Telegram lo marca editado por una reacción o la vista previa, no por el autor.
+    ...(m.editDate && !m.editHide && { edited: true }),
     replyTo,
     ...(photo && { photo }),
     ...(previewTitle && { previewTitle }),
@@ -155,6 +168,8 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
     console.error("Revisión de la cuenta:", err.message.slice(0, 200)),
   );
   const states = await readerChatStates(db);
+  // Los fijados cambian poco: se miran cada 6 h.
+  const pins = await takeRateLimit(db, "fijados", 1, 6 * 3_600).catch(() => false);
   for (const { info, entity } of list) {
     chats++;
     try {
@@ -165,6 +180,10 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
       const posts = toRawPosts(msgs);
       newPosts += await ingestReaderChat(db, info, posts, state);
       if (state) await updateEngagement(db, `u:${info.chatId}`, posts.filter((p) => p.id <= state.lastPostId));
+      if (state && pins) {
+        const fixed = await client.getMessages(entity, { limit: 5, filter: new Api.InputMessagesFilterPinned() });
+        await savePinned(db, info.chatId, toRawPosts(fixed.filter((m): m is Api.Message => m instanceof Api.Message)));
+      }
       await new Promise((r) => setTimeout(r, 500));
     } catch (err) {
       errors++;

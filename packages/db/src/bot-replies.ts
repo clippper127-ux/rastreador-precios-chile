@@ -18,8 +18,10 @@ import {
   CARD_TIERS,
   CARD_TYPES,
   type CardTier,
+  type DealRequest,
   type CardType,
 } from "@rastreador/core";
+import { addRequest, listRequests, recentForRequest, removeRequest, REQUESTS_MAX, requestText } from "./requests";
 import { and, desc, eq, gte, inArray, isNull, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "./client";
 import { createHunt, getHunt, HUNTS_PER_DAY, knownCodes, runWebHunt } from "./coupon-hunt";
@@ -82,6 +84,7 @@ export function huntButton(term: string): BotButton[][] {
 export const BOT_COMMANDS = [
   { command: "lista", description: "Lo que sigues y su mejor precio" },
   { command: "ofertas", description: "Últimas ofertas del Radar para ti" },
+  { command: "avisos", description: "Lo que me pediste vigilar (ej: avísame si sale una freidora bajo 40.000)" },
   { command: "gustos", description: "Elegir qué ofertas te interesan" },
   { command: "cupones", description: "Cupones recientes (ej: /cupones paris)" },
   { command: "buscar", description: "Buscar cupones en internet (ej: /buscar paris)" },
@@ -99,6 +102,7 @@ export function helpReply(appUrl: string): BotReply {
       "👋 <b>Esto puedo hacer:</b>",
       "",
       "🔗 Pégame el link de un producto (o reenvíame una oferta) y lo sigo.",
+      "🔔 Pídeme algo: <i>avísame si sale una freidora bajo 40.000</i>, y vigilo todos tus grupos.",
       "🏬 Escríbeme una tienda o producto, por ejemplo <i>paris</i>, y te muestro lo que tengo.",
       "",
       ...BOT_COMMANDS.filter((c) => c.command !== "ayuda").map((c) => `/${c.command} · ${escHtml(c.description)}`),
@@ -266,7 +270,7 @@ export async function binsReply(db: Database, userId: string, appUrl: string, te
   const blocks = [...groups.values()].map((g) => {
     const f = g[0]!;
     const head = [f.bank ?? "Banco sin identificar", CARD_TYPES[f.cardType as CardType], CARD_TIERS[f.cardTier as CardTier]].filter(Boolean).join(" · ");
-    return `<b>${escHtml(head)}</b> · ${agoText(f.lastSeenAt)}\n${f.benefit ? `${escHtml(short(f.benefit, 120))}\n` : ""}${g.map((r) => `<code>${escHtml(r.bin)}</code>`).join(" ")}`;
+    return `<b>${escHtml(head)}</b> · ${agoText(f.lastSeenAt)}\n${f.benefit ? `${escHtml(short(f.benefit, 120))}\n` : ""}${g.map((r) => `<code>${escHtml(r.bin)}</code>${r.groupYes + r.groupNo ? ` (en el grupo: 👍 ${r.groupYes} · 👎 ${r.groupNo})` : ""}`).join(" ")}`;
   });
   return {
     html: joinBlocks([`💳 <b>Tarjetas con descuento</b> (6 primeros dígitos)`, ...blocks, "<i>Compara en la app; no me escribas el número de tu tarjeta.</i>"]),
@@ -284,6 +288,39 @@ export async function searchReply(db: Database, userId: string, appUrl: string, 
   // Si juntos no caben en un mensaje, va la lista y los cupones quedan a un comando.
   const all = parts.join("\n\n");
   return { html: all.length <= 4000 ? all : `${parts[0]}\n\n🎟️ También hay cupones: /cupones`, buttons: huntButton(term) };
+}
+
+// ─── Pedidos: "avísame si sale una freidora bajo 40.000" ─────────────────────
+
+export async function requestReply(db: Database, userId: string, q: DealRequest): Promise<BotReply> {
+  const row = await addRequest(db, userId, q);
+  if (!row) return { html: `Ya tienes ${REQUESTS_MAX} pedidos. Quita alguno con /avisos.` };
+  const now = await recentForRequest(db, userId, q);
+  const blocks = now.map((d) => {
+    const buy = (d.storeLinks as { url: string }[])[0]?.url ?? buyLinks(d.links, [])[0];
+    return `• ${escHtml(short(d.title!, 90))}\n   ${[d.price && `<b>${formatCLP(d.price)}</b>`, d.store && escHtml(d.store), agoText(d.postedAt), buy && link(buy, "comprar")].filter(Boolean).join(" · ")}`;
+  });
+  return {
+    html: joinBlocks([
+      `🔔 Listo, vigilo <b>${escHtml(requestText(row))}</b> en todos tus grupos y te escribo apenas aparezca.`,
+      ...(blocks.length ? ["<b>Ya salió en los últimos 2 días:</b>", ...blocks] : []),
+    ]),
+    buttons: [[{ text: "❌ Quitar este aviso", data: `quitar:${row.id}` }]],
+  };
+}
+
+export async function requestsReply(db: Database, userId: string): Promise<BotReply> {
+  const rows = await listRequests(db, userId);
+  if (!rows.length) return { html: "🔔 No me has pedido nada todavía. Escríbeme, por ejemplo:\n<i>avísame si sale una freidora bajo 40.000</i>" };
+  return {
+    html: `🔔 <b>Vigilo ${rows.length === 1 ? "esto" : `estas ${rows.length} cosas`} en tus grupos</b>\n\n${rows.map((r) => `• ${escHtml(requestText(r))}`).join("\n")}\n\nToca una para quitarla.`,
+    buttons: rows.map((r) => [{ text: `❌ ${short(requestText(r), 40)}`, data: `quitar:${r.id}` }]),
+  };
+}
+
+export async function dropRequestReply(db: Database, userId: string, id: string): Promise<BotReply | null> {
+  const name = /^\d{1,15}$/.test(id) ? await removeRequest(db, userId, Number(id)) : undefined;
+  return { html: name ? `Listo, ya no vigilo <b>${escHtml(name)}</b>.` : "Ese aviso ya no estaba." };
 }
 
 // ─── /buscar (internet) ──────────────────────────────────────────────────────

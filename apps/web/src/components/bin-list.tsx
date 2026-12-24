@@ -19,6 +19,8 @@ export interface BinCard {
   tier: CardTier | null;
   yes: number;
   no: number;
+  groupYes: number;
+  groupNo: number;
   mine: boolean | null;
   seen: string;
   channel: string;
@@ -27,8 +29,10 @@ export interface BinCard {
 
 const BANKS = Object.fromEntries(BANK_NAMES.map((n) => [n, n]));
 
+const net = (b: BinCard) => b.yes + b.groupYes - b.no - b.groupNo;
+
 /** Dudoso: más gente dice que no funciona. */
-const failing = (b: BinCard) => b.no > b.yes;
+const failing = (b: BinCard) => b.no + b.groupNo > b.yes + b.groupYes;
 
 /** BIN agrupados por banco: buscar el tuyo (se compara en tu navegador), filtrar por categoría y decir si funciona. */
 export function BinList({ items }: { items: BinCard[] }) {
@@ -38,7 +42,7 @@ export function BinList({ items }: { items: BinCard[] }) {
   const digits = typed.replace(/\D/g, "").slice(0, 6);
   const checking = digits.length >= 4;
   const shown = items.filter((b) => (!checking || binMatches(b.bin, digits)) && (!filter || b.type === filter || b.tier === filter));
-  const good = shown.filter((b) => !failing(b)).sort((a, b) => b.yes - b.no - (a.yes - a.no));
+  const good = shown.filter((b) => !failing(b)).sort((a, b) => net(b) - net(a));
   const bad = shown.filter(failing);
   // Los bancos con más BIN primero; los sin identificar al final.
   const size = (bank: string) => good.filter((b) => (b.bank ?? "") === bank).length;
@@ -147,6 +151,11 @@ function BinItemCard({ b }: { b: BinCard }) {
         {b.yes + b.no > 0 && (
           <Badge variant={failing(b) ? "danger" : "deal"}>
             Funcionó a {b.yes} · no a {b.no}
+          </Badge>
+        )}
+        {b.groupYes + b.groupNo > 0 && (
+          <Badge variant={b.groupNo > b.groupYes ? "danger" : "deal"}>
+            En el grupo: funcionó a {b.groupYes} · no a {b.groupNo}
           </Badge>
         )}
         {pending && <Loader2 aria-label="Guardando" className="size-4 animate-spin text-muted-foreground" />}

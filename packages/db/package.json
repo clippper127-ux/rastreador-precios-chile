@@ -17,6 +17,8 @@
     "./ai-keys": "./src/ai-keys.ts",
     "./image-reader": "./src/image-reader.ts",
     "./coupon-hunt": "./src/coupon-hunt.ts",
+    "./prices": "./src/prices.ts",
+    "./requests": "./src/requests.ts",
     "./falabella": "./src/falabella.ts",
     "./live-deals": "./src/live-deals.ts",
     "./stock-check": "./src/stock-check.ts"

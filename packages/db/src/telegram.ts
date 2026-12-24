@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, adapters, parseListingUrl } from "@rastreador/core";
+import { EXTENSION_STORES, adapters, parseListingUrl, parseRequest } from "@rastreador/core";
 import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -12,12 +12,15 @@ import {
   couponsReply,
   dailyReply,
   dealsReply,
+  dropRequestReply,
   finishedHuntReply,
   helpReply,
   huntReply,
   listReply,
   muteReply,
   pauseReply,
+  requestReply,
+  requestsReply,
   searchReply,
   setTarget,
   targetInText,
@@ -265,7 +268,7 @@ export function parseCommand(text: string): { name: string; arg: string } | unde
   const raw = m[1]!.toLowerCase();
   const alias: Record<string, string> = {
     help: "ayuda", menu: "ayuda", contraseña: "clave", contrasena: "clave", password: "clave", cupon: "cupones", cupón: "cupones",
-    oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista",
+    oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista", aviso: "avisos", pedidos: "avisos", alertas: "avisos",
   };
   return { name: alias[raw] ?? raw, arg: (m[2] ?? "").trim() };
 }
@@ -284,6 +287,8 @@ async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: 
       return send(await binsReply(db, userId, cfg.appUrl, term));
     case "buscar":
       return send(await huntReply(db, userId, cfg.appUrl, term, () => sendTelegram(cfg.token, chatId, `🔎 Buscando cupones de "${term}" en internet. Tarda cerca de un minuto.`)));
+    case "avisos":
+      return send(await requestsReply(db, userId));
     case "gustos":
       return send(await tasteReply(db, userId));
     case "diario":
@@ -307,7 +312,7 @@ const ownerOf = (db: Database, chatId: number) =>
   db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true, botPending: true } });
 
 /** Botones que ejecutan un comando. /clave no está: cambiar la contraseña siempre se escribe. */
-const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar", "gustos"]);
+const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar", "gustos", "avisos"]);
 
 /** Botones que cambian algo o preguntan: 👍 / 👎, silenciar, precio objetivo y categorías. */
 async function runButton(db: Database, cfg: BotConfig, chatId: number, messageId: number, userId: string, name: string, arg: string): Promise<void> {
@@ -318,7 +323,7 @@ async function runButton(db: Database, cfg: BotConfig, chatId: number, messageId
     return;
   }
   const reply =
-    name === "si" || name === "no" ? await voteReply(db, userId, arg, name === "si" ? 1 : -1) : name === "obj" ? await askTarget(db, userId, arg) : await muteReply(db, userId, name, arg);
+    name === "si" || name === "no" ? await voteReply(db, userId, arg, name === "si" ? 1 : -1) : name === "obj" ? await askTarget(db, userId, arg) : name === "quitar" ? await dropRequestReply(db, userId, arg) : await muteReply(db, userId, name, arg);
   if (reply) await sendReply(cfg, chatId, reply);
 }
 
@@ -369,6 +374,12 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
   const answer = await answerPending(db, owner.id, owner.botPending, text);
   if (answer) {
     await sendReply(cfg, chatId, answer);
+    return {};
+  }
+  // "avísame si sale una freidora bajo 40.000".
+  const wanted = parseRequest(text);
+  if (wanted) {
+    await sendReply(cfg, chatId, await requestReply(db, owner.id, wanted));
     return {};
   }
   // Texto corto ("paris", "zapatillas vans"): se busca en su lista y en los cupones. Lo demás → ayuda.
@@ -495,6 +506,9 @@ const webhookUrl = (cfg: BotConfig) => `${cfg.appUrl.replace(/\/+$/, "")}/api/te
  * lugares: el offset se guarda en bot_state y Telegram no repite updates confirmados.
  */
 export async function processTelegramUpdates(db: Database, cfg: BotConfig): Promise<{ processed: number; linked: number; tracked: number }> {
+  // El menú de comandos se actualiza una vez al día (antes, solo al activar el webhook: los comandos nuevos no salían).
+  if (await takeRateLimit(db, `bot-menu:${BOT_COMMANDS.length}`, 1, 86_400).catch(() => false))
+    await tg(cfg.token, "setMyCommands", { commands: BOT_COMMANDS, scope: { type: "all_private_chats" } }).catch(() => undefined);
   if (await syncWebhook(cfg)) return { processed: 0, linked: 0, tracked: 0 };
   const [state] = await db.select().from(schema.botState).where(eq(schema.botState.id, "telegram"));
   const updates = await tg<TgUpdate[]>(cfg.token, "getUpdates", {

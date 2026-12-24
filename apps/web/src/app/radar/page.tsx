@@ -2,11 +2,11 @@ import { formatCLP } from "@rastreador/core";
 import { AlertTriangle, ExternalLink, MessagesSquare, PauseCircle, Radio, Tag, Trash2, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { removeSource, toggleSource } from "@/app/radar-actions";
+import { removeDealRequest, removeSource, toggleSource } from "@/app/radar-actions";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { RadarTabs } from "@/components/radar-tabs";
-import { AddChannelForm, CheckNowButton, RadarPrefsForm } from "@/components/radar-forms";
+import { AddChannelForm, CheckNowButton, RadarPrefsForm, RequestForm } from "@/components/radar-forms";
 import { TrackLinkButton } from "@/components/track-link-button";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -202,6 +202,29 @@ export default async function RadarPage() {
 
         {/* Fuentes y preferencias */}
         <aside className="order-1 flex flex-col gap-4 lg:order-2">
+          <Card id="pedidos">
+            <CardHeader>
+              <CardTitle className="text-base">Avísame si sale…</CardTitle>
+              <CardDescription>Vigilo todos tus grupos. También se lo puedes escribir al bot: “avísame si sale una freidora bajo 40.000”.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <RequestForm />
+              {r.requests.length > 0 && (
+                <ul className="flex flex-col divide-y text-sm">
+                  {r.requests.map((q) => (
+                    <li key={q.id} className="flex items-center justify-between gap-2 py-2">
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{q.text}</span>
+                      <form action={removeDealRequest.bind(null, q.id)}>
+                        <Button type="submit" size="icon" variant="ghost" aria-label={`Quitar ${q.text}`}>
+                          <Trash2 aria-hidden />
+                        </Button>
+                      </form>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Fuentes</CardTitle>

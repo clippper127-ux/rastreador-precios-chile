@@ -173,6 +173,16 @@ function benefitLine(lines: string[], binLine: string): string | undefined {
     .slice(0, 140) || undefined;
 }
 
+/** "Me sirvió" / "no pasó" dicho en el grupo sobre un BIN recién publicado. `undefined`: no opina (o pregunta). */
+export function binVerdict(text: string): boolean | undefined {
+  const t = foldText(text).trim();
+  if (t.length > 90 || /[?¿]|https?:/.test(t)) return undefined;
+  if (/\bno (?:me |lo |la |les |nos )?(?:funciono|funciona|sirvio|sirve|paso|pasa|resulto|resulta|aplico|aplica|tomo|toma|acepta|acepto)\b|\b(?:invalid[oa]|rechaz\w+|ya no (?:sirve|funciona|pasa))\b/.test(t)) return false;
+  // "Te paso el dato" es compartir, no opinar: "paso" solo cuenta con "me/si/lo" delante.
+  if (/\b(?:funciono|funciona|sirvio|resulto|aplico)\b|\b(?:me|si|lo) paso\b(?! (?:el|un|la|por|a)\b)|\bprobado y\b/.test(t)) return true;
+  return undefined;
+}
+
 /** Red de la tarjeta según el primer dígito. */
 export function cardNetwork(bin: string): string | undefined {
   return bin[0] === "4" ? "Visa" : bin[0] === "5" || bin[0] === "2" ? "Mastercard" : /^3[47]/.test(bin) ? "American Express" : undefined;

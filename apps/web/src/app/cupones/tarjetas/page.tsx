@@ -39,6 +39,8 @@ export default async function TarjetasPage() {
               yes: b.yes,
               no: b.no,
               mine: b.mine,
+              groupYes: b.groupYes,
+              groupNo: b.groupNo,
               seen: timeAgo(b.lastSeenAt),
               channel: b.channelTitle,
               url: b.messageUrl,

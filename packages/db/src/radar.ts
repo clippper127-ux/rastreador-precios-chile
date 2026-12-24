@@ -18,6 +18,12 @@ import {
   dealCard,
   dealFingerprint,
   dealId,
+  binVerdict,
+  CROWD_FORWARDS,
+  historyEntries,
+  matchesRequest,
+  ownHistoryLine,
+  soldOutHeader,
   CROWD_MIN,
   CROWD_REACTIONS,
   CROWD_REPLIES,
@@ -42,6 +48,8 @@ import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { checkDealStock, SOLD_OUT, stockLine, type DealStock } from "./stock-check";
+import { cardColumns, ownHistory, savePrices } from "./prices";
+import { requestText } from "./requests";
 import { resolveLink } from "./telegram";
 import { takeRateLimit } from "./rate-limit";
 
@@ -145,6 +153,7 @@ export function imageLink(urls: string[]): string | undefined {
 
 export async function storePosts(db: Database, channelId: string, posts: RawPost[]): Promise<number[]> {
   const inserted: number[] = [];
+  const priced: Parameters<typeof savePrices>[1] = [];
   // Links resueltos de a 8 mensajes en paralelo (con cientos de mensajes nuevos, de a uno era muy lento).
   const resolvedAll: string[][] = [];
   for (let i = 0; i < posts.length; i += 8) {
@@ -159,9 +168,15 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
     const resolved = resolvedAll[idx] ?? [];
     const links = storeLinks([...resolved, ...p.links]);
     const a = analyzeDealText(p.text);
+    const buy = buyLinks(resolved, p.links);
+    const card = { text: p.text, previewTitle: p.previewTitle ?? null, links: buy, storeLinks: links, postedAt: p.postedAt };
     const rows = await db
       .insert(schema.dealPosts)
       .values({
+        ...cardColumns(card),
+        badReactions: p.badReactions ?? 0,
+        views: p.views ?? 0,
+        forwards: p.forwards ?? 0,
         channelId,
         externalId: p.id,
         postedAt: p.postedAt,
@@ -172,7 +187,7 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
         flags: a.flags,
         reactions: p.reactions ?? 0,
         replies: p.replies ?? 0,
-        links: buyLinks(resolved, p.links),
+        links: buy,
         fingerprint: dealFingerprint(p.text, links.map((l) => l.url)),
         replyTo: p.replyTo ?? null,
         photo: p.photo ?? imageLink(p.links) ?? null,
@@ -182,9 +197,13 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
       .returning({ id: schema.dealPosts.id });
     if (rows[0]) {
       inserted.push(rows[0].id);
-      await saveCoupons(db, rows[0].id, channelId, p.text, buyLinks(resolved, p.links));
+      await saveCoupons(db, rows[0].id, channelId, p.text, buy);
+      await saveBinVerdict(db, channelId, p).catch(() => false);
+      if (a.prices.length) priced.push(card);
     }
   }
+  // El historial es un extra: si falla, los mensajes ya quedaron guardados.
+  await savePrices(db, priced).catch((err: Error) => console.warn("Historial de precios:", err.message.slice(0, 160)));
   return inserted;
 }
 
@@ -314,6 +333,8 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
     .leftJoin(pf, eq(pf.id, schema.dealSubscriptions.userId))
     .where(and(inArray(schema.dealSubscriptions.channelId, [...new Set(posts.map((p) => p.channelId))]), eq(schema.dealSubscriptions.enabled, true)));
 
+  const wanted = await db.select().from(schema.dealRequests).where(inArray(schema.dealRequests.userId, [...new Set(allSubs.map((s) => s.sub.userId))]));
+
   for (const post of posts) {
     for (const { sub, profile } of allSubs) {
       if (sub.channelId !== post.channelId) continue;
@@ -339,10 +360,16 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
           evidence: post.prices.length > 0 || post.discountPct != null || post.links.length > 0 || (post.storeLinks as unknown[]).length > 0,
         },
       );
-      if (!m) continue;
+      // Lo que pidió ("freidora bajo $40.000"): necesita un link para comprar y no estar agotado. Máx. 6 avisos al día por pedido.
+      const asked: string[] = [];
+      if ((post.links.length > 0 || (post.storeLinks as unknown[]).length > 0) && !post.flags.includes(SOLD_OUT))
+        for (const q of wanted)
+          if (q.userId === sub.userId && matchesRequest({ query: q.query, maxPrice: q.maxPrice ?? undefined }, { title: post.title, price: post.priceNow, store: post.store }))
+            if (await takeRateLimit(db, `pedido:${q.id}`, 6, 86_400)) asked.push(`Pediste "${requestText(q)}"`);
+      if (!m && !asked.length) continue;
       const rows = await db
         .insert(schema.dealMatches)
-        .values({ userId: sub.userId, postId: post.id, reasons: m.reasons, productIds: m.productIds })
+        .values({ userId: sub.userId, postId: post.id, reasons: [...asked, ...(m?.reasons ?? [])], productIds: m?.productIds ?? [] })
         .onConflictDoNothing()
         .returning({ postId: schema.dealMatches.postId });
       matched += rows.length;
@@ -375,6 +402,8 @@ export interface DealAlertInput {
   stockLine?: string;
   /** Página del Radar en la app. */
   radarUrl?: string;
+  /** Comparación con el historial propio (ownHistoryLine). */
+  ownLine?: string;
 }
 
 /** Aviso corto: qué producto, a qué precio, dónde comprarlo y por qué te aviso. Devuelve HTML de Telegram y texto plano (correo). */
@@ -419,6 +448,8 @@ export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
     card.title ? `<b>${esc(card.title)}</b>` : esc(o.text.replace(/https?:\/\/\S+/g, "").trim().slice(0, 300)),
     price,
     historyLine,
+    // El historial del mensaje ya dice si estuvo más barato: no se repite.
+    verdict ? "" : esc(o.ownLine ?? ""),
     [store && `🏬 ${esc(store)}`, o.channelTitle && `📣 ${esc(o.channelTitle)}`].filter(Boolean).join("  ·  "),
     suspiciousDiscount(o.text, o.prices, o.discountPct ?? 0) ? "⚠️ Descuento dudoso: el precio anterior parece inflado." : "",
     o.stockLine ?? "",
@@ -523,6 +554,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       originalUrl: originalMessageUrl(channel, post.externalId),
       stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0, post.postedAt),
       radarUrl: `${appUrl.replace(/\/+$/, "")}/radar/enviadas`,
+      ownLine: ownHistoryLine(id.price, (await ownHistory(db, [post]).catch(() => undefined))?.get(post.id)),
     });
     try {
       if (profile?.telegramChatId) {
@@ -682,6 +714,9 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
     ext: p.id,
     reactions: p.reactions ?? 0,
     replies: p.replies ?? 0,
+    bad: p.badReactions ?? 0,
+    views: p.views ?? 0,
+    forwards: p.forwards ?? 0,
     links: buyLinks(p.links, p.links),
     reply_to: p.replyTo ?? null,
     photo: p.photo || null,
@@ -689,25 +724,68 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
   }));
   // - links: solo se completan si el mensaje no tenía (no pisa los ya resueltos al guardarlo).
   // - photo y preview_title: la vista previa del link Telegram la arma unos segundos después del mensaje.
+  // - vistas: cambian siempre; se guardan solo si subieron bastante y en las primeras 3 h (cuando importan).
   await db.execute(sql`
     update deal_posts d set
       reactions = x.reactions,
       replies = x.replies,
+      bad_reactions = x.bad,
+      views = greatest(d.views, x.views),
+      forwards = greatest(d.forwards, x.forwards),
       links = case when cardinality(d.links) = 0 then array(select jsonb_array_elements_text(x.links)) else d.links end,
       reply_to = coalesce(d.reply_to, x.reply_to),
       photo = coalesce(d.photo, x.photo),
       preview_title = coalesce(d.preview_title, x.title)
     from jsonb_to_recordset(${JSON.stringify(data)}::text::jsonb)
-      as x(ext bigint, reactions int, replies int, links jsonb, reply_to bigint, photo text, title text)
+      as x(ext bigint, reactions int, replies int, bad int, views int, forwards int, links jsonb, reply_to bigint, photo text, title text)
     where d.channel_id = ${channelId} and d.external_id = x.ext
       and (
-        d.reactions <> x.reactions or d.replies <> x.replies
+        d.reactions <> x.reactions or d.replies <> x.replies or d.bad_reactions <> x.bad
+        or x.forwards > d.forwards
+        or (x.views > d.views * 1.25 + 30 and d.posted_at > now() - interval '3 hours')
         or (cardinality(d.links) = 0 and jsonb_array_length(x.links) > 0)
         or (d.reply_to is null and x.reply_to is not null)
         or (d.photo is null and x.photo is not null)
         or (d.preview_title is null and x.title is not null)
       )
   `);
+  await applyEdits(db, channelId, recent.filter((p) => p.edited && p.text.trim()));
+}
+
+/**
+ * Mensajes editados por su autor: cambia el precio, aparece un cupón o quedan como "AGOTADO". Solo baja los id de los
+ * que de verdad cambiaron. Si la IA leyó la foto, el texto guardado trae más que el original: ahí solo se mira si se agotó.
+ */
+async function applyEdits(db: Database, channelId: string, posts: RawPost[]): Promise<void> {
+  if (!posts.length) return;
+  const d = schema.dealPosts;
+  const changed = (await db.execute(sql`
+    select d.id::text as id, x.ext::text as ext, d.image_read_at is not null as from_image
+    from deal_posts d join jsonb_to_recordset(${JSON.stringify(posts.map((p) => ({ ext: p.id, text: p.text })))}::text::jsonb) as x(ext bigint, text text) on d.external_id = x.ext
+    where d.channel_id = ${channelId} and d.text <> x.text and not (d.image_read_at is not null and position(x.text in d.text) = 1)`)) as unknown as { id: string; ext: string; from_image: boolean }[];
+  for (const c of changed) {
+    const post = posts.find((p) => p.id === Number(c.ext))!;
+    const id = Number(c.id);
+    if (soldOutHeader(post.text))
+      await db.update(d).set({ flags: sql`array_append(array_remove(${d.flags}, ${SOLD_OUT}), ${SOLD_OUT})` }).where(eq(d.id, id));
+    if (c.from_image) continue;
+    const a = analyzeDealText(post.text);
+    const [row] = await db
+      .update(d)
+      .set({
+        text: post.text,
+        prices: a.prices,
+        discountPct: a.discountPct ?? null,
+        flags: sql`case when ${SOLD_OUT} = any(${d.flags}) then ${sql`array[${sql.join([...a.flags, SOLD_OUT].map((f) => sql`${f}`), sql`, `)}]::text[]`} else ${a.flags.length ? sql`array[${sql.join(a.flags.map((f) => sql`${f}`), sql`, `)}]::text[]` : sql`'{}'::text[]`} end`,
+      })
+      .where(eq(d.id, id))
+      .returning({ previewTitle: d.previewTitle, links: d.links, storeLinks: d.storeLinks, postedAt: d.postedAt });
+    if (!row) continue;
+    const full = { ...row, text: post.text };
+    await db.update(d).set(cardColumns(full)).where(eq(d.id, id));
+    await savePrices(db, [full]);
+    await saveCoupons(db, id, channelId, post.text, row.links);
+  }
 }
 
 /**
@@ -726,7 +804,7 @@ export async function hotContext(db: Database, groups: string[], channels: strin
       ? and(
           inArray(p.channelId, channels),
           gte(p.postedAt, ago(CROWD_MIN + 1)),
-          or(gte(p.postedAt, ago(FRESH_MIN + 1)), gte(p.reactions, CROWD_REACTIONS), gte(p.replies, CROWD_REPLIES)),
+          or(gte(p.postedAt, ago(FRESH_MIN + 1)), gte(p.reactions, CROWD_REACTIONS), gte(p.replies, CROWD_REPLIES), gte(p.forwards, CROWD_FORWARDS)),
         )
       : undefined,
   ].filter((x) => x !== undefined);
@@ -748,6 +826,10 @@ export async function hotContext(db: Database, groups: string[], channels: strin
       fingerprint: p.fingerprint,
       replyTo: p.replyTo,
       previewTitle: p.previewTitle,
+      priceKeys: p.priceKeys,
+      badReactions: p.badReactions,
+      views: p.views,
+      forwards: p.forwards,
     })
     .from(p)
     .where(and(gte(p.postedAt, ago(9 * 60)), or(...scope)));
@@ -817,6 +899,9 @@ export async function scoreHotPosts(db: Database): Promise<number> {
     for (const r of rows) if (r.min) histMin.set(r.url, r.min);
   }
 
+  const history = await ownHistory(db, posts);
+  const rates = await forwardRates(db, [...new Set(posts.filter((p) => p.forwards >= CROWD_FORWARDS).map((p) => p.channelId))]);
+
   let marked = 0;
   // Lo de cada persona se lee una vez por pasada (antes: una vez por cada canal que sigue).
   const loadUser = async (userId: string, keywords: string[]) => {
@@ -871,9 +956,10 @@ export async function scoreHotPosts(db: Database): Promise<number> {
           discountPct: p.discountPct,
           flags: p.flags,
           historicalMin: mins.length ? Math.min(...mins) : null,
+          known: historyEntries(history.get(p.id)),
           hasLink: p.links.length > 0 || (p.storeLinks as unknown[]).length > 0,
         };
-        const r = hotScore({ ...base, reactions: p.reactions, replies: p.replies, buzz: buzz.get(p.id), linkAsks: asks.get(p.id) }, profile.radarHotWords);
+        const r = hotScore({ ...base, reactions: p.reactions, replies: p.replies, badReactions: p.badReactions, forwards: p.forwards, views: p.views, forwardRate: rates.get(p.channelId), viewsRatio: viewsRatio(p, posts), buzz: buzz.get(p.id), linkAsks: asks.get(p.id) }, profile.radarHotWords);
         const born = hotScore(base, profile.radarHotWords).score;
         const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length);
         return { p, born: born > 0 ? born + t.score : born, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
@@ -907,6 +993,37 @@ export async function scoreHotPosts(db: Database): Promise<number> {
     }
   }
   return marked;
+}
+
+/** Reenvíos por vista normales de cada canal (3 días). Se calcula en la base: baja un número por canal. */
+async function forwardRates(db: Database, channels: string[]): Promise<Map<string, number>> {
+  if (!channels.length) return new Map();
+  const p = schema.dealPosts;
+  const rows = await db
+    .select({ id: p.channelId, rate: sql<number>`(sum(${p.forwards})::float8 / nullif(sum(${p.views}), 0))` })
+    .from(p)
+    .where(and(inArray(p.channelId, channels), gt(p.views, 0), gte(p.postedAt, new Date(Date.now() - 3 * 86_400_000)), lt(p.postedAt, new Date(Date.now() - 2 * 3_600_000))))
+    .groupBy(p.channelId);
+  return new Map(rows.map((r) => [r.id, r.rate ?? 0]));
+}
+
+/** Cuántas veces más vista que los mensajes de su canal publicados casi a la misma hora (±30 min). */
+export function viewsRatio(p: { id: number; channelId: string; postedAt: Date; views: number }, all: { id: number; channelId: string; postedAt: Date; views: number }[]): number | undefined {
+  if (p.views < 200) return undefined;
+  const near = all.filter((q) => q.id !== p.id && q.channelId === p.channelId && q.views > 0 && Math.abs(q.postedAt.getTime() - p.postedAt.getTime()) <= 30 * 60_000).map((q) => q.views).sort((a, b) => a - b);
+  return near.length >= 3 ? p.views / near[Math.floor(near.length / 2)]! : undefined;
+}
+
+/** Marca los mensajes fijados de un canal (y desmarca los que ya no lo están). */
+export async function savePinned(db: Database, chatId: number, posts: RawPost[]): Promise<void> {
+  const id = `u:${chatId}`;
+  // Un fijado viejo puede no estar guardado. No se avisa: no pasa por matchPosts.
+  const recent = posts.filter((p) => Date.now() - p.postedAt.getTime() < 60 * 86_400_000);
+  if (recent.length) await storePosts(db, id, recent);
+  const ext = recent.map((p) => p.id);
+  const p = schema.dealPosts;
+  await db.update(p).set({ pinned: false }).where(and(eq(p.channelId, id), eq(p.pinned, true), ext.length ? sql`${p.externalId} not in (${sql.join(ext.map((e) => sql`${e}`), sql`, `)})` : undefined));
+  if (ext.length) await db.update(p).set({ pinned: true }).where(and(eq(p.channelId, id), inArray(p.externalId, ext), eq(p.pinned, false)));
 }
 
 // ─── Cupones ──────────────────────────────────────────────────────────────────
@@ -1016,6 +1133,36 @@ export async function saveBins(db: Database, postId: number, channelId: string, 
       });
   }
   return bins.length;
+}
+
+/** "Me sirvió" / "no pasó": se suma al BIN del que hablan (el del propio mensaje, el que responde, o el recién publicado). */
+export async function saveBinVerdict(db: Database, channelId: string, post: RawPost): Promise<boolean> {
+  const works = binVerdict(post.text);
+  if (works === undefined) return false;
+  const p = schema.dealPosts;
+  const before = await db
+    .select({ text: p.text, ext: p.externalId })
+    .from(p)
+    .where(
+      and(
+        eq(p.channelId, channelId),
+        lt(p.externalId, post.id),
+        post.replyTo ? eq(p.externalId, post.replyTo) : and(gte(p.externalId, post.id - 6), gte(p.postedAt, new Date(post.postedAt.getTime() - 3_600_000))),
+      ),
+    )
+    .orderBy(desc(p.externalId));
+  for (const text of [post.text, ...before.map((b) => b.text)]) {
+    const bins = [...text.matchAll(/(?<![\d$.,])([2-6]\d{3})[\s-]?(\d{2})(?![\d%]|[\s.-]?\d{3})/g)].map((m) => `${m[1]}${m[2]}`);
+    if (!bins.length) continue;
+    const b = schema.dealBins;
+    const done = await db
+      .update(b)
+      .set(works ? { groupYes: sql`${b.groupYes} + 1` } : { groupNo: sql`${b.groupNo} + 1` })
+      .where(inArray(b.bin, bins))
+      .returning({ id: b.id });
+    if (done.length) return true;
+  }
+  return false;
 }
 
 /** Avisa por Telegram de los BIN nuevos de los bancos que cada persona eligió (Cupones → Tarjetas y BIN). */

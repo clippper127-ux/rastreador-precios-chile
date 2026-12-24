@@ -1,6 +1,7 @@
 import "server-only";
 import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@rastreador/core";
 import { listAiKeys } from "@rastreador/db/ai-keys";
+import { listRequests, requestText } from "@rastreador/db/requests";
 import { recentSummaries } from "@rastreador/db/summaries";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
@@ -39,6 +40,7 @@ export async function getRadar(userId: string) {
     d.query.profiles.findFirst({ where: eq(schema.profiles.id, userId) }),
     listAiKeys(d, userId),
     recentSummaries(d, userId),
+    listRequests(d, userId),
     d.select({ id: schema.botState.id }).from(schema.botState).where(and(or(eq(schema.botState.id, "ai_ready"), like(schema.botState.id, "ai:%")), gte(schema.botState.updatedAt, week))),
   ]);
   rest.catch(() => {}); // Si falla, el error sale en el await de más abajo.
@@ -113,12 +115,13 @@ export async function getRadar(userId: string) {
     categories: dealCategories(post.text).map((c) => DEAL_CATEGORIES[c].label),
   }));
 
-  const [profile, aiKeys, summaries, aiState] = await rest;
+  const [profile, aiKeys, summaries, requests, aiState] = await rest;
   // IAs pegadas en Ajustes (sin descifrar: solo nombres).
   const savedAi = aiKeys.map((k) => k.name);
   return {
     sources,
     posts,
+    requests: requests.map((r) => ({ id: r.id, text: requestText(r) })),
     keywords: profile?.radarKeywords ?? [],
     priceErrors: profile?.radarPriceErrors ?? true,
     hotLevel: profile?.radarHotLevel ?? 2,

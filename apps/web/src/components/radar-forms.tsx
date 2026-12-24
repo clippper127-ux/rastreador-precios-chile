@@ -3,7 +3,7 @@
 import { Loader2, Plus, RefreshCw } from "lucide-react";
 import { useActionState, useTransition, useState } from "react";
 import { DEAL_CATEGORIES, DEAL_CATEGORY_IDS } from "@rastreador/core";
-import { addChannel, checkRadarNow, saveRadarPrefs, type RadarMsg } from "@/app/radar-actions";
+import { addChannel, addDealRequest, checkRadarNow, saveRadarPrefs, type RadarMsg } from "@/app/radar-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,6 +14,28 @@ function Msg({ m }: { m: RadarMsg }) {
     <p role="status" className="text-sm text-deal">{m.ok}</p>
   ) : (
     <p role="alert" className="text-sm text-danger">{m.error}</p>
+  );
+}
+
+/** "Avísame si sale…": producto y precio máximo. Lo mismo que escribírselo al bot. */
+export function RequestForm() {
+  const [state, action, pending] = useActionState(addDealRequest, undefined);
+  return (
+    <form action={action} className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-sm">
+        Producto
+        <Input name="query" required maxLength={60} autoComplete="off" placeholder="Ej: freidora de aire" />
+      </label>
+      <label className="flex flex-col gap-1 text-sm">
+        Precio máximo (opcional)
+        <Input name="max" inputMode="numeric" maxLength={14} autoComplete="off" placeholder="Ej: 40.000" />
+      </label>
+      <Button type="submit" disabled={pending}>
+        {pending && <Loader2 aria-hidden className="animate-spin" />}
+        Avisarme
+      </Button>
+      <Msg m={state} />
+    </form>
   );
 }
 

@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  date,
   smallint,
   index,
   integer,
@@ -438,12 +439,52 @@ export const dealPosts = pgTable(
     liveAt: ts("live_at"),
     /** Última vez que se intentó (aunque no se haya podido confirmar nada). */
     liveTriedAt: ts("live_tried_at"),
+    /** Ficha corta ya calculada al guardar (para listar sin bajar el texto completo). */
+    store: text("store"),
+    title: text("title"),
+    priceNow: integer("price_now"),
+    priceBefore: integer("price_before"),
+    /** Identidad del producto en deal_prices: su link y su nombre (ver core/radar/prices.ts). */
+    priceKeys: bigint("price_keys", { mode: "number" }).array().notNull().default(sql`'{}'::bigint[]`),
+    /** Señales de Telegram: vistas, reenvíos y reacciones negativas (👎, 💩…; `reactions` solo cuenta las demás). */
+    views: integer("views").notNull().default(0),
+    forwards: integer("forwards").notNull().default(0),
+    badReactions: integer("bad_reactions").notNull().default(0),
+    /** Fijado en su grupo o canal ahora mismo. */
+    pinned: boolean("pinned").notNull().default(false),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex("deal_posts_channel_ext_uq").on(t.channelId, t.externalId),
     index("deal_posts_posted_idx").on(t.postedAt.desc()),
   ],
+);
+
+/**
+ * Historial de precios propio: el precio más bajo de cada producto por día, según lo que publican los canales y el
+ * "Precio histórico" que traen sus mensajes. Compacto a propósito (un número por producto, no su nombre ni su link).
+ */
+export const dealPrices = pgTable(
+  "deal_prices",
+  {
+    key: bigint("key", { mode: "number" }).notNull(),
+    day: date("day").notNull(),
+    price: integer("price").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.day] })],
+);
+
+/** Pedidos: "avísame si sale una freidora bajo $40.000" (bot o página Radar). */
+export const dealRequests = pgTable(
+  "deal_requests",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: uuid("user_id").notNull(),
+    query: text("query").notNull(),
+    maxPrice: integer("max_price"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("deal_requests_user_query_uq").on(t.userId, t.query)],
 );
 
 /**
@@ -648,6 +689,9 @@ export const dealBins = pgTable(
     cardTier: text("card_tier"),
     /** Tiendas para las que lo compartieron (solo informativo: el BIN es del banco). */
     stores: text("stores").array().notNull().default(sql`'{}'::text[]`),
+    /** Cuántas veces dijeron en los grupos que funcionó o que no ("me sirvió", "no pasó"). */
+    groupYes: integer("group_yes").notNull().default(0),
+    groupNo: integer("group_no").notNull().default(0),
     /** Personas que lo agregaron a mano (lo ven aunque no venga de sus grupos). */
     addedBy: uuid("added_by").array().notNull().default(sql`'{}'::uuid[]`),
     postId: bigint("post_id", { mode: "number" }).references(() => dealPosts.id, { onDelete: "set null" }),

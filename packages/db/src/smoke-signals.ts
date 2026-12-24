@@ -1,0 +1,116 @@
+import { config } from "dotenv";
+import { eq, sql } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import type { RawPost } from "@rastreador/core";
+import type { Transport } from "./alerts";
+import { createDb, type Database } from "./client";
+import { requestReply, requestsReply } from "./bot-replies";
+import { backfillPrices, ownHistory } from "./prices";
+import { ingestReaderChat, notifyDealMatches, savePinned, scoreHotPosts, updateEngagement } from "./radar";
+import * as schema from "./schema";
+
+/**
+ * Prueba (solo base de DESARROLLO) del historial propio, los pedidos, las ediciones, los fijados y los BIN votados
+ * en el grupo, con avisos falsos. Todo corre en una transacción que se revierte al final: no deja nada guardado.
+ *   pnpm --filter @rastreador/db exec tsx src/smoke-signals.ts
+ */
+config({ path: fileURLToPath(new URL("../../../.env", import.meta.url)), quiet: true });
+const root = createDb(undefined, { max: 1 });
+const userId = randomUUID();
+const chatId = -1009000000000 - Math.floor(Math.random() * 1e6);
+const channel = `u:${chatId}`;
+const sent: string[] = [];
+const fake = { telegram: async () => {}, email: async () => {}, telegramRich: async (_c: number, html: string) => void sent.push(html) } as unknown as Transport;
+const unknownStock = { checkStock: async () => ({ state: "unknown" as const }) };
+const DAY = 86_400_000;
+let ok = true;
+const check = (name: string, cond: boolean, detail?: unknown) => {
+  console.log(`${cond ? "✅" : "❌"} ${name}`, cond ? "" : (detail ?? ""));
+  if (!cond) ok = false;
+};
+
+class Revert extends Error {}
+
+async function run(db: Database) {
+  let id = 0;
+  const say = async (text: string, o: Partial<RawPost> & { ago?: number } = {}) => {
+    const post: RawPost = { id: ++id, postedAt: new Date(Date.now() - (o.ago ?? 0)), text, links: [], ...o };
+    await ingestReaderChat(db, { chatId, title: "Prueba señales" }, [post], id === 1 ? undefined : { lastPostId: id - 1 });
+    return post;
+  };
+  const row = async (ext: number) => (await db.select().from(schema.dealPosts).where(sql`${schema.dealPosts.channelId} = ${channel} and ${schema.dealPosts.externalId} = ${ext}`))[0]!;
+
+  await db.execute(sql`insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, raw_user_meta_data)
+    values (${userId}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${`smoke-${userId.slice(0, 8)}@example.invalid`}, now(), now(), '{}'::jsonb)`);
+  await db.execute(sql`update profiles set telegram_chat_id = ${900_000_000 + Math.floor(Math.random() * 1e6)}, radar_hot_level = 2 where id = ${userId}`);
+  await say("hola");
+  await db.execute(sql`update deal_subscriptions set created_at = now() - interval '90 days' where user_id = ${userId}`);
+
+  // Historial
+  const title = "Freidora de aire Oster 5 litros CKSTAF50 digital";
+  const link = `https://prueba-${chatId * -1}.cl/producto/freidora-oster-5-litros`;
+  for (const [ago, price] of [[60, "40.000"], [30, "35.000"], [10, "30.000"]] as const) await say(`${title}\n$${price}`, { links: [link], ago: ago * DAY });
+  const p = await row((await say(`${title}\n$90.000 -> $20.000 (78% OFF)`, { links: [link] })).id);
+  const h = (await ownHistory(db, [p])).get(p.id);
+  check("Historial: mínimo, primera vez y días", h?.min === 30000 && h.firstPrice === 40000 && h.days === 3, h);
+  check("Ficha corta guardada", p.title === title && p.priceNow === 20000 && p.priceKeys.length >= 1, p.title);
+  await scoreHotPosts(db);
+  const [m] = await db.select().from(schema.dealMatches).where(sql`${schema.dealMatches.postId} = ${p.id} and ${schema.dealMatches.userId} = ${userId}`);
+  check("Con historial propio, la baja real se destaca", !!m?.hot && m.reasons[0]!.includes("bajo su precio más bajo"), m?.reasons);
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  check("El aviso lo explica", sent.some((t) => t.includes("Más barato que nunca en tus canales")), sent);
+
+  // Pedido
+  const asked = await requestReply(db, userId, { query: "Freidora", maxPrice: 25000 });
+  check("Pedido: confirma y muestra lo que ya salió", asked.html.includes("freidora bajo $25.000") && asked.html.includes("$20.000"), asked.html);
+  sent.length = 0;
+  await say("Freidora de aire Philips 4 litros HD9252\n$24.990", { links: ["https://prueba.cl/producto/philips-hd9252"] });
+  await say("Freidora de aire Thomas 7 litros TH-AF70\n$54.990", { links: ["https://prueba.cl/producto/thomas-af70"] });
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  check("Pedido: avisa solo la que cumple el precio", sent.length === 1 && sent[0]!.includes("Philips") && sent[0]!.includes("Pediste"), sent);
+  check("Pedido: /avisos lo lista", (await requestsReply(db, userId)).html.includes("freidora"));
+
+  // Ediciones y señales
+  const live = await say("Mouse gamer Logitech G203 negro\n$19.990", { links: ["https://prueba.cl/producto/g203"], views: 100 });
+  await updateEngagement(db, channel, [{ ...live, edited: true, text: "Mouse gamer Logitech G203 negro\n$14.990", views: 900, forwards: 12, badReactions: 2, reactions: 3 }]);
+  const e = await row(live.id);
+  check("Edición: precio nuevo", e.priceNow === 14990 && e.prices[0] === 14990, e.priceNow);
+  check("Vistas, reenvíos y 👎", e.views === 900 && e.forwards === 12 && e.badReactions === 2 && e.reactions === 3, e);
+  await updateEngagement(db, channel, [{ ...live, edited: true, text: "❌ AGOTADO\nMouse gamer Logitech G203 negro\n$14.990" }]);
+  check("Edición: agotado", (await row(live.id)).flags.includes("agotada"));
+
+  // Fijados
+  await savePinned(db, chatId, [live]);
+  const pinned = (await row(live.id)).pinned;
+  await savePinned(db, chatId, []);
+  check("Fijar y desfijar", pinned && !(await row(live.id)).pinned);
+
+  // BIN
+  const bin = `4${String(Math.floor(Math.random() * 1e5)).padStart(5, "1")}`;
+  const q = await say("alguien tiene los 6 primeros digitos de bci para varsovienne?");
+  const a = await say(`${bin} 30%`, { replyTo: q.id });
+  await say("me sirvió, gracias!!", { replyTo: a.id });
+  await say("a mi no me funcionó");
+  await say("te paso el dato mañana");
+  const [b] = await db.select().from(schema.dealBins).where(eq(schema.dealBins.bin, bin));
+  check("BIN: votos del grupo", b?.groupYes === 1 && b.groupNo === 1, b);
+
+  // Rescate de mensajes antiguos: recorre todo una vez y no se repite.
+  await backfillPrices(db, 30_000);
+  const [state] = await db.select().from(schema.botState).where(eq(schema.botState.id, "precios_v1"));
+  check("Rescate del historial: termina y no se repite", state?.lastUpdateId === -1 && (await backfillPrices(db, 1000)) === 0, state);
+}
+
+try {
+  await root.transaction(async (tx) => {
+    await run(tx as unknown as Database);
+    throw new Revert();
+  });
+} catch (err) {
+  if (!(err instanceof Revert)) throw err;
+} finally {
+  await root.$client.end();
+}
+console.log(ok ? "\n✅ Señales OK" : "\n❌ Falló");
+process.exitCode = ok ? 0 : 1;

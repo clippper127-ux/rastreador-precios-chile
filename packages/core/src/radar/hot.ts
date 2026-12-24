@@ -28,6 +28,8 @@ export const CROWD_MIN = 180;
 /** Desde cuántas reacciones y respuestas suman puntaje (con menos, la oferta vale lo mismo que al salir). */
 export const CROWD_REACTIONS = 8;
 export const CROWD_REPLIES = 3;
+/** Reenvíos: en los canales casi nadie reacciona, pero la gente comparte lo que vale la pena. */
+export const CROWD_FORWARDS = 8;
 
 export interface HotGateInput {
   ageMin: number;
@@ -85,6 +87,14 @@ export interface HotInput {
   flags: string[];
   reactions?: number;
   replies?: number;
+  badReactions?: number;
+  /** Reenvíos y vistas, lo normal en ese canal (reenvíos por vista) y cuánto más visto es que sus vecinos (1 = igual). */
+  forwards?: number;
+  views?: number;
+  forwardRate?: number;
+  viewsRatio?: number;
+  /** Precios anteriores de este producto en los canales (ver prices.ts). */
+  known?: { at: Date; price: number }[];
   /** Mínimo histórico conocido de la publicación enlazada, si la hay. */
   historicalMin?: number | null;
   /** Conversación en el chat: cuántos otros mensajes hablan de lo mismo en ±3 h. */
@@ -126,11 +136,11 @@ const fmtCLP = (n: number) => `$${n.toLocaleString("es-CL")}`;
  * - verified: el historial tiene 2+ precios del último año → realPct (puede ser ≤ 0: no es más barato que antes).
  * - Sin historial suficiente → undefined (no se puede comprobar).
  */
-export function historyCheck(text: string, today = new Date()): { realPct: number; refMin: number; refDate: Date; now: number } | undefined {
+export function historyCheck(text: string, today = new Date(), known: { at: Date; price: number }[] = []): { realPct: number; refMin: number; refDate: Date; now: number } | undefined {
   const card = dealCard({ text });
   const now = card.now;
   if (now == null) return undefined;
-  const recent = datedHistory(text).filter((h) => today.getTime() - h.at.getTime() <= 365 * DAY && h.at.getTime() <= today.getTime() + DAY);
+  const recent = [...datedHistory(text), ...known].filter((h) => today.getTime() - h.at.getTime() <= 365 * DAY && h.at.getTime() <= today.getTime() + DAY);
   // El historial cuenta solo si trae algo más que el "antes" del mensaje.
   const distinct = new Set(recent.map((h) => h.price));
   if (recent.length < 2 || (distinct.size === 1 && card.before != null && distinct.has(card.before))) return undefined;
@@ -157,7 +167,7 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
 
   // Descuento sobre un "precio anterior" inflado (p. ej. perfume de $1.900.990 "91% OFF" a $165.990): no cuenta.
   const inflated = suspiciousDiscount(p.text, p.prices, p.discountPct ?? 0);
-  const check = historyCheck(p.text, p.today);
+  const check = historyCheck(p.text, p.today, p.known);
   let d = inflated ? 0 : (p.discountPct ?? 0);
   if (inflated) reasons.push(`descuento dudoso: ${inflated}`);
   if (check && d > 0) {
@@ -223,6 +233,22 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
   if (rep >= CROWD_REPLIES) {
     score += rep >= 10 ? 3 : rep >= 5 ? 2 : 1;
     reasons.push(`${rep} respuestas`);
+  }
+
+  // Reenvíos: solo si se comparte bastante más que lo normal de ese canal.
+  const fw = looksLikeDeal ? (p.forwards ?? 0) : 0;
+  if (fw >= CROWD_FORWARDS && p.views && fw / p.views >= 2.5 * (p.forwardRate ?? 0)) {
+    score += fw >= 40 ? 3 : fw >= 20 ? 2 : 1;
+    reasons.push(`${fw} personas la reenviaron`);
+  }
+  if (looksLikeDeal && (p.viewsRatio ?? 0) >= 1.8) {
+    score += 1;
+    reasons.push("más vista que lo normal en su canal");
+  }
+  const bad = p.badReactions ?? 0;
+  if (bad >= 3 && bad >= (p.reactions ?? 0)) {
+    score -= 4;
+    reasons.push(`${bad} reacciones negativas`);
   }
 
   if (asks > 0) {

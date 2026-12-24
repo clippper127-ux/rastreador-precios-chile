@@ -1,12 +1,13 @@
-import { Radio, Send } from "lucide-react";
+import { Radio, Send, Store } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 /** Pestañas del Radar: lo que se está leyendo y lo que el bot ya mandó. */
-export function RadarTabs({ current }: { current: "radar" | "enviadas" }) {
+export function RadarTabs({ current }: { current: "radar" | "tiendas" | "enviadas" }) {
   const tabs = [
     { id: "radar", href: "/radar", label: "Radar", icon: Radio },
-    { id: "enviadas", href: "/radar/enviadas", label: "Enviadas al bot", icon: Send },
+    { id: "tiendas", href: "/radar/tiendas", label: "Por tienda", icon: Store },
+    { id: "enviadas", href: "/radar/enviadas", label: "Enviadas", icon: Send },
   ] as const;
   return (
     <nav aria-label="Secciones del radar" className="-mt-4 mb-2 flex gap-1 rounded-full border bg-muted/50 p-1 sm:w-fit">
@@ -20,7 +21,7 @@ export function RadarTabs({ current }: { current: "radar" | "enviadas" }) {
             current === id ? "bg-background text-foreground shadow-soft" : "text-muted-foreground hover:text-foreground",
           )}
         >
-          <Icon aria-hidden className="size-4" />
+          <Icon aria-hidden className="hidden size-4 min-[400px]:block" />
           {label}
         </Link>
       ))}

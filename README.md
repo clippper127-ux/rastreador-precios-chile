@@ -123,7 +123,7 @@ solo mensaje. Se configuran por producto (detalle → **Alertas**) y quedan toda
 
 El bot responde **al instante** por webhook (`/api/telegram` en la web publicada). Se activa solo: el worker comprueba
 que la web tenga el mismo `TELEGRAM_BOT_TOKEN` y lo registra. Si la web falla, vuelve a leer los mensajes en cada pasada.
-Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/gustos`, `/diario`, `/clave`, `/ayuda`.
+Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/gustos`, `/avisos`, `/diario`, `/clave`, `/ayuda`.
 Prueba sin enviar nada real: `pnpm --filter @rastreador/db exec tsx src/smoke-bot.ts` (base local).
 
 **Grupos de ofertas:** reenvíale al bot cualquier mensaje de un grupo (o pega un link). Si trae links de
@@ -181,6 +181,11 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Filtros por categoría** (Radar → Qué avisarte): "Nunca avisarme de" (p. ej. Ropa interior), "Avisarme solo de"
   y palabras bloqueadas. Se aplican a destacadas y errores de precio; lo que sigues y tus palabras a vigilar llegan igual.
   Las categorías se detectan por palabras del mensaje (`packages/core/src/radar/categories.ts`).
+- **Pedidos:** "avísame si sale una freidora bajo 40.000" (al bot o en Radar) vigila todos tus grupos; `/avisos` los lista.
+- **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta
+  descuentos y sale en el aviso y en **Radar → Por tienda**. Se guarda un número por producto, no nombres ni links.
+- **Señales de Telegram:** reenvíos, vistas, reacciones negativas, ediciones ("AGOTADO", cambio de precio) y mensajes fijados.
+  Prueba (no deja nada guardado): `pnpm --filter @rastreador/db exec tsx src/smoke-signals.ts`.
 - **Frecuencia:** el workflow `Radar` corre cada 5 min (repo público) (`pnpm radar:once`). Si tu PC está prendido, el
   **radar del PC** pregunta cada minuto por mensajes nuevos y avisa al tiro; mientras está activo (latido en
   `/api/health` → `radarLive`), GitHub se salta sus pasadas para no gastar minutos.

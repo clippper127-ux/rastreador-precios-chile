@@ -1,9 +1,10 @@
 "use server";
 
-import { DEAL_CATEGORIES, DEAL_CATEGORY_IDS, tasteSummary } from "@rastreador/core";
+import { cleanRequest, DEAL_CATEGORIES, DEAL_CATEGORY_IDS, parseClp, tasteSummary } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { notifyDealMatches, pollPublicChannels, scoreHotPosts, subscribeChannel, tasteOf } from "@rastreador/db/radar";
+import { addRequest, removeRequest, REQUESTS_MAX, requestText } from "@rastreador/db/requests";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -26,6 +27,28 @@ export async function addChannel(_prev: RadarMsg, form: FormData): Promise<Radar
   const r = await subscribeChannel(db(), uid, String(form.get("channel") ?? ""));
   revalidatePath("/radar");
   return "error" in r ? r : { ok: `Agregado: ${r.title}` };
+}
+
+/** Pedido desde la página: producto y precio máximo opcional. */
+export async function addDealRequest(_prev: RadarMsg, form: FormData): Promise<RadarMsg> {
+  const uid = await userId();
+  if (!(await takeRateLimit(db(), `pedidos:${uid}`, 20, 3600))) return { error: "Agregaste muchos seguidos. Prueba en un rato." };
+  const price = String(form.get("max") ?? "").trim();
+  const max = price ? parseClp(price.replace(/^\$\s*/, "").replace(/[^\d.,]/g, "")) : undefined;
+  if (price && !max) return { error: "No entendí el precio. Escríbelo completo, por ejemplo 40.000." };
+  const q = cleanRequest(String(form.get("query") ?? ""), max);
+  if (!q) return { error: "Escribe el producto, por ejemplo: freidora de aire." };
+  const row = await addRequest(db(), uid, q);
+  if (!row) return { error: `Ya tienes ${REQUESTS_MAX} pedidos. Quita alguno primero.` };
+  revalidatePath("/radar");
+  return { ok: `Listo, vigilo ${requestText(row)}.` };
+}
+
+export async function removeDealRequest(id: number): Promise<void> {
+  const uid = await userId();
+  if (!Number.isSafeInteger(id)) return;
+  await removeRequest(db(), uid, id);
+  revalidatePath("/radar");
 }
 
 /** 👍 (1) / 👎 (-1) / quitar (null) de una oferta que el bot le mandó. Enseña qué mandar, igual que en Telegram. */
