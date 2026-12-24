@@ -1,6 +1,7 @@
 import "server-only";
 import { adapters, EXTENSION_STORES } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { usageReport } from "@rastreador/db/usage";
 import { desc, sql } from "drizzle-orm";
 import { db } from "./db";
 
@@ -81,6 +82,7 @@ export async function getSystemStatus() {
   const channels = await d.select().from(schema.dealChannels).orderBy(desc(schema.dealChannels.lastCheckedAt)).limit(30);
   const events = await d.select().from(schema.saleEvents).orderBy(schema.saleEvents.startsOn);
 
+  const traffic = await usageReport(d);
   const dbMb = Number(usage?.db_bytes ?? 0) / 1024 / 1024;
   return {
     stores: storeRows,
@@ -95,6 +97,7 @@ export async function getSystemStatus() {
       ghaRuns: usage?.gha_runs ?? 0,
       ghaMinutes: usage?.gha_minutes ?? 0,
       ghaLimit: GHA_LIMIT_MIN,
+      traffic,
     },
     alerts: Object.fromEntries(alerts.map((a) => [a.status, a.n])) as Record<string, number>,
     failedAlerts,

@@ -1,5 +1,6 @@
 import { createDb, schema } from "@rastreador/db";
 import { deliverPendingAlerts, httpTransport } from "@rastreador/db/alerts";
+import { checkUsage, saveTraffic } from "@rastreador/db/usage";
 import { falabellaPass } from "@rastreador/db/falabella";
 import { refreshSentDeals } from "@rastreador/db/live-deals";
 import { checkCollectionBudgets } from "@rastreador/db/collections";
@@ -77,6 +78,7 @@ async function main() {
     } catch (err) {
       console.warn("Revisión de ofertas enviadas:", (err as Error).message);
     }
+    await checkUsage(db, env.appUrl, httpTransport(deliveryCfg)).catch((err: Error) => console.warn("Consumo:", err.message.slice(0, 160)));
     const listsNotified = await checkCollectionBudgets(db, env.appUrl, httpTransport(deliveryCfg));
     await db
       .update(schema.fetchRuns)
@@ -109,6 +111,7 @@ async function main() {
     await ping("fail", (err as Error).stack);
     throw err;
   } finally {
+    await saveTraffic(db, "precios");
     await db.$client.end();
   }
 }

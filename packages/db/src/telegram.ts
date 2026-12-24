@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, adapters, parseListingUrl, parseRequest } from "@rastreador/core";
+import { EXTENSION_STORES, adapters, parseJudge, parseListingUrl, parseRequest } from "@rastreador/core";
 import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -16,12 +16,14 @@ import {
   finishedHuntReply,
   helpReply,
   huntReply,
+  judgeReply,
   listReply,
   muteReply,
   pauseReply,
   requestReply,
   requestsReply,
   searchReply,
+  shoppingReply,
   setTarget,
   targetInText,
   tasteReply,
@@ -268,7 +270,7 @@ export function parseCommand(text: string): { name: string; arg: string } | unde
   const raw = m[1]!.toLowerCase();
   const alias: Record<string, string> = {
     help: "ayuda", menu: "ayuda", contraseña: "clave", contrasena: "clave", password: "clave", cupon: "cupones", cupón: "cupones",
-    oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista", aviso: "avisos", pedidos: "avisos", alertas: "avisos",
+    oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista", aviso: "avisos", lista_compras: "compras", compra: "compras", super: "compras", pedidos: "avisos", alertas: "avisos",
   };
   return { name: alias[raw] ?? raw, arg: (m[2] ?? "").trim() };
 }
@@ -287,6 +289,13 @@ async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: 
       return send(await binsReply(db, userId, cfg.appUrl, term));
     case "buscar":
       return send(await huntReply(db, userId, cfg.appUrl, term, () => sendTelegram(cfg.token, chatId, `🔎 Buscando cupones de "${term}" en internet. Tarda cerca de un minuto.`)));
+    case "conviene": {
+      if (!arg) return sendTelegram(cfg.token, chatId, "Dime qué producto y a qué precio, por ejemplo: /conviene freidora oster 5 l a 34.990. O reenvíame la oferta.");
+      const ask = parseJudge(`conviene ${arg}`);
+      return send(await judgeReply(db, userId, cfg.appUrl, { text: arg, urls: urlsInMessage({ text: arg }), ...ask }));
+    }
+    case "compras":
+      return send(await shoppingReply(db, userId, cfg.appUrl, arg, () => sendTelegram(cfg.token, chatId, "🛒 Comparando precios. Tarda menos de un minuto.")));
     case "avisos":
       return send(await requestsReply(db, userId));
     case "gustos":
@@ -329,7 +338,7 @@ async function runButton(db: Database, cfg: BotConfig, chatId: number, messageId
 
 async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage): Promise<{ linked?: boolean; tracked?: number }> {
   const chatId = msg.chat.id;
-  const text = (msg.text ?? "").trim();
+  const text = (msg.text ?? (msg.forward_origin ? msg.caption : undefined) ?? "").trim();
   const cmd = parseCommand(text);
 
   if (cmd?.name === "start" && /^[A-Za-z0-9_-]{6,40}$/.test(cmd.arg)) {
@@ -367,13 +376,25 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
   if (urls.length) {
     // "avísame bajo 25.000" junto al link. En un reenvío los precios son de la oferta, no un pedido.
     const own = msg.forward_origin ? "" : (msg.text ?? msg.caption ?? "").replace(/https?:\/\/\S+/g, " ");
-    const reply = await handleLinks(db, owner.id, urls, cfg.appUrl, targetInText(own));
-    await sendTelegram(cfg.token, chatId, reply.text, { buttons: reply.buttons });
-    return { tracked: reply.tracked };
+    const target = targetInText(own);
+    const ask = parseJudge(own);
+    // "¿conviene?" + link: solo la opinión. Un link solo, o una oferta reenviada: se sigue (si se puede) y se opina.
+    const reply = ask ? undefined : await handleLinks(db, owner.id, urls, cfg.appUrl, target);
+    if (reply?.tracked) await sendTelegram(cfg.token, chatId, reply.text, { buttons: reply.buttons });
+    if (target) return { tracked: reply?.tracked ?? 0 };
+    const opinion = await judgeReply(db, owner.id, cfg.appUrl, { text: msg.text ?? msg.caption ?? "", urls, ...(ask?.price && { price: ask.price }), ...(ask && ask.title.length >= 8 && { title: ask.title }) });
+    await sendReply(cfg, chatId, opinion);
+    return { tracked: reply?.tracked ?? 0 };
   }
   const answer = await answerPending(db, owner.id, owner.botPending, text);
   if (answer) {
     await sendReply(cfg, chatId, answer);
+    return {};
+  }
+  // "¿conviene la freidora oster 5 l a 34.990?", o una oferta reenviada sin link.
+  const ask = parseJudge(text);
+  if ((ask && ask.title.length >= 4) || (msg.forward_origin && text.length >= 15)) {
+    await sendReply(cfg, chatId, await judgeReply(db, owner.id, cfg.appUrl, { text, urls: [], ...ask }));
     return {};
   }
   // "avísame si sale una freidora bajo 40.000".

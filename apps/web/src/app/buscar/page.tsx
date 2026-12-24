@@ -1,5 +1,6 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type SearchResult } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type ResultGroup, type SearchResult, type StoreCoupon, couponFor } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, SearchX } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -44,6 +45,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const google = user ? searchGoogle(user.id, q) : Promise.resolve(undefined);
   const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
   mentions.catch(() => {}); // seenFor lo maneja.
+  const coupons = user ? activeCoupons(db(), user.id).catch(() => []) : Promise.resolve([]);
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -60,7 +62,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
 
-  const common = { q, loose, live, mentions, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
+  const common = { q, loose, live, mentions, coupons, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
 
   return (
     <div className="flex flex-col gap-6">
@@ -104,6 +106,7 @@ async function Results({
   google: googleSearch,
   waiting = false,
   mentions,
+  coupons: couponList,
 }: {
   q: ReturnType<typeof parseQuery>;
   loose: boolean;
@@ -115,6 +118,7 @@ async function Results({
   /** Adelanto mientras Google Shopping responde. */
   waiting?: boolean;
   mentions: ReturnType<typeof mentionsFor>;
+  coupons: Promise<StoreCoupon[]>;
 }) {
   const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
@@ -138,7 +142,7 @@ async function Results({
   const groups = mixStores(exact);
   const inStores = storeCounts(groups);
   const shown = groups.slice(0, 40);
-  const history = await seenFor(mentions, shown);
+  const [history, coupons] = await Promise.all([seenFor(mentions, shown), couponList]);
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
@@ -227,12 +231,22 @@ async function Results({
           )}
           <div className="grid gap-4 lg:grid-cols-2">
             {shown.map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} />
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} />
             ))}
           </div>
         </>
       )}
     </section>
+  );
+}
+
+/** Un cupón por tienda del producto, si hay uno vigente que podría servirle. */
+function couponsOf(g: ResultGroup, names: Record<string, string>, coupons: StoreCoupon[]): Record<string, StoreCoupon> {
+  return Object.fromEntries(
+    g.items.flatMap((i) => {
+      const c = coupons.length ? couponFor({ title: g.title, price: i.bestNoCard, store: names[i.storeId] ?? i.storeId }, coupons) : undefined;
+      return c ? [[i.storeId, c]] : [];
+    }),
   );
 }
 

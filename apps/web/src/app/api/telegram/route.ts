@@ -1,4 +1,5 @@
 import { handleUpdate, validWebhookSecret, type TgUpdate } from "@rastreador/db/telegram";
+import { saveTraffic } from "@rastreador/db/usage";
 import { after, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { deliveryConfig } from "@/lib/notify";
@@ -25,6 +26,9 @@ export async function POST(req: Request) {
     return new NextResponse(null, { status: 400 });
   }
   // Un cuerpo vacío es la comprobación del worker antes de registrar el webhook.
-  if (typeof update?.update_id === "number") after(() => handleUpdate(db(), { token, appUrl: deliveryConfig().appUrl }, update));
+  if (typeof update?.update_id === "number") after(async () => {
+    await handleUpdate(db(), { token, appUrl: deliveryConfig().appUrl }, update);
+    await saveTraffic(db(), "bot", 50_000);
+  });
   return NextResponse.json({ ok: true });
 }

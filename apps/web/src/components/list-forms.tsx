@@ -1,8 +1,8 @@
 "use client";
 
-import { ListPlus, Plus } from "lucide-react";
+import { ListPlus, Loader2, Plus } from "lucide-react";
 import { useActionState } from "react";
-import { addToList, createList, updateList, type ListMsg } from "@/app/list-actions";
+import { addShoppingItems, addToList, createList, updateList, type ListMsg } from "@/app/list-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -77,6 +77,34 @@ export function AddToListForm({ productId, lists }: { productId: string; lists: 
         <ListPlus aria-hidden /> Agregar
       </Button>
       <div className="w-full">
+        <Msg m={state} />
+      </div>
+    </form>
+  );
+}
+
+/** Lista de compras: varias cosas de una vez. */
+export function ShoppingForm() {
+  const [state, action, pending] = useActionState(addShoppingItems, undefined);
+  return (
+    <form action={action} className="flex flex-col gap-3">
+      <label htmlFor="items" className="text-sm font-medium">
+        ¿Qué necesitas? Una cosa por línea, con la cantidad adelante
+      </label>
+      <textarea
+        id="items"
+        name="items"
+        rows={4}
+        maxLength={1500}
+        required
+        placeholder={"2 leche descremada 1 litro\narroz\ndetergente ariel 3 litros"}
+        className="w-full rounded-xl border bg-background p-3 text-base outline-none focus-visible:border-ring focus-visible:ring-4 focus-visible:ring-ring/15 sm:text-sm"
+      />
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" disabled={pending}>
+          {pending && <Loader2 aria-hidden className="animate-spin" />}
+          Agregar
+        </Button>
         <Msg m={state} />
       </div>
     </form>

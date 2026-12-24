@@ -119,6 +119,71 @@ const woo = (domain: string, name: string): SearchSource => {
   return { id, name, searchUrl: url, search: async (q, ctx) => parseWooSearch(await textOf(await ctx.fetch(url(q)), id), id) };
 };
 
+/** Acuenta: los productos vienen como datos de Next.js (texto JSON dentro de otro texto) en la página de búsqueda. */
+export function parseAcuentaSearch(html: string, storeId: string): SearchResult[] {
+  let data = "";
+  for (const m of html.matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g)) {
+    try {
+      data += JSON.parse(m[1]!) as string;
+    } catch {
+      /* trozo cortado: se ignora */
+    }
+  }
+  const out: SearchResult[] = [];
+  const text = (s: string) => JSON.parse(`"${s}"`) as string;
+  for (const m of data.matchAll(/\{"name":"((?:[^"\\]|\\.)+)","price":(\d+),"photosUrl"/g)) {
+    // Los campos siguientes son de este producto hasta que empieza otro.
+    const next = data.indexOf('{"name":"', m.index + 10);
+    const rest = data.slice(m.index, next > 0 ? next : m.index + 6_000);
+    const slug = rest.match(/"slug":"([^"]+)"/)?.[1];
+    const price = toCLP(Number(m[2]));
+    if (!slug || !price) continue;
+    const url = `https://www.acuenta.cl/p/${slug}`;
+    if (out.some((x) => x.url === url)) continue;
+    const brand = rest.match(/"brand":"((?:[^"\\]|\\.)*)"/)?.[1];
+    out.push({ storeId, url, title: text(m[1]!), brand: brand ? text(brand) : undefined, priceNormal: price, stockStatus: /"isAvailable":false/.test(rest) ? "out_of_stock" : "in_stock", sellerType: "store" });
+  }
+  return out;
+}
+
+/** Farmacias Ahumada: nombre, precio de venta y precio normal (tachado) de cada ficha del listado. */
+export function parseAhumadaSearch(html: string, storeId: string): SearchResult[] {
+  const out: SearchResult[] = [];
+  for (const tile of html.split(/class="product product-tile-wrapper/).slice(1, 41)) {
+    const link = tile.match(/class="pdp-link">[\s\S]*?href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    const block = tile.match(/<div class="price">([\s\S]{0,6000})/)?.[1] ?? "";
+    const money = (s: string | undefined) => toCLP(s?.match(/\$\s?(\d{1,3}(?:\.\d{3})+|\d{3,})/)?.[1]);
+    const sales = money(block.match(/class="sales[\s\S]{0,1500}/)?.[0]);
+    const list = money(block.match(/class="[^"]*(?:strike-through|\blist\b)[\s\S]{0,800}/)?.[0]);
+    const price = sales ?? list;
+    if (!link || !price) continue;
+    const url = new URL(link[1]!, "https://www.farmaciasahumada.cl").toString();
+    if (out.some((x) => x.url === url)) continue;
+    const old = list && list > price ? list : undefined;
+    out.push({
+      storeId,
+      url,
+      title: decodeEntities(plain(link[2]!)).trim(),
+      imageUrl: tile.match(/<img class="tile-image"\s+src="(https:[^"]+)"/)?.[1]?.replace(/&amp;/g, "&"),
+      priceNormal: old ?? price,
+      priceOffer: old ? price : undefined,
+      stockStatus: "in_stock",
+      sellerType: "store",
+    });
+  }
+  return out;
+}
+
+const LETTERS: Record<string, string> = { acute: "áéíóúÁÉÍÓÚ", tilde: "ñÑ", uml: "üÜ" };
+const decodeEntities = (s: string) =>
+  s.replace(/&([a-zA-Z])(acute|tilde|uml);/g, (all, c: string, k: string) => [...LETTERS[k]!].find((l) => l.normalize("NFD")[0] === c) ?? all);
+
+const page = (domain: string, name: string, path: (q: string) => string, parse: (html: string, id: string) => SearchResult[]): SearchSource => {
+  const id = siteStoreId(domain);
+  const url = (q: string) => `https://www.${domain}${path(encodeURIComponent(q))}`;
+  return { id, name, searchUrl: url, search: async (q, ctx) => parse(await textOf(await ctx.fetch(url(q)), id), id) };
+};
+
 /** Tiendas chilenas con buscador abierto. Agregar una = una línea (antes, medirla con `search:probe`). */
 export const OPEN_SHOPS: SearchSource[] = [
   shopify("bold.cl", "Bold"),
@@ -130,7 +195,15 @@ export const OPEN_SHOPS: SearchSource[] = [
   shopify("mashini.cl", "Mashini"),
   shopify("crossmountain.cl", "Cross Mountain"),
   woo("clubdeperrosygatos.cl", "Club de Perros y Gatos"),
+  page("acuenta.cl", "Acuenta", (q) => `/search?name=${q}`, parseAcuentaSearch),
+  page("farmaciasahumada.cl", "Farmacias Ahumada", (q) => `/search?q=${q}`, parseAhumadaSearch),
 ];
+
+/**
+ * Dónde se compara la lista de compras. Lider no está a propósito: su robots.txt es ambiguo (lista /search* como
+ * prohibido) y ante la duda no se usa; Tottus, Unimarc y Cugat bloquean programas.
+ */
+export const GROCERY_STORES = ["jumbo", "santaisabel", siteStoreId("acuenta.cl"), siteStoreId("farmaciasahumada.cl")];
 
 // ─── Google Shopping (vía SerpApi, con la clave de la persona) ───────────────
 

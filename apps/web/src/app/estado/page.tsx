@@ -1,6 +1,7 @@
 import { schema } from "@rastreador/db";
+import { LIMITS } from "@rastreador/db/usage";
 import { eq } from "drizzle-orm";
-import { Activity, CalendarDays, CheckCircle2, CircleSlash, Database, Gauge, Radio, ShieldAlert, Timer, Trash2, TriangleAlert } from "lucide-react";
+import { Activity, ArrowDownToLine, CalendarDays, CheckCircle2, CircleSlash, Database, Gauge, Radio, ShieldAlert, Timer, Trash2, TriangleAlert } from "lucide-react";
 import type { Metadata } from "next";
 import { confirmSaleEvent, deleteSaleEvent, resetStoreBackoff, setStorePaused } from "@/app/status-actions";
 import { AddEventForm } from "@/components/events-admin";
@@ -67,9 +68,18 @@ export default async function EstadoPage() {
         </p>
       )}
 
-      <section aria-label="Uso de planes gratis" className="grid gap-4 sm:grid-cols-3">
+      <section aria-label="Uso de planes gratis" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Meter label="Base de datos (Supabase)" value={s.usage.dbMb} max={s.usage.dbLimitMb} unit="MB" icon={Database} />
         <Meter label="Minutos de Actions este mes (worker)" value={s.usage.ghaMinutes} max={s.usage.ghaLimit} unit="min" icon={Timer} />
+        <div className="flex flex-col gap-2">
+          <Meter label="Tráfico de la base, 30 días" value={s.usage.traffic.last30 / 1e9} max={LIMITS.egressBytes / 1e9} unit="GB" icon={ArrowDownToLine} />
+          <p className="px-1 text-xs text-muted-foreground">
+            {s.usage.traffic.monthly != null
+              ? `A este ritmo: ${(s.usage.traffic.monthly / 1e9).toLocaleString("es-CL", { maximumFractionDigits: 1 })} GB al mes.`
+              : "Se empezó a medir hace poco: el ritmo mensual aparece en un par de días."}{" "}
+            Medido por la app; el número oficial está en Supabase.
+          </p>
+        </div>
         <div className="rounded-xl border bg-card p-4 shadow-soft">
           <p className="flex items-center gap-2 text-sm text-muted-foreground">
             <Activity aria-hidden className="size-4" /> Datos

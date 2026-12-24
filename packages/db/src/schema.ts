@@ -604,6 +604,30 @@ export const collectionItems = pgTable(
   (t) => [primaryKey({ columns: [t.collectionId, t.watchId] })],
 );
 
+/** Lista de compras: cosas sueltas ("leche sin lactosa 1 litro"), no productos seguidos. */
+export const shoppingItems = pgTable(
+  "shopping_items",
+  {
+    id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: uuid("user_id").notNull(),
+    name: text("name").notNull(),
+    qty: integer("qty").notNull().default(1),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("shopping_items_user_name_uq").on(t.userId, t.name)],
+);
+
+/** Bytes que cada programa bajó de la base por día: aproxima el tráfico que cobra Supabase (ver usage.ts). */
+export const usageDaily = pgTable(
+  "usage_daily",
+  {
+    day: date("day").notNull(),
+    source: text("source").notNull(),
+    bytes: bigint("bytes", { mode: "number" }).notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.source] })],
+);
+
 // ─── IAs propias (claves pegadas en Ajustes) ────────────────────────────────
 
 /**

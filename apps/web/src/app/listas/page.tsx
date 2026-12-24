@@ -1,5 +1,5 @@
 import { formatCLP } from "@rastreador/core";
-import { ListChecks } from "lucide-react";
+import { ListChecks, ShoppingBasket } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BudgetBar } from "@/components/budget-bar";
@@ -20,6 +20,15 @@ export default async function ListasPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Listas" description="Agrupa productos (Navidad, setup...) con un presupuesto. Te avisamos cuando la lista completa quede bajo él." />
+      <Link href="/listas/compras" className="flex items-center gap-4 rounded-xl border bg-card p-4 shadow-soft transition-shadow hover:shadow-lift sm:p-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-accent-foreground">
+          <ShoppingBasket aria-hidden className="size-5" />
+        </span>
+        <span>
+          <span className="block font-medium">Lista de compras</span>
+          <span className="block text-sm text-muted-foreground">Anota lo del supermercado y te digo dónde conviene comprarlo todo junto.</span>
+        </span>
+      </Link>
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Nueva lista</CardTitle>

@@ -1,6 +1,7 @@
 import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { backfillBinsOnce, fixBrandStoresOnce, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
+import { saveTraffic } from "@rastreador/db/usage";
 import { backfillPrices } from "@rastreador/db/prices";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
@@ -71,6 +72,7 @@ async function main() {
     if (binAlerts) console.log(`Avisos de BIN nuevos: ${binAlerts}`);
     console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · imágenes leídas: ${images.read} (${images.offers} ofertas) · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);
   } finally {
+    await saveTraffic(db, "radar");
     await db.$client.end();
   }
 }

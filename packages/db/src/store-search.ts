@@ -1,0 +1,125 @@
+import {
+  adapters,
+  falabellaSearch,
+  isAllowed,
+  OPEN_SHOPS,
+  parseQuery,
+  parseRobots,
+  solotodoSearch,
+  type ParsedQuery,
+  type RobotsRules,
+  type SearchResult,
+  type SearchSource,
+} from "@rastreador/core";
+import type { Database } from "./client";
+import { takeRateLimit } from "./rate-limit";
+import * as schema from "./schema";
+
+/*
+ * Búsqueda en servidor (funciona desde el celular, sin extensión): tiendas con búsqueda permitida por robots.txt
+ * (Hites, La Polar, Falabella, tiendas Shopify y WooCommerce...). Una request por tienda y consulta, caché de 30 min,
+ * máximo 6 búsquedas/min por tienda entre todos los usuarios. SoloTodo y Google Shopping suman el resto.
+ */
+
+const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+const CACHE_MS = 30 * 60_000;
+/** Pedido a una tienda: nuestro nombre, español y 10 s como máximo. */
+export const storeFetch = (u: string, init?: RequestInit) =>
+  fetch(u, { ...init, headers: { "user-agent": UA, "accept-language": "es-CL,es;q=0.9", ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) });
+const cache = new Map<string, { at: number; results: SearchResult[] }>();
+const robotsCache = new Map<string, { at: number; rules: RobotsRules }>();
+
+export function queryKey(q: ParsedQuery): string {
+  return [...q.tokens].sort().join(" ");
+}
+
+async function robotsFor(origin: string): Promise<RobotsRules> {
+  const hit = robotsCache.get(origin);
+  if (hit && Date.now() - hit.at < 6 * 3_600_000) return hit.rules;
+  let rules: RobotsRules = { allow: [], disallow: [] };
+  try {
+    const res = await fetch(`${origin}/robots.txt`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(6_000) });
+    if (res.ok) rules = parseRobots(await res.text(), UA);
+  } catch {
+    /* sin robots: se asume permitido */
+  }
+  robotsCache.set(origin, { at: Date.now(), rules });
+  return rules;
+}
+
+export interface StoreSearchOutcome {
+  storeId: string;
+  storeName: string;
+  status: "ok" | "cached" | "limited" | "blocked" | "error";
+  results: SearchResult[];
+}
+
+export async function searchServerStores(d: Database, q: ParsedQuery): Promise<StoreSearchOutcome[]> {
+  const all = await d.select({ id: schema.stores.id, enabled: schema.stores.enabled, searchMode: schema.stores.searchMode }).from(schema.stores);
+  const enabled = new Set(all.filter((s) => s.enabled && s.searchMode === "server").map((s) => s.id));
+  const searchable: SearchSource[] = [
+    ...adapters.filter((a) => a.searchMode === "server" && a.search && enabled.has(a.id)).map(asSource),
+    // Estas se buscan aunque su ficha no se pueda leer desde el servidor; se respetan si alguien las desactivó.
+    ...[falabellaSearch, ...OPEN_SHOPS].filter((s) => all.find((x) => x.id === s.id)?.enabled !== false),
+  ];
+
+  // Shopify corta (429) a la cuarta búsqueda seguida entre todas sus tiendas: un solo turno por búsqueda, 3 por minuto.
+  let shopify: Promise<boolean> | undefined;
+  const poolTurn = () => (shopify ??= takeRateLimit(d, "search:pool:shopify", 3, 60));
+
+  return Promise.all(
+    searchable.map((a) => querySource(d, a, q, a.pool || a.id === "vans" ? poolTurn : () => takeRateLimit(d, `search:${a.id}`, 6, 60))),
+  );
+}
+
+/** Una consulta a una tienda: caché, turno, robots.txt y errores en un solo lugar. */
+async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: () => Promise<boolean>): Promise<StoreSearchOutcome> {
+  const base = { storeId: a.id, storeName: a.name };
+  const key = `${a.id}|${queryKey(q)}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return { ...base, status: "cached", results: hit.results };
+  if (!(await turn())) return { ...base, status: "limited", results: [] };
+  const url = new URL(a.searchUrl(q.raw));
+  if (!isAllowed(await robotsFor(url.origin), url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
+  try {
+    const results = (await a.search(q.raw, { fetch: storeFetch })).filter((r) => r.title);
+    cache.set(key, { at: Date.now(), results });
+    return { ...base, status: "ok", results };
+  } catch (err) {
+    console.warn(`Búsqueda en ${a.name} falló:`, (err as Error).message, (err as { cause?: unknown }).cause);
+    return { ...base, status: "error", results: [] };
+  }
+}
+
+const asSource = (a: (typeof adapters)[number]): SearchSource => ({ id: a.id, name: a.name, searchUrl: a.searchUrl, search: a.search!.bind(a) });
+
+/** Una sola tienda (lista de compras). */
+export async function searchOneStore(d: Database, storeId: string, query: string, opts: { limit: number }): Promise<StoreSearchOutcome> {
+  const adapter = adapters.find((a) => a.id === storeId && a.search);
+  const source = adapter ? asSource(adapter) : OPEN_SHOPS.find((s) => s.id === storeId);
+  if (!source) return { storeId, storeName: storeId, status: "error", results: [] };
+  return querySource(d, source, parseQuery(query), () => takeRateLimit(d, `lista:${storeId}`, opts.limit, 60));
+}
+
+/**
+ * SoloTodo (API pública): precios de Falabella, Paris, Ripley, Lider, PC Factory y otras que no podemos buscar
+ * desde el servidor. Caché de 30 min y máximo 10 búsquedas/min entre todos los usuarios.
+ */
+export async function searchSoloTodo(d: Database, q: ParsedQuery): Promise<StoreSearchOutcome> {
+  const base = { storeId: "solotodo", storeName: "SoloTodo" };
+  const key = `solotodo|${queryKey(q)}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return { ...base, status: "cached", results: hit.results };
+  if (!(await takeRateLimit(d, "search:solotodo", 10, 60))) return { ...base, status: "limited", results: [] };
+  try {
+    const results = await solotodoSearch(q.raw, {
+      fetch: (u, init) =>
+        fetch(u, { ...init, headers: { "user-agent": UA, ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) }),
+    });
+    cache.set(key, { at: Date.now(), results });
+    return { ...base, status: "ok", results };
+  } catch (err) {
+    console.warn("Búsqueda en SoloTodo falló:", (err as Error).message);
+    return { ...base, status: "error", results: [] };
+  }
+}

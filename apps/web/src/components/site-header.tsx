@@ -1,7 +1,10 @@
 import { LogIn } from "lucide-react";
+import { saveTraffic } from "@rastreador/db/usage";
 import Link from "next/link";
+import { after } from "next/server";
 import { Suspense } from "react";
 import { Button } from "@/components/ui/button";
+import { db } from "@/lib/db";
 import { getUser } from "@/lib/supabase/server";
 import { DesktopNav } from "./nav-links";
 import { ThemeToggle } from "./theme-toggle";
@@ -30,6 +33,7 @@ export function SiteHeader() {
 
 async function Account() {
   const user = await getUser();
+  after(() => saveTraffic(db(), "web", 100_000));
   if (!user)
     return (
       <Button asChild size="sm" className="ml-1">

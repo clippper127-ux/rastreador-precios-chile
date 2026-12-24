@@ -1,25 +1,38 @@
-import { createSfccAdapter } from "@rastreador/core";
+import { couponFor, parseJudge, parseShoppingLine } from "@rastreador/core";
+import { createDb, schema } from "@rastreador/db";
+import { activeCoupons, judgeDeal } from "@rastreador/db/judge";
+import { compareShopping, groceryName, shoppingLookup } from "@rastreador/db/shopping";
+import { pendingTraffic, usageReport } from "@rastreador/db/usage";
+import { eq } from "drizzle-orm";
 import { env } from "./env";
 
 /*
- * Diagnóstico: formato de Acuenta y Farmacias Ahumada, que permiten buscar (`pnpm --filter @rastreador/worker market:probe`).
+ * Diagnóstico de la lista de compras, "¿conviene?" y el consumo (`pnpm --filter @rastreador/worker market:probe`),
+ * con ejemplos genéricos. Los registros son públicos: solo productos de tiendas y totales, nunca mensajes ni grupos.
  */
-const get = (u: string) => fetch(u, { headers: { "user-agent": env.userAgent, "accept-language": "es-CL,es;q=0.9" }, signal: AbortSignal.timeout(12_000) });
+const db = createDb(env.databaseUrl, { max: 3 });
+try {
+  const lines = ["2 leche descremada 1 litro", "arroz", "detergente ariel 3 litros", "papel higienico", "aceite maravilla 1 litro", "pañales pampers", "azucar", "atun"];
+  const items = lines.map((l) => parseShoppingLine(l)!);
+  let t = Date.now();
+  const c = await compareShopping(items, shoppingLookup(db), { budgetMs: 40_000 });
+  console.log(`# COMPRAS ${items.length} cosas en ${Date.now() - t} ms · fallaron: ${c.failed.map(groceryName).join(",") || "ninguna"} · pendientes: ${c.pending.length}`);
+  for (const s of c.summary.stores) console.log(`#   ${groceryName(s.store)}: $${s.total} (${s.found}) falta: ${s.missing.join(", ")}`);
+  console.log(`#   repartir ahorra $${c.summary.splitSaves} · en ninguna: ${c.summary.nowhere.join(", ") || "-"}`);
+  for (const r of c.rows) console.log(`#   ${r.name}: ${Object.entries(r.picks).map(([s, p]) => `${groceryName(s)} $${p.price} ${p.title.slice(0, 45)}${p.otherSize ? ` [${p.otherSize}]` : ""}`).join(" | ")}`);
 
-const body = await (await get("https://www.acuenta.cl/search?name=leche%20descremada")).text();
-// Los datos vienen como texto JSON dentro de otro texto: se quita un nivel de comillas.
-const flight = [...body.matchAll(/self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)/g)].map((m) => JSON.parse(m[1]!) as string).join("");
-console.log(`# Acuenta: ${Math.round(body.length / 1024)}KB, datos ${Math.round(flight.length / 1024)}KB, "price": ${(flight.match(/"price":/g) ?? []).length}, ProductModel: ${(flight.match(/"__typename":"ProductModel"/g) ?? []).length}`);
-const i = flight.search(/"price":\d/);
-if (i > 0) console.log(`#   ${flight.slice(Math.max(0, i - 1300), i + 1500).replace(/\s+/g, " ")}`);
-const j = body.search(/\$\s?\d{1,3}\.\d{3}(?![^<]*despacho)/i);
-console.log(`#   html: ${body.slice(Math.max(0, j - 200), j + 100).replace(/\s+/g, " ")}`);
-
-const ahumada = createSfccAdapter({ id: "ahumada", name: "Farmacias Ahumada", domain: "farmaciasahumada.cl", searchUrl: (q: string) => `https://www.farmaciasahumada.cl/search?q=${encodeURIComponent(q)}` } as Parameters<typeof createSfccAdapter>[0]);
-for (const q of ["pañales pampers", "bloqueador solar"]) {
-  const r = await ahumada.search!(q, { fetch: (u) => get(u) }).catch((e: Error) => e.message);
-  console.log(`# Ahumada «${q}»: ${typeof r === "string" ? r : `${r.length} · ${r.slice(0, 5).map((x) => `${x.brand ?? "-"} ${x.title.slice(0, 50)} ${x.priceNormal}/${x.priceOffer}/${x.priceCard} ${x.url.slice(0, 70)}`).join(" | ")}`}`);
+  const [sub] = await db.select({ userId: schema.dealSubscriptions.userId }).from(schema.dealSubscriptions).where(eq(schema.dealSubscriptions.enabled, true)).limit(1);
+  const coupons = sub ? await activeCoupons(db, sub.userId) : [];
+  console.log(`# CUPONES vigentes con tienda: ${coupons.length}, tiendas distintas: ${new Set(coupons.map((x) => x.store)).size}`);
+  for (const text of ["¿conviene freidora de aire oster digital taf90 9 l a 89.990?", "¿conviene iphone 15 128gb a 650.000?", "¿conviene parlante jbl flip 7 a 94.990?", "¿conviene audifonos sony wh-ch720n a 49.990?"]) {
+    if (!sub) break;
+    t = Date.now();
+    const j = await judgeDeal(db, sub.userId, { text, urls: [], ...parseJudge(text)! });
+    console.log(`# CONVIENE ${text} → ${j.level}: ${j.headline} (${Date.now() - t} ms) · otras: ${j.others.slice(0, 4).map((o) => `${o.store} $${o.price}`).join(", ") || "-"} · historial: ${j.history ? `$${j.history.min} en ${j.history.days} días` : "-"} · cupón: ${couponFor({ title: j.title!, price: j.price, store: "Falabella" }, coupons) ? "sí" : "no"}`);
+  }
+  console.log(`# TRÁFICO contado en esta prueba: ${Math.round(pendingTraffic() / 1024)} KB`);
+  const u = await usageReport(db);
+  console.log(`# CONSUMO base ${Math.round(u.dbBytes / 1e6)} MB, medido ${Math.round(u.last30 / 1e6)} MB en ${u.days} días`);
+} finally {
+  await db.$client.end();
 }
-const html = await (await get("https://www.farmaciasahumada.cl/search?q=panales")).text();
-const k = html.search(/class="[^"]*product-tile/);
-console.log(`#   ficha: ${html.slice(k, k + 2600).replace(/\s+/g, " ")}`);

@@ -4,6 +4,7 @@ import path from "node:path";
 import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, readerChatStates, scoreHotPosts } from "@rastreador/db/radar";
+import { saveTraffic } from "@rastreador/db/usage";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -179,6 +180,8 @@ async function main() {
       hunting = false;
     }
   }, 30_000);
+  // Cada 15 min: anota cuánto bajó de la base (para avisar antes de pasar el límite gratis).
+  setInterval(() => void saveTraffic(db, "radar-pc"), 15 * 60_000);
   // Cada 90 s: ofertas publicadas como imagen en canales → la IA lee la foto (topes en image-reader.ts).
   let reading = false;
   setInterval(async () => {

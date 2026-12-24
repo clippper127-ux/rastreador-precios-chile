@@ -6,7 +6,9 @@ import {
   dealId,
   DEAL_CATEGORIES,
   DEAL_CATEGORY_IDS,
+  couponFor,
   detectStore,
+  type StoreCoupon,
   onlyAsBrand,
   formatCLP,
   isRepeatDeal,
@@ -22,6 +24,8 @@ import {
   type DealRequest,
   type CardType,
 } from "@rastreador/core";
+import { activeCoupons, judgeDeal, type Judged } from "./judge";
+import { addShopping, compareShopping, groceryName, listShopping, shoppingLookup } from "./shopping";
 import { addRequest, listRequests, recentForRequest, removeRequest, REQUESTS_MAX, requestText } from "./requests";
 import { and, desc, eq, gte, inArray, isNull, or, sql, type AnyColumn } from "drizzle-orm";
 import type { Database } from "./client";
@@ -85,6 +89,8 @@ export function huntButton(term: string): BotButton[][] {
 export const BOT_COMMANDS = [
   { command: "lista", description: "Lo que sigues y su mejor precio" },
   { command: "ofertas", description: "Últimas ofertas del Radar para ti" },
+  { command: "conviene", description: "¿Es buen precio? (ej: /conviene freidora oster 5 l a 34.990)" },
+  { command: "compras", description: "Lista de compras y dónde conviene (ej: /compras 2 leche 1 litro, arroz)" },
   { command: "avisos", description: "Lo que me pediste vigilar (ej: avísame si sale una freidora bajo 40.000)" },
   { command: "gustos", description: "Elegir qué ofertas te interesan" },
   { command: "cupones", description: "Cupones recientes (ej: /cupones paris)" },
@@ -103,6 +109,7 @@ export function helpReply(appUrl: string): BotReply {
       "👋 <b>Esto puedo hacer:</b>",
       "",
       "🔗 Pégame el link de un producto (o reenvíame una oferta) y lo sigo.",
+      "🤔 Reenvíame una oferta o pregúntame <i>¿conviene la freidora Oster 5 L a 34.990?</i>",
       "🔔 Pídeme algo: <i>avísame si sale una freidora bajo 40.000</i>, y vigilo todos tus grupos.",
       "🏬 Escríbeme una tienda o producto, por ejemplo <i>paris</i>, y te muestro lo que tengo.",
       "",
@@ -291,6 +298,54 @@ export async function searchReply(db: Database, userId: string, appUrl: string, 
   // Si juntos no caben en un mensaje, va la lista y los cupones quedan a un comando.
   const all = parts.join("\n\n");
   return { html: all.length <= 4000 ? all : `${parts[0]}\n\n🎟️ También hay cupones: /cupones`, buttons: huntButton(term) };
+}
+
+// ─── ¿Conviene? ──────────────────────────────────────────────────────────────
+
+const LEVEL = { si: "✅", espera: "⏳", no: "❌", nose: "🤷" } as const;
+
+export function judgeReplyFrom(j: Judged, coupons: StoreCoupon[], appUrl: string): BotReply {
+  const coupon = j.title && j.store ? couponFor({ title: j.title, price: j.price, store: j.store }, coupons) : undefined;
+  const others = j.others.filter((o) => o.url !== j.cheaper?.url && (!j.price || o.price >= j.price * 0.5)).slice(0, 3);
+  const live = j.history?.live;
+  const lines = [
+    j.title ? `<b>${escHtml(short(j.title, 100))}</b>${j.price ? `\n💰 ${formatCLP(j.price)}${j.store ? ` en ${escHtml(j.store)}` : ""}` : ""}` : "",
+    `${LEVEL[j.level]} ${escHtml(j.headline)}${j.cheaper ? ` ${link(j.cheaper.url, "Ver")}` : ""}`,
+    live && (!j.price || live.price < j.price * 0.99) ? `🔥 En tus canales, ${agoText(new Date(live.postedAt))}: <b>${formatCLP(live.price)}</b>${live.store ? ` en ${escHtml(live.store)}` : ""} · ${link(live.url, "ver oferta")}` : "",
+    others.length ? `Otras tiendas:\n${others.map((o) => `• ${escHtml(o.store)}: ${formatCLP(o.price)} · ${link(o.url, "ver")}`).join("\n")}` : "",
+    coupon ? `🎟️ Puede servir en ${escHtml(coupon.store)}: <code>${escHtml(coupon.code)}</code>${coupon.benefit ? ` · ${escHtml(short(coupon.benefit, 80))}` : ""}` : "",
+  ].filter(Boolean);
+  return {
+    html: lines.join("\n\n"),
+    buttons: j.title ? urlButton("Comparar en la app", `${base(appUrl)}/buscar?q=${encodeURIComponent(j.title.split(/\s+/).slice(0, 8).join(" "))}`) : undefined,
+  };
+}
+
+export async function judgeReply(db: Database, userId: string, appUrl: string, input: { text: string; urls: string[]; price?: number; title?: string }): Promise<BotReply> {
+  if (!(await takeRateLimit(db, `conviene:${userId}`, 40, 86_400))) return { html: "Llegaste al máximo de 40 consultas por hoy. Mañana seguimos." };
+  const [j, coupons] = await Promise.all([judgeDeal(db, userId, input), activeCoupons(db, userId).catch(() => [])]);
+  return judgeReplyFrom(j, coupons, appUrl);
+}
+
+// ─── Lista de compras ────────────────────────────────────────────────────────
+
+/** "/compras 2 leche, arroz" agrega y compara; "/compras" solo compara. */
+export async function shoppingReply(db: Database, userId: string, appUrl: string, text: string, onStart: () => Promise<void>): Promise<BotReply> {
+  const note = text ? await addShopping(db, userId, text) : undefined;
+  const items = await listShopping(db, userId);
+  const buttons = urlButton("Abrir mi lista", `${base(appUrl)}/listas/compras`);
+  if (!items.length) return { html: "🛒 Tu lista está vacía. Escríbeme, por ejemplo:\n<code>/compras 2 leche descremada 1 litro, arroz, pañales</code>", buttons };
+  await onStart();
+  const { summary: s, failed } = await compareShopping(items, shoppingLookup(db));
+  const top = s.stores[0];
+  const lines = [
+    `🛒 <b>${items.length === 1 ? "1 cosa" : `${items.length} cosas`} en tu lista</b>${note?.bad.length ? `\nNo entendí: ${escHtml(note.bad.join(", "))}` : ""}${note?.full ? "\nLa lista llegó a su máximo." : ""}`,
+    ...(top ? [s.stores.map((t, i) => `${i ? "•" : "🏆"} ${escHtml(groceryName(t.store))}: <b>${formatCLP(t.total)}</b> (${t.found} de ${items.length})`).join("\n")] : ["No encontré ninguna de esas cosas."]),
+    ...(top && s.splitSaves > 0 ? [`Repartiendo la compra entre tiendas ahorras <b>${formatCLP(s.splitSaves)}</b> más.`] : []),
+    ...(s.nowhere.length ? [`No encontré: ${escHtml(s.nowhere.join(", "))}`] : []),
+    ...(failed.length ? [`<i>No respondió: ${escHtml(failed.map(groceryName).join(", "))}</i>`] : []),
+  ];
+  return { html: lines.join("\n\n"), buttons };
 }
 
 // ─── Pedidos: "avísame si sale una freidora bajo 40.000" ─────────────────────

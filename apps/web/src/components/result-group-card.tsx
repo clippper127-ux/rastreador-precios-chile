@@ -1,8 +1,8 @@
 "use client";
 
 import type { Seen } from "@rastreador/db/seen";
-import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup } from "@rastreador/core";
-import { CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, TrendingDown, X } from "lucide-react";
+import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon } from "@rastreador/core";
+import { CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-export function ResultGroupCard({ group, storeNames, query, seen }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen }) {
+export function ResultGroupCard({ group, storeNames, query, seen, coupons }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon> }) {
   const [selected, setSelected] = useState<Set<string>>(
     () =>
       new Set(
@@ -195,6 +195,13 @@ export function ResultGroupCard({ group, storeNames, query, seen }: { group: Res
                     </span>
                   )}
                 </div>
+                {coupons?.[i.storeId] && !out && (
+                  <p className="mt-1 text-xs text-deal [overflow-wrap:anywhere]">
+                    <Ticket aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />
+                    Puede servir: <span className="font-mono font-semibold select-all">{coupons[i.storeId]!.code}</span>
+                    {coupons[i.storeId]!.benefit && <span className="text-muted-foreground"> · {coupons[i.storeId]!.benefit!.slice(0, 70)}</span>}
+                  </p>
+                )}
               </div>
               <div className="text-right">
                 <p className="tabular text-sm font-semibold">{formatCLP(i.bestNoCard)}</p>

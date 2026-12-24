@@ -285,6 +285,15 @@ export type KeyCheck = { ok: true; model: string; note?: string } | { ok: false;
  * Prueba una clave: basta que la IA conteste (no hace falta JSON). Si el modelo no existe o fue retirado,
  * busca uno disponible en la cuenta y lo usa. Un 429 (límite) igual prueba que la clave es válida.
  */
+const serpapiAccount = (p: LlmProvider, fetchImpl: typeof fetch) =>
+  fetchImpl(`https://serpapi.com/account.json?api_key=${encodeURIComponent(p.key ?? "")}`, { signal: AbortSignal.timeout(15_000) });
+
+/** Búsquedas de Google que quedan este mes (no gasta ninguna). */
+export async function serpapiLeft(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<number | undefined> {
+  const res = await serpapiAccount(p, fetchImpl);
+  return res.ok ? ((await res.json()) as { total_searches_left?: number }).total_searches_left : undefined;
+}
+
 export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch): Promise<KeyCheck> {
   if (p.kind === "tavily") {
     try {
@@ -300,7 +309,7 @@ export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch):
   if (p.kind === "serpapi") {
     try {
       // Datos de la cuenta: comprueba la clave sin gastar una búsqueda.
-      const res = await fetchImpl(`https://serpapi.com/account.json?api_key=${encodeURIComponent(p.key ?? "")}`, { signal: AbortSignal.timeout(15_000) });
+      const res = await serpapiAccount(p, fetchImpl);
       if (res.ok) {
         const left = ((await res.json()) as { total_searches_left?: number }).total_searches_left;
         return { ok: true, model: p.model, note: left != null ? `Te quedan ${left} búsquedas este mes.` : undefined };

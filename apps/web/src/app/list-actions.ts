@@ -1,6 +1,7 @@
 "use server";
 
 import { schema } from "@rastreador/db";
+import { addShopping, removeShopping } from "@rastreador/db/shopping";
 import { and, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
@@ -82,4 +83,23 @@ export async function removeFromList(listId: string, watchId: string): Promise<v
     .delete(schema.collectionItems)
     .where(and(eq(schema.collectionItems.collectionId, listId), eq(schema.collectionItems.watchId, watchId)));
   revalidatePath(`/listas/${listId}`);
+}
+
+/** Lista de compras: una cosa por línea (o separadas por coma), con cantidad opcional. */
+export async function addShoppingItems(_prev: ListMsg, form: FormData): Promise<ListMsg> {
+  const userId = await uid("/listas/compras");
+  const text = String(form.get("items") ?? "").slice(0, 1500);
+  if (!text.trim()) return { error: "Escribe al menos una cosa." };
+  const r = await addShopping(db(), userId, text);
+  revalidatePath("/listas/compras");
+  if (r.full) return { error: "La lista admite 20 cosas. Quita alguna para agregar más." };
+  if (!r.added.length) return { error: `No entendí: ${r.bad.join(", ")}. Escribe el nombre del producto.` };
+  return { ok: `Agregado: ${r.added.join(", ")}.${r.bad.length ? ` No entendí: ${r.bad.join(", ")}.` : ""}` };
+}
+
+export async function removeShoppingItem(id: number): Promise<void> {
+  const userId = await uid("/listas/compras");
+  if (!Number.isSafeInteger(id)) return;
+  await removeShopping(db(), userId, id);
+  revalidatePath("/listas/compras");
 }
