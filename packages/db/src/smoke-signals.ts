@@ -21,7 +21,9 @@ const userId = randomUUID();
 const chatId = -1009000000000 - Math.floor(Math.random() * 1e6);
 const channel = `u:${chatId}`;
 const sent: string[] = [];
-const fake = { telegram: async () => {}, email: async () => {}, telegramRich: async (_c: number, html: string) => void sent.push(html) } as unknown as Transport;
+/** Solo cuentan los avisos de este usuario (la base puede tener otros con pedidos propios). */
+const tgChat = 900_000_000 + Math.floor(Math.random() * 1e6);
+const fake = { telegram: async () => {}, email: async () => {}, telegramRich: async (c: number, html: string) => void (c === tgChat && sent.push(html)) } as unknown as Transport;
 const unknownStock = { checkStock: async () => ({ state: "unknown" as const }) };
 const DAY = 86_400_000;
 let ok = true;
@@ -43,7 +45,7 @@ async function run(db: Database) {
 
   await db.execute(sql`insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, raw_user_meta_data)
     values (${userId}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${`smoke-${userId.slice(0, 8)}@example.invalid`}, now(), now(), '{}'::jsonb)`);
-  await db.execute(sql`update profiles set telegram_chat_id = ${900_000_000 + Math.floor(Math.random() * 1e6)}, radar_hot_level = 2 where id = ${userId}`);
+  await db.execute(sql`update profiles set telegram_chat_id = ${tgChat}, radar_hot_level = 2 where id = ${userId}`);
   await say("hola");
   await db.execute(sql`update deal_subscriptions set created_at = now() - interval '90 days' where user_id = ${userId}`);
 

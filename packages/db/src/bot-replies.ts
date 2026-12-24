@@ -7,6 +7,7 @@ import {
   DEAL_CATEGORIES,
   DEAL_CATEGORY_IDS,
   detectStore,
+  onlyAsBrand,
   formatCLP,
   isRepeatDeal,
   mergeHunt,
@@ -211,7 +212,7 @@ const matches = (term: string, cols: AnyColumn[]) => (term ? or(...cols.map((c) 
 
 export async function couponsReply(db: Database, userId: string, appUrl: string, term = ""): Promise<BotReply & { count: number }> {
   const ids = await activeChannels(db, userId);
-  const rows = ids.length
+  const found = ids.length
     ? await db
         .select({ c: schema.dealCoupons, ch: schema.dealChannels, ext: schema.dealPosts.externalId })
         .from(schema.dealCoupons)
@@ -226,8 +227,10 @@ export async function couponsReply(db: Database, userId: string, appUrl: string,
           ),
         )
         .orderBy(desc(schema.dealCoupons.lastSeenAt))
-        .limit(12)
+        .limit(40)
     : [];
+  // "/cupones paris" no es "L'Oréal Paris".
+  const rows = found.filter(({ c }) => !term || !onlyAsBrand(`${c.store ?? ""} ${c.benefit ?? ""}`, term)).slice(0, 12);
   const buttons = [...huntButton(term), ...urlButton("Ver cupones en la app", `${base(appUrl)}/cupones`)];
   if (!rows.length)
     return {

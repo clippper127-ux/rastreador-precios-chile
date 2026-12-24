@@ -67,13 +67,41 @@ const HOST_STORE: [RegExp, string][] = [
   [/(^|\.)amzn\.to$/i, "Amazon"],
 ];
 
-const norm = (s: string) => ` ${foldText(s).replace(/[^a-z0-9ñ.]+/g, " ").trim()} `;
+const norm = (s: string) => ` ${withoutBrands(s).replace(/[^a-z0-9ñ.]+/g, " ").trim()} `;
+
+/**
+ * Marcas y frases que contienen el nombre de una tienda sin serlo: "L'Oréal Paris" es una marca de cremas, no Paris.
+ * Se quitan antes de buscar la tienda, así que "L'Oréal Paris en Paris" sigue siendo de Paris.
+ */
+const PARIS_BRANDS = "ysl|yves saint laurent|lancome|kerastase|garnier|bourjois|rochas|guy laroche|elie saab|givenchy|kenzo|dior|chanel|caudalie|nuxe|carven|repetto|balmain|lanvin|jeanne arthes|vichy|la roche posay|mixa|biotherm";
+const NOT_A_STORE_NAME: RegExp[] = [
+  /\bl\s?['’´`]?\s?oreal[\s-]*paris\b/g,
+  new RegExp(`\\b(?:${PARIS_BRANDS})\\s+paris\\b`, "g"),
+  /\bparis\s+(?:hilton|saint[\s-]germain|corner|rive gauche|francia|2024)\b/g,
+  /\b(?:mon|eau de|parfums?|made in|torre eiffel(?: de)?|viaj\w+ a|vuelos? a)\s+paris\b/g,
+  /\bcervezas?\s+corona\b|\bcorona\s+(?:extra|cero|light|coronita|de (?:navidad|adviento|flores))\b/g,
+  /\b(?:tamano|size|formato|rollos?|papel(?: higienico)?|huevos?|lapiz|lapices|crayones|clips?|pack)\s+jumbo\b|\bjumbo\s+(?:roll|size|pack|xl)\b/g,
+  /\beasy\s+(?:clean|care|fit|on|off|go|grip|wash|iron|cook|chef|click|breath|speak)\b/g,
+  /\b(?:marca|empresa|producto)\s+lider\b|\blider\s+(?:en|mundial|del)\b/g,
+];
+
+/** Texto en minúsculas y sin tildes, sin las marcas que se confunden con una tienda. */
+export function withoutBrands(text: string): string {
+  return NOT_A_STORE_NAME.reduce((s, re) => s.replace(re, " "), foldText(text));
+}
+
+/** ¿El texto nombra la tienda solo como parte de una marca? ("L'Oréal Paris" para "paris"). */
+export function onlyAsBrand(text: string, store: string): boolean {
+  const want = foldText(store).trim();
+  return want.length >= 3 && foldText(text).includes(want) && !withoutBrands(text).includes(want);
+}
 
 /** Tienda mencionada en el mensaje, o undefined si no se puede saber. */
 export function detectStore(text: string, links: string[] = []): string | undefined {
   // Formato de bots de ofertas: "#Tottus", "🎯 Ikea".
   const tag = text.match(/#([A-Za-zÁÉÍÓÚáéíóúñÑ][\wÁÉÍÓÚáéíóúñÑ]{1,30})/)?.[1] ?? text.match(/🎯\s*([^\n|]{2,30})/)?.[1]?.trim();
-  if (tag) {
+  // "#LorealParis" es la marca: se sigue buscando la tienda en el resto del mensaje.
+  if (tag && norm(tag).trim()) {
     const known = STORES.find(([, v]) => v.some((x) => norm(tag).includes(` ${x} `) || norm(tag).trim() === x));
     return known?.[0] ?? tag;
   }
@@ -88,7 +116,7 @@ export function detectStore(text: string, links: string[] = []): string | undefi
       const own = HOST_STORE.find(([re]) => re.test(host));
       if (own) return own[1];
       if (NOT_STORE_HOSTS.test(`.${host}.`) || NOT_STORE_HOSTS.test(host)) continue;
-      const byHost = STORES.find(([, v]) => v.some((x) => host.replace(/[.-]/g, " ").includes(x.replace(/\./g, " "))));
+      const byHost = STORES.find(([, v]) => v.some((x) => withoutBrands(host.replace(/[.-]/g, " ")).includes(x.replace(/\./g, " "))));
       if (byHost) return byHost[0];
       return host;
     } catch {

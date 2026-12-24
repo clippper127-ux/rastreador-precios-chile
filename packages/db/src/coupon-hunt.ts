@@ -6,6 +6,8 @@ import {
   chileToday,
   couponLooksDead,
   detectStore,
+  onlyAsBrand,
+  withoutBrands,
   extractBankPromos,
   extractBins,
   extractCoupons,
@@ -148,7 +150,10 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .where(and(gte(schema.dealCoupons.lastSeenAt, since), terms.length ? or(like(schema.dealCoupons.store), like(schema.dealCoupons.benefit), like(schema.dealPosts.text)) : undefined))
     .orderBy(desc(schema.dealCoupons.lastSeenAt))
     .limit(150);
+  // "L'Oréal Paris" calza con "paris" en la base, pero no es de esa tienda.
+  const brandOnly = (text: string) => !!store && onlyAsBrand(text, store);
   for (const { c, ch, post } of coupons) {
+    if (brandOnly(`${c.store ?? ""} ${c.benefit ?? ""} ${post?.text ?? ""}`)) continue;
     out.push({
       code: c.code,
       store: c.store ?? (store || undefined),
@@ -174,6 +179,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .orderBy(desc(schema.dealPosts.postedAt))
     .limit(300);
   for (const { p, ch } of posts) {
+    if (brandOnly(p.text)) continue;
     for (const k of extractCoupons(p.text)) {
       out.push({
         code: k.code,
@@ -201,7 +207,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .where(and(gte(schema.dealPosts.postedAt, promoSince), sql`${schema.dealPosts.text} ~* '(tarjeta|banco|cuotas|cashback|cmr|mach|tenpo|bin|empiecen|comiencen)'`, like(schema.dealPosts.text)))
     .orderBy(desc(schema.dealPosts.postedAt))
     .limit(200);
-  for (const { p, ch } of promoPosts) out.push(...promosFrom(p.text, ch.title ?? ch.handle ?? "Telegram", linkOf(ch.handle, p.externalId), p.postedAt, store, p.links));
+  for (const { p, ch } of promoPosts) if (!brandOnly(p.text)) out.push(...promosFrom(p.text, ch.title ?? ch.handle ?? "Telegram", linkOf(ch.handle, p.externalId), p.postedAt, store, p.links));
 
   // BIN de descuentos bancarios ya guardados por el Radar (30 días).
   const bins = await db
@@ -230,7 +236,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
 /** La tienda buscada, si el mensaje la nombra ("CMR" haría creer que es Falabella aunque diga "en Paris"). */
 function storeIn(text: string, store: string): string | undefined {
   const want = foldText(store).trim();
-  return want.length >= 3 && foldText(text).includes(want) ? store : undefined;
+  return want.length >= 3 && withoutBrands(text).includes(want) ? store : undefined;
 }
 
 function promosFrom(text: string, title: string, url: string | undefined, date: Date, store: string, links: string[] = []): HuntPromoCandidate[] {
@@ -269,6 +275,8 @@ function keepStore<T extends HuntItem>(list: T[], store: string): T[] {
   const want = foldText(store).replace(/[^a-z0-9]/g, "");
   if (!want) return list;
   return list.filter((c) => {
+    // Se buscó Paris y dice "L'Oréal Paris" (o al revés): es la marca, no la tienda.
+    if (c.store && (onlyAsBrand(c.store, store) || onlyAsBrand(store, c.store))) return false;
     const s = c.store ? foldText(c.store).replace(/[^a-z0-9]/g, "") : "";
     return !s || s.includes(want) || want.includes(s);
   });
@@ -535,6 +543,7 @@ const WORKED_RE = /(me\s+|nos\s+)?(funcion[oó]|sirvi[oó]|aplic[oó]|tom[oó]|p
 export async function finishTelegramHunt(db: Database, id: string, store: string, hits: TelegramHit[], note?: string): Promise<number> {
   const out: HuntItem[] = [];
   for (const h of hits) {
+    if (store && onlyAsBrand(h.text, store)) continue;
     out.push(...promosFrom(h.text, h.chatTitle, linkOf(h.handle ?? null, h.messageId), h.date, store));
     for (const k of extractCoupons(h.text)) {
       const replies = (h.replies ?? []).map((r) => foldText(r));

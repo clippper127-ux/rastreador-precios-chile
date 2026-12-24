@@ -1079,6 +1079,44 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
   return coupons.length;
 }
 
+const STORES_FIXED = "tiendas_marcas_v1";
+
+/** Una sola vez: corrige cupones y ofertas guardados con una tienda que en realidad era una marca ("L'Oréal Paris"). */
+export async function fixBrandStoresOnce(db: Database): Promise<number> {
+  const [done] = await db.select({ id: schema.botState.id }).from(schema.botState).where(eq(schema.botState.id, STORES_FIXED)).limit(1);
+  if (done) return 0;
+  const c = schema.dealCoupons;
+  const p = schema.dealPosts;
+  const suspects = ["Paris", "Corona", "Jumbo", "Easy", "Lider"];
+  let fixed = 0;
+  const coupons = await db
+    .select({ id: c.id, code: c.code, store: c.store, text: p.text, links: p.links })
+    .from(c)
+    .innerJoin(p, eq(p.id, c.postId))
+    .where(inArray(c.store, suspects));
+  for (const x of coupons) {
+    const store = detectStore(x.text, x.links) ?? null;
+    if (store === x.store) continue;
+    // Si el código ya estaba guardado con la tienda correcta, este duplicado solo deja de decir la equivocada.
+    const free = sql`not exists (select 1 from deal_coupons o where o.code = ${x.code} and o.store_key = ${store ?? ""})`;
+    const ok = await db.update(c).set({ store, storeKey: store ?? "" }).where(and(eq(c.id, x.id), free)).returning({ id: c.id });
+    if (!ok.length) await db.update(c).set({ store, storeKey: `duplicado:${x.id}`, expiredAt: new Date(), expiredReason: "usuario" }).where(eq(c.id, x.id));
+    fixed++;
+  }
+  const posts = await db
+    .select({ id: p.id, store: p.store, text: p.text, previewTitle: p.previewTitle, links: p.links, storeLinks: p.storeLinks, postedAt: p.postedAt })
+    .from(p)
+    .where(and(inArray(p.store, suspects), gte(p.postedAt, new Date(Date.now() - 3 * 86_400_000))));
+  for (const x of posts) {
+    const card = cardColumns(x);
+    if (card.store === x.store) continue;
+    await db.update(p).set(card).where(eq(p.id, x.id));
+    fixed++;
+  }
+  await db.insert(schema.botState).values({ id: STORES_FIXED }).onConflictDoNothing();
+  return fixed;
+}
+
 /** Lo que se dijo antes en el mismo grupo (3 h, 15 mensajes): primero el mensaje al que responde, después del más cercano al más lejano. */
 async function talkBefore(db: Database, postId: number): Promise<{ at: Date; before: string[] }> {
   const [p] = await db

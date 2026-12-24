@@ -1,5 +1,5 @@
 import "server-only";
-import { anonymize, detectStore, extractBankPromos, type CardTier, type CardType } from "@rastreador/core";
+import { anonymize, detectStore, extractBankPromos, onlyAsBrand, type CardTier, type CardType } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
@@ -84,7 +84,8 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
   for (const r of allRows) counts.set(r.store ?? NO_STORE, (counts.get(r.store ?? NO_STORE) ?? 0) + r.count);
 
   return {
-    coupons: rows.map(
+    // Buscar "paris" no es buscar "L'Oréal Paris".
+    coupons: rows.filter(({ c }) => !opts.q || !onlyAsBrand(`${c.store ?? ""} ${c.benefit ?? ""}`, opts.q)).map(
       ({ c, ch, post }): CouponRow => ({
         id: c.id,
         code: c.code,
@@ -214,7 +215,7 @@ async function getPromos(channelIds: string[]): Promise<PromoRow[]> {
   return rows.map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
 }
 
-const cachedPromos = unstable_cache(readPromos, ["promos-tarjetas-v1"], { revalidate: 3_600 });
+const cachedPromos = unstable_cache(readPromos, ["promos-tarjetas-v2"], { revalidate: 3_600 });
 
 async function readPromos(channelIds: string[]): Promise<PromoRow[]> {
   const p = schema.dealPosts;

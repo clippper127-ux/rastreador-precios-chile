@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { couponLooksDead, detectStore, extractCoupons } from "./coupons";
+import { couponLooksDead, detectStore, extractCoupons, onlyAsBrand } from "./coupons";
 
 describe("extractCoupons", () => {
   it("lista de cupones en negrita con beneficio y compra mínima", () => {
@@ -31,6 +31,37 @@ describe("detectStore", () => {
     expect(detectStore("sin pistas")).toBeUndefined();
     expect(detectStore("15% OFF\nCompra acá: https://meli.la/1mPuiFA")).toBe("Mercado Libre");
     expect(detectStore("usa KARY10", ["https://go.stilo.io/p/X/", "https://www.bamers.cl/products/zuecos"])).toBe("bamers.cl");
+  });
+});
+
+describe("marcas que se llaman como una tienda", () => {
+  it.each([
+    "20% en L'Oréal Paris con cupón LOREAL20",
+    "Loreal Paris: serum a $9.990",
+    "L’OREAL PARIS Revitalift",
+    "Crema L Oreal Paris 50 ml",
+    "Perfume Paris Hilton 100 ml $12.990",
+    "YSL Mon Paris EDP 90 ml",
+    "Cerveza Corona 24 un.",
+    "Papel higiénico jumbo 500 m",
+    "Sartén Easy Clean 24 cm",
+  ])("«%s» no tiene tienda", (t) => expect(detectStore(t)).toBeUndefined());
+  it("la tienda real sí se detecta, aunque esté la marca", () => {
+    expect(detectStore("L'Oréal Paris con 30% en Paris")).toBe("Paris");
+    expect(detectStore("Paris.cl: 30% en L'Oréal Paris")).toBe("Paris");
+    expect(detectStore("L'Oréal Paris 2x1 en Falabella")).toBe("Falabella");
+    expect(detectStore("#LorealParis 2x1 en Preunic")).toBe("Preunic");
+    expect(detectStore("Tarjeta Cencosud: 20% en Jumbo")).toBe("Jumbo");
+    expect(detectStore("#Paris Zapatillas $19.990")).toBe("Paris");
+  });
+  it("tampoco por el dominio del link", () => {
+    expect(detectStore("cupón BELLEZA20", ["https://www.lorealparis.cl/serum"])).toBe("lorealparis.cl");
+    expect(detectStore("cupón ROPA20", ["https://www.paris.cl/ropa"])).toBe("Paris");
+  });
+  it("solo como marca", () => {
+    expect(onlyAsBrand("30% en L'Oréal Paris", "paris")).toBe(true);
+    expect(onlyAsBrand("30% en L'Oréal Paris, en tienda Paris", "paris")).toBe(false);
+    expect(onlyAsBrand("30% en L'Oréal Paris", "loreal")).toBe(false);
   });
 });
 
