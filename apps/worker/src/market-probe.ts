@@ -1,62 +1,46 @@
-import { adapterById, isAllowed, parseFalabellaSearch, parseRobots } from "@rastreador/core";
+import { isAllowed, parseRobots } from "@rastreador/core";
 import { env } from "./env";
 
 /*
- * Diagnóstico: ¿qué supermercados y tiendas dejan buscar desde el servidor? (`pnpm --filter @rastreador/worker market:probe`)
- * Una visita por dirección, con nuestro nombre y respetando robots.txt. Búsqueda genérica.
+ * Diagnóstico: formato de los buscadores que se dejan leer (`pnpm --filter @rastreador/worker market:probe`).
+ * Pocas visitas, con nuestro nombre y respetando robots.txt. Búsquedas genéricas de productos públicos.
  */
-const get = (u: string) => fetch(u, { headers: { "user-agent": env.userAgent, "accept-language": "es-CL,es;q=0.9", accept: "text/html,application/json;q=0.9" }, signal: AbortSignal.timeout(10_000) });
-const Q = "leche%20descremada";
-const VTEX = (host: string) => `https://${host}/api/catalog_system/pub/products/search?ft=${Q}&_from=0&_to=9`;
-const URLS: [string, string][] = [
-  ["Tottus", `https://www.tottus.cl/tottus-cl/buscar?Ntt=${Q}`],
-  ["Tottus (search)", `https://www.tottus.cl/tottus-cl/search?Ntt=${Q}`],
-  ["Tottus en Falabella", `https://www.falabella.com/falabella-cl/search?Ntt=${Q}&facetSelected=true&f.derived.variant.sellerId=TOTTUS`],
-  ["Sodimac", "https://www.sodimac.cl/sodimac-cl/buscar?Ntt=taladro"],
-  ["Unimarc", `https://www.unimarc.cl/search?q=${Q}`],
-  ["Lider", `https://www.lider.cl/supermercado/search?query=${Q}`],
-  ["Lider (nuevo)", `https://super.lider.cl/search?q=${Q}`],
-  ["Acuenta", `https://www.acuenta.cl/search?name=${Q}`],
-  ["Easy VTEX", VTEX("www.easy.cl")],
-  ["Unimarc VTEX", VTEX("www.unimarc.cl")],
-  ["Alvi", VTEX("www.alvi.cl")],
-  ["Cugat", `https://cugat.cl/search?q=${Q}`],
-  ["Cugat (woo)", `https://cugat.cl/wp-json/wc/store/v1/products?search=leche&per_page=5`],
-  ["La Oferta", `https://www.laoferta.cl/search/suggest.json?q=leche&resources[type]=product`],
-  ["Cruz Verde", "https://www.cruzverde.cl/search?query=panales"],
-  ["Salcobrand", "https://salcobrand.cl/search_result?query=panales"],
-  ["Ahumada", "https://www.farmaciasahumada.cl/search?q=panales"],
-  ["Mayorista 10", `https://www.mayorista10.cl/search?q=${Q}`],
-];
-await Promise.all(
-  URLS.map(async ([name, url]) => {
-    const u = new URL(url);
-    try {
-      const rob = await get(`${u.origin}/robots.txt`).catch(() => undefined);
-      const rules = rob?.ok ? parseRobots(await rob.text(), env.userAgent) : { allow: [], disallow: [] };
-      if (!isAllowed(rules, u.pathname + u.search)) return console.log(`# ${name}: robots.txt lo prohíbe`);
-      const r = await get(url);
-      const body = await r.text();
-      const fala = parseFalabellaSearch(body);
-      const json = r.headers.get("content-type")?.includes("json");
-      let items = "";
-      if (json) {
-        const d = JSON.parse(body) as unknown;
-        items = Array.isArray(d) ? `lista de ${d.length}: ${Object.keys((d[0] as object) ?? {}).slice(0, 12).join(",")}` : Object.keys(d as object).slice(0, 8).join(",");
-      }
-      const next = body.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
-      console.log(
-        `# ${name}: ${r.status} ${new URL(r.url).hostname}${new URL(r.url).pathname.slice(0, 40)} ${Math.round(body.length / 1024)}KB${/captcha|cf-chl|just a moment|px-captcha/i.test(body) ? " captcha" : ""} precios=${(body.match(/\$\s?\d{1,3}(\.\d{3})+/g) ?? []).length} falabella=${fala.length} next=${next ? Math.round(next.length / 1024) + "KB" : "no"} ${items}`,
-      );
-      if (next && !fala.length) console.log(`#    claves: ${(next.match(/"(?:price|listPrice|ppumPrice|nameComplete|displayName|products?|availableProducts|itemOffered|brand)":/g) ?? []).slice(0, 400).reduce((m, k) => ((m[k] = (m[k] ?? 0) + 1), m), {} as Record<string, number>) && JSON.stringify([...new Set(next.match(/"[a-zA-Z]*[pP]rice[a-zA-Z]*":/g) ?? [])].slice(0, 14))}`);
-    } catch (e) {
-      console.log(`# ${name}: error ${((e as { cause?: { code?: string } }).cause?.code ?? (e as Error).message).slice(0, 60)}`);
-    }
-  }),
-);
-for (const id of ["jumbo", "santaisabel"]) {
-  for (const q of ["leche descremada 1 litro", "arroz grado 1", "papel higienico"]) {
-    const r = (await adapterById(id)!.search!(q, { fetch: (u) => get(u) }).catch(() => [])).filter((x) => x.title);
-    console.log(`# ${id} «${q}»: ${r.length} · ${r.slice(0, 3).map((x) => `${x.title.slice(0, 40)} $${x.priceOffer ?? x.priceNormal}`).join(" | ")}`);
+const get = (u: string) => fetch(u, { headers: { "user-agent": env.userAgent, "accept-language": "es-CL,es;q=0.9", accept: "text/html,application/json;q=0.9" }, signal: AbortSignal.timeout(12_000) });
+async function page(url: string): Promise<string> {
+  const u = new URL(url);
+  const rob = await get(`${u.origin}/robots.txt`);
+  const text = await rob.text();
+  const ok = isAllowed(rob.ok ? parseRobots(text, env.userAgent) : { allow: [], disallow: [] }, u.pathname + u.search);
+  console.log(`# ${u.hostname}${u.pathname}: robots ${rob.status} permitido=${ok} · reglas con search: ${text.split("\n").filter((l) => /search|buscar|\?/i.test(l)).slice(0, 8).join(" ; ").slice(0, 300)}`);
+  if (!ok) return "";
+  const r = await get(url);
+  const body = await r.text();
+  console.log(`#   ${r.status} → ${r.url.slice(0, 90)} ${Math.round(body.length / 1024)}KB`);
+  return body;
+}
+const show = (name: string, v: unknown) => console.log(`#   ${name}: ${JSON.stringify(v)?.slice(0, 1500)}`);
+
+for (const q of ["leche%20descremada", "parlante%20jbl"]) {
+  const body = await page(`https://www.lider.cl/search?q=${q}`);
+  const next = body.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+  if (!next) continue;
+  const data = JSON.parse(next) as { props?: { pageProps?: { initialData?: { searchResult?: { itemStacks?: { title?: string; items?: Record<string, unknown>[] }[] } } } } };
+  const stacks = data.props?.pageProps?.initialData?.searchResult?.itemStacks ?? [];
+  console.log(`#   pilas: ${stacks.map((s) => `${s.title?.slice(0, 30)}=${s.items?.length}`).join(" | ")}`);
+  const it = stacks[0]?.items?.find((x) => x.name);
+  if (it && q.startsWith("leche")) {
+    console.log(`#   campos: ${Object.keys(it).join(",").slice(0, 900)}`);
+    for (const k of ["name", "brand", "canonicalUrl", "usItemId", "price", "priceInfo", "availabilityStatusV2", "imageInfo", "sellerName", "sellerType", "image", "isOutOfStock", "__typename"]) show(k, it[k]);
   }
+  for (const x of (stacks[0]?.items ?? []).filter((x) => x.name).slice(0, 6)) console.log(`#   ${String(x.name).slice(0, 60)} | ${JSON.stringify((x.priceInfo as Record<string, unknown>)?.linePrice)} | antes ${JSON.stringify((x.priceInfo as Record<string, unknown>)?.wasPrice)} | ${String(x.sellerName)}`);
+}
+for (const url of ["https://www.acuenta.cl/search?name=leche%20descremada", "https://www.farmaciasahumada.cl/search?q=panales"]) {
+  const body = await page(url);
+  if (!body) continue;
+  const scripts = [...body.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)].filter((m) => m[2]!.length > 3000);
+  console.log(`#   scripts grandes: ${scripts.map((m) => `${m[1]!.slice(0, 50)} ${Math.round(m[2]!.length / 1024)}KB ${m[2]!.slice(0, 40).replace(/\s+/g, " ")}`).join(" || ").slice(0, 700)}`);
+  const i = body.search(/\$\s?\d{1,3}\.\d{3}/);
+  console.log(`#   cerca del primer precio: ${body.slice(Math.max(0, i - 900), i + 150).replace(/\s+/g, " ")}`);
+  const j = body.search(/"price"\s*:/);
+  if (j > 0) console.log(`#   json con precio: ${body.slice(Math.max(0, j - 700), j + 400).replace(/\s+/g, " ")}`);
 }
