@@ -211,6 +211,13 @@
       "when": 1797993305916,
       "tag": "0029_ofertas_vivas",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798074962202,
+      "tag": "0030_historial_y_pedidos",
+      "breakpoints": true
     }
   ]
 }
