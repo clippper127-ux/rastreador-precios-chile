@@ -1,7 +1,8 @@
 "use client";
 
-import { isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup } from "@rastreador/core";
-import { CreditCard, ExternalLink, Link2, Loader2, Plus, Store, X } from "lucide-react";
+import type { Seen } from "@rastreador/db/seen";
+import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup } from "@rastreador/core";
+import { CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-export function ResultGroupCard({ group, storeNames, query }: { group: ResultGroup; storeNames: Record<string, string>; query: string }) {
+export function ResultGroupCard({ group, storeNames, query, seen }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen }) {
   const [selected, setSelected] = useState<Set<string>>(
     () =>
       new Set(
@@ -99,6 +100,10 @@ export function ResultGroupCard({ group, storeNames, query }: { group: ResultGro
     });
 
   const google = group.items.find(isGoogleResult);
+  // Con el mejor precio que se puede pagar hoy (con tarjeta, si es más bajo).
+  const best = Math.min(group.bestNoCard ?? Infinity, group.bestWithCard ?? Infinity);
+  const verdict = seenVerdict(Number.isFinite(best) ? best : undefined, seen);
+  const live = seen?.live && seen.live.price < best * 0.99 && seen.live.price >= best * 0.25 ? seen.live : undefined;
   const showCard = group.bestWithCard != null && group.bestNoCard != null && group.bestWithCard < group.bestNoCard;
 
   return (
@@ -133,8 +138,28 @@ export function ResultGroupCard({ group, storeNames, query }: { group: ResultGro
               </span>
             )}
           </div>
+          {verdict && (
+            <p className={cn("mt-1.5 flex items-start gap-1.5 text-sm font-medium", verdict.tone === "deal" ? "text-deal" : "text-caution")}>
+              {verdict.tone === "deal" ? <TrendingDown aria-hidden className="mt-0.5 size-4 shrink-0" /> : <History aria-hidden className="mt-0.5 size-4 shrink-0" />}
+              {verdict.text}
+            </p>
+          )}
         </div>
       </div>
+      {live && (
+        <a
+          href={live.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center justify-between gap-3 border-t bg-deal-soft px-4 py-3 text-sm font-medium text-deal sm:px-5"
+        >
+          <span className="min-w-0">
+            Oferta en tus canales {timeAgo(new Date(live.postedAt))}: {formatCLP(live.price)}
+            {live.store && ` en ${live.store}`}
+          </span>
+          <ExternalLink aria-hidden className="size-4 shrink-0" />
+        </a>
+      )}
 
       <ul className="divide-y border-t">
         {group.items.map((i) => {

@@ -40,7 +40,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - if: ${{ inputs.stock == 'sitios' }}
-        run: pnpm --filter @rastreador/worker sites:probe
+        run: pnpm --filter @rastreador/worker "${{ inputs.store == 'historial' && 'seen:probe' || 'sites:probe' }}"
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - if: ${{ inputs.stock == 'si' }}

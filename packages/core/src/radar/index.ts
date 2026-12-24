@@ -205,3 +205,4 @@ export * from "./taste";
 export * from "./sold-out";
 export * from "./prices";
 export * from "./requests";
+export * from "./seen";

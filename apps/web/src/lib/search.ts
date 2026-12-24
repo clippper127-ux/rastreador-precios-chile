@@ -7,6 +7,8 @@ import {
   type GoogleStoreOffer,
   OPEN_SHOPS,
   LlmError,
+  mentionWords,
+  type ResultGroup,
   solotodoSearch,
   isAllowed,
   parseQuery,
@@ -17,6 +19,7 @@ import {
   type SearchSource,
 } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { channelMentions, seenInChannels, type Mention, type Seen } from "@rastreador/db/seen";
 import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
 import { markAiKey, shoppingProvider } from "@rastreador/db/ai-keys";
 import { unstable_cache } from "next/cache";
@@ -176,6 +179,27 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
   } catch (err) {
     console.warn("Google Shopping falló:", (err as Error).message);
     return { ...base, status: "error", results: [] };
+  }
+}
+
+/** Lo que publicaron los canales y grupos de la persona sobre esta búsqueda (se guarda 15 min para no gastar tráfico). */
+const cachedMentions = unstable_cache((channels: string[], words: string[]) => channelMentions(db(), channels, words), ["menciones-canales-v1"], { revalidate: 900 });
+
+export async function mentionsFor(userId: string, q: ParsedQuery): Promise<Mention[]> {
+  const s = schema.dealSubscriptions;
+  const subs = await db().select({ id: s.channelId }).from(s).where(and(eq(s.userId, userId), eq(s.enabled, true)));
+  const rows = await cachedMentions(subs.map((x) => x.id).sort(), mentionWords(q));
+  // La caché guarda texto: las fechas vuelven como string.
+  return rows.map((m) => ({ ...m, postedAt: new Date(m.postedAt) }));
+}
+
+/** Historial de cada producto encontrado. Es un extra: si falla, la búsqueda sigue igual. */
+export async function seenFor(mentions: Promise<Mention[]>, groups: ResultGroup[]): Promise<Record<string, Seen>> {
+  try {
+    return await seenInChannels(db(), await mentions, groups.map((g) => ({ key: g.key, brand: g.brand, titles: [...new Set([g.title, ...g.items.map((i) => i.title)])] })));
+  } catch (err) {
+    console.warn("Historial de canales:", (err as Error).message.slice(0, 160));
+    return {};
   }
 }
 

@@ -11,7 +11,7 @@ import { ResultGroupCard } from "@/components/result-group-card";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, knownListings, listingsByEan, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, seenFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Resultados" };
@@ -42,6 +42,8 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const [user, stores] = await Promise.all([getUser(), db().select().from(schema.stores)]);
   const names = Object.fromEntries([...OPEN_SHOPS, ...stores].map((s) => [s.id, s.name]));
   const google = user ? searchGoogle(user.id, q) : Promise.resolve(undefined);
+  const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
+  mentions.catch(() => {}); // seenFor lo maneja.
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -58,7 +60,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
 
-  const common = { q, loose, live, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
+  const common = { q, loose, live, mentions, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
 
   return (
     <div className="flex flex-col gap-6">
@@ -101,6 +103,7 @@ async function Results({
   live: liveSearch,
   google: googleSearch,
   waiting = false,
+  mentions,
 }: {
   q: ReturnType<typeof parseQuery>;
   loose: boolean;
@@ -111,6 +114,7 @@ async function Results({
   google?: ReturnType<typeof searchGoogle>;
   /** Adelanto mientras Google Shopping responde. */
   waiting?: boolean;
+  mentions: ReturnType<typeof mentionsFor>;
 }) {
   const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
@@ -133,6 +137,8 @@ async function Results({
   const loose = wantLoose;
   const groups = mixStores(exact);
   const inStores = storeCounts(groups);
+  const shown = groups.slice(0, 40);
+  const history = await seenFor(mentions, shown);
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
@@ -220,8 +226,8 @@ async function Results({
             </p>
           )}
           <div className="grid gap-4 lg:grid-cols-2">
-            {groups.slice(0, 40).map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} />
+            {shown.map((g) => (
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} />
             ))}
           </div>
         </>

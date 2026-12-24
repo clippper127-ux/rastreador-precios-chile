@@ -41,7 +41,7 @@ const SAME_OFFER_DAYS = 3;
  * Historial de cada mensaje antes de esta oferta (último año). Con 5 días o más se ignora un precio absurdo
  * (menos de la mitad de lo habitual: un error de precio de una vez haría ver caro todo lo que venga después).
  */
-export async function ownHistory(db: Database, posts: { id: number; priceKeys: number[] }[]): Promise<Map<number, OwnHistory>> {
+export async function ownHistory(db: Database, posts: { id: number; priceKeys: number[] }[], opts: { skipDays?: number } = {}): Promise<Map<number, OwnHistory>> {
   const keys = [...new Set(posts.flatMap((p) => p.priceKeys))];
   const out = new Map<number, OwnHistory>();
   if (!keys.length) return out;
@@ -49,7 +49,7 @@ export async function ownHistory(db: Database, posts: { id: number; priceKeys: n
     with h as (
       select key, day, price, count(*) over (partition by key) as n from deal_prices
       where key in (${sql.join(keys.map((k) => sql`${k}::bigint`), sql`, `)})
-        and day < (now() at time zone 'America/Santiago')::date - ${SAME_OFFER_DAYS}::int and day > now() - interval '365 days'
+        and day < (now() at time zone 'America/Santiago')::date - ${opts.skipDays ?? SAME_OFFER_DAYS}::int + ${opts.skipDays === 0 ? 1 : 0}::int and day > now() - interval '365 days'
     ), med as (select key, percentile_disc(0.5) within group (order by price) as mid from h group by key)
     select h.key::text as key, count(*)::int as days, min(price)::int as min,
       ((array_agg(day order by price, day desc))[1])::text as min_day, min(day)::text as first_day, (array_agg(price order by day))[1]::int as first_price
