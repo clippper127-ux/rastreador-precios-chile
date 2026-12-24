@@ -111,12 +111,19 @@ async function Compared({ items }: { items: { name: string; qty: number }[] }) {
             <p className="flex items-center gap-1.5 text-sm font-medium">
               {!i && <Trophy aria-hidden className="size-4 text-deal" />}
               {groceryName(t.store)}
+              {!i && <span className="font-normal text-muted-foreground">· {t.found === items.length ? "tiene todo" : "la más completa"}</span>}
             </p>
             <p className="tabular mt-1 text-2xl font-semibold tracking-tight">{formatCLP(t.total)}</p>
             <p className="text-xs text-muted-foreground">
               Tiene {t.found} de {items.length}
               {t.missing.length > 0 && `. Falta: ${t.missing.slice(0, 3).join(", ")}${t.missing.length > 3 ? "…" : ""}`}
             </p>
+            {t.versusTop && t.versusTop.diff !== 0 && (
+              <p className={cn("mt-2 text-xs font-medium", t.versusTop.diff < 0 ? "text-deal" : "text-muted-foreground")}>
+                Por {t.versusTop.items === 1 ? "la misma cosa" : `las mismas ${t.versusTop.items} cosas`}: {formatCLP(Math.abs(t.versusTop.diff))} {t.versusTop.diff < 0 ? "menos" : "más"} que en{" "}
+                {groceryName(top.store)}
+              </p>
+            )}
           </li>
         ))}
       </ul>

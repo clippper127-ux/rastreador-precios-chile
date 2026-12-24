@@ -13,47 +13,55 @@ import * as schema from "./schema";
  */
 
 export const LIMITS = { egressBytes: 5e9, dbBytes: 500e6 };
-const DB_PORTS = new Set([5432, 6543]);
-const sockets = new Set<net.Socket>();
-let counted = 0;
-let closed = 0;
-let installed = false;
 
-/** Empieza a contar los bytes de las conexiones a la base de este proceso. */
-export function countDbTraffic(): void {
-  if (installed) return;
-  installed = true;
+interface Counter {
+  ports: Set<number>;
+  sockets: Set<net.Socket>;
+  /** Bytes de conexiones ya cerradas, y bytes ya anotados. */
+  closed: number;
+  counted: number;
+  installed: boolean;
+}
+/** Uno por proceso: Next puede cargar este módulo más de una vez y contaría doble. */
+const store = globalThis as { __dbTraffic?: Counter };
+const c = (store.__dbTraffic ??= { ports: new Set(), sockets: new Set(), closed: 0, counted: 0, installed: false });
+
+/** Empieza a contar los bytes que llegan por ese puerto (el de la base) en este proceso. */
+export function countDbTraffic(port: number): void {
+  c.ports.add(port);
+  if (c.installed) return;
+  c.installed = true;
   const connect = net.Socket.prototype.connect as (...args: unknown[]) => net.Socket;
   net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
     const first = Array.isArray(args[0]) ? (args[0] as unknown[])[0] : args[0];
     const port = Number(typeof first === "object" && first ? (first as { port?: unknown }).port : first);
-    if (DB_PORTS.has(port) && !sockets.has(this)) {
-      sockets.add(this);
+    if (c.ports.has(port) && !c.sockets.has(this)) {
+      c.sockets.add(this);
       this.once("close", () => {
-        closed += this.bytesRead;
-        sockets.delete(this);
+        c.closed += this.bytesRead;
+        c.sockets.delete(this);
       });
     }
     return connect.apply(this, args);
   } as typeof net.Socket.prototype.connect;
 }
 
-const received = () => closed + [...sockets].reduce((n, s) => n + s.bytesRead, 0);
+const received = () => c.closed + [...c.sockets].reduce((n, s) => n + s.bytesRead, 0);
 /** Bytes recibidos que aún no se han anotado. */
-export const pendingTraffic = () => received() - counted;
+export const pendingTraffic = () => received() - c.counted;
 
 /** Anota lo recibido desde la última vez. Nunca falla: es solo una medición. */
 export async function saveTraffic(db: Database, source: string, minBytes = 0): Promise<number> {
   const bytes = pendingTraffic();
   if (bytes <= minBytes) return 0;
-  counted += bytes;
+  c.counted += bytes;
   await db
     .execute(
       sql`insert into usage_daily (day, source, bytes) values ((now() at time zone 'UTC')::date, ${source}, ${bytes})
         on conflict (day, source) do update set bytes = usage_daily.bytes + excluded.bytes`,
     )
     .catch(() => {
-      counted -= bytes;
+      c.counted -= bytes;
     });
   return bytes;
 }

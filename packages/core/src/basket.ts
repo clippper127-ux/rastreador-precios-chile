@@ -118,6 +118,8 @@ export interface BasketTotal {
   total: number;
   found: number;
   missing: string[];
+  /** Comparada con la primera tienda, solo por lo que tienen las dos (negativo = más barata). */
+  versusTop?: { items: number; diff: number };
 }
 
 export interface BasketSummary {
@@ -145,6 +147,10 @@ export function summarizeBasket(rows: BasketRow[], stores: string[]): BasketSumm
     return c ? [{ store: c[0], total: c[1].price * r.qty, row: r }] : [];
   });
   const top = totals[0];
+  for (const t of totals.slice(1)) {
+    const both = rows.filter((r) => r.picks[t.store] && r.picks[top!.store]);
+    if (both.length) t.versusTop = { items: both.length, diff: both.reduce((n, r) => n + (r.picks[t.store]!.price - r.picks[top!.store]!.price) * r.qty, 0) };
+  }
   return {
     stores: totals,
     split: { total: best.reduce((n, b) => n + b.total, 0), stores: [...new Set(best.map((b) => b.store))] },

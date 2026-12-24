@@ -123,7 +123,7 @@ solo mensaje. Se configuran por producto (detalle → **Alertas**) y quedan toda
 
 El bot responde **al instante** por webhook (`/api/telegram` en la web publicada). Se activa solo: el worker comprueba
 que la web tenga el mismo `TELEGRAM_BOT_TOKEN` y lo registra. Si la web falla, vuelve a leer los mensajes en cada pasada.
-Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/gustos`, `/avisos`, `/diario`, `/clave`, `/ayuda`.
+Comandos: `/lista`, `/ofertas`, `/cupones paris`, `/buscar paris`, `/tarjetas santander`, `/pausa`, `/reanudar`, `/gustos`, `/avisos`, `/conviene`, `/compras`, `/diario`, `/clave`, `/ayuda`.
 Prueba sin enviar nada real: `pnpm --filter @rastreador/db exec tsx src/smoke-bot.ts` (base local).
 
 **Grupos de ofertas:** reenvíale al bot cualquier mensaje de un grupo (o pega un link). Si trae links de
@@ -182,6 +182,12 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   y palabras bloqueadas. Se aplican a destacadas y errores de precio; lo que sigues y tus palabras a vigilar llegan igual.
   Las categorías se detectan por palabras del mensaje (`packages/core/src/radar/categories.ts`).
 - **Pedidos:** "avísame si sale una freidora bajo 40.000" (al bot o en Radar) vigila todos tus grupos; `/avisos` los lista.
+- **¿Conviene?** (`packages/db/src/judge.ts`): reenvía una oferta, manda un link o pregunta "¿conviene la freidora X a 34.990?".
+  Compara con otras tiendas y con el historial de tus canales.
+- **Lista de compras** (`/listas/compras`, `/compras`): compara en Jumbo, Santa Isabel, Acuenta y Farmacias Ahumada, en el mismo
+  tamaño. Lider no se usa: su robots.txt es ambiguo (lista `/search*` como prohibido); Tottus, Unimarc y Cugat bloquean programas.
+- **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si
+  el tráfico, la base o las búsquedas de Google se acercan al límite gratis. Se ve en `/estado`.
 - **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta
   descuentos y sale en el aviso y en **Radar → Por tienda**. Se guarda un número por producto, no nombres ni links.
 - **Señales de Telegram:** reenvíos, vistas, reacciones negativas, ediciones ("AGOTADO", cambio de precio) y mensajes fijados.

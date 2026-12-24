@@ -58,6 +58,7 @@ describe("lista de compras", () => {
     expect(s.split.total).toBe(1800 + 1500 + 9000);
     expect(s.splitSaves).toBe(200);
     expect(s.nowhere).toEqual(["caviar"]);
+    expect(s.stores.map((t) => t.versusTop)).toEqual([undefined, { items: 2, diff: 300 }, undefined]);
   });
 });
 

@@ -18,7 +18,7 @@ export function createDb(url = process.env.DATABASE_URL, opts: { max?: number } 
   // fetch_types: false → no baja el catálogo de tipos (~400 filas) en cada conexión nueva; cuenta para los 5 GB de
   // salida gratis de Supabase. Drizzle convierte las columnas arreglo por su cuenta; en SQL directo (db.execute)
   // un arreglo llegaría como texto: ahí se usa json_agg en vez de array_agg.
-  countDbTraffic();
+  countDbTraffic(Number(new URL(url).port || 5432));
   const client = postgres(url, { prepare: false, fetch_types: false, max: opts.max ?? 5, idle_timeout: 20, max_lifetime: 300, connect_timeout: 10 });
   return drizzle(client, { schema });
 }

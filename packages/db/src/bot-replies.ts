@@ -340,7 +340,7 @@ export async function shoppingReply(db: Database, userId: string, appUrl: string
   const top = s.stores[0];
   const lines = [
     `🛒 <b>${items.length === 1 ? "1 cosa" : `${items.length} cosas`} en tu lista</b>${note?.bad.length ? `\nNo entendí: ${escHtml(note.bad.join(", "))}` : ""}${note?.full ? "\nLa lista llegó a su máximo." : ""}`,
-    ...(top ? [s.stores.map((t, i) => `${i ? "•" : "🏆"} ${escHtml(groceryName(t.store))}: <b>${formatCLP(t.total)}</b> (${t.found} de ${items.length})`).join("\n")] : ["No encontré ninguna de esas cosas."]),
+    ...(top ? [s.stores.map((t, i) => `${i ? "•" : "🏆"} ${escHtml(groceryName(t.store))}: <b>${formatCLP(t.total)}</b> (${t.found} de ${items.length})${t.versusTop && t.versusTop.diff < 0 ? `\n   por las mismas ${t.versusTop.items}, ${formatCLP(-t.versusTop.diff)} menos` : ""}`).join("\n")] : ["No encontré ninguna de esas cosas."]),
     ...(top && s.splitSaves > 0 ? [`Repartiendo la compra entre tiendas ahorras <b>${formatCLP(s.splitSaves)}</b> más.`] : []),
     ...(s.nowhere.length ? [`No encontré: ${escHtml(s.nowhere.join(", "))}`] : []),
     ...(failed.length ? [`<i>No respondió: ${escHtml(failed.map(groceryName).join(", "))}</i>`] : []),

@@ -22,19 +22,19 @@ it("avisa con margen y solo lo que corresponde", () => {
   expect(usageWarnings({ ...base, last30: 4.2e9, monthly: 9e9, dbBytes: 420e6 }, 10).map((w) => w.id)).toEqual(["salida", "base", "google"]);
 });
 
-it("cuenta solo lo que llega de la base", async () => {
-  countDbTraffic();
+it("cuenta solo lo que llega por el puerto de la base", async () => {
+  const listen = async () => {
+    const s = net.createServer((x) => x.end("x".repeat(5000)));
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    return { s, port: (s.address() as net.AddressInfo).port };
+  };
+  const [db, shop] = [await listen(), await listen()];
+  countDbTraffic(db.port);
   const before = pendingTraffic();
-  const server = net.createServer((s) => s.end("x".repeat(5000)));
-  // Otro puerto (una tienda, por ejemplo): no cuenta.
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  await new Promise<void>((r) => net.connect((server.address() as net.AddressInfo).port, "127.0.0.1").resume().once("close", () => r()));
+  const read = (port: number) => new Promise<void>((r) => new net.Socket().connect(port, "127.0.0.1").resume().once("close", () => r()));
+  await read(shop.port);
   expect(pendingTraffic() - before).toBe(0);
-  await new Promise((r) => server.close(r));
-  const db = net.createServer((s) => s.end("x".repeat(5000)));
-  const free = await new Promise<boolean>((r) => db.once("error", () => r(false)).listen(6543, "127.0.0.1", () => r(true)));
-  if (!free) return;
-  await new Promise<void>((r) => new net.Socket().connect(6543, "127.0.0.1").resume().once("close", () => r()));
+  await read(db.port);
   expect(pendingTraffic() - before).toBe(5000);
-  await new Promise((r) => db.close(r));
+  await Promise.all([db.s, shop.s].map((s) => new Promise((r) => s.close(r))));
 });
