@@ -43,7 +43,17 @@ export async function getRadar(userId: string) {
   ]);
   rest.catch(() => {}); // Si falla, el error sale en el await de más abajo.
   const subs = await d
-    .select({ sub: schema.dealSubscriptions, channel: schema.dealChannels })
+    .select({
+      sub: { enabled: schema.dealSubscriptions.enabled },
+      channel: {
+        id: schema.dealChannels.id,
+        kind: schema.dealChannels.kind,
+        title: schema.dealChannels.title,
+        handle: schema.dealChannels.handle,
+        lastCheckedAt: schema.dealChannels.lastCheckedAt,
+        lastError: schema.dealChannels.lastError,
+      },
+    })
     .from(schema.dealSubscriptions)
     .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealSubscriptions.channelId))
     .where(eq(schema.dealSubscriptions.userId, userId))

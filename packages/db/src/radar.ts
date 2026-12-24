@@ -37,7 +37,7 @@ import {
   type RawPost,
   type Taste,
 } from "@rastreador/core";
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -125,6 +125,7 @@ function isImageUrl(h: URL): boolean {
   return (
     /\.(jpe?g|png|gif|webp|avif|svg|mp4)$/i.test(h.pathname) ||
     /(^|\.)(cdn\d*|img\d*|images?\d*|static|assets)\b|vtexassets|cdn\.shopify|cloudfront|mlstatic/.test(host) ||
+    /^media\.(falabella|sodimac|tottus)\./.test(host) ||
     /\/(rs|resize):[a-z]+:\d+/i.test(h.pathname)
   );
 }
@@ -235,13 +236,13 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
 
 export type Filters = { include: string[]; exclude: string[]; blockWords: string[] };
 
-export function filtersOf(p: typeof schema.profiles.$inferSelect | null | undefined): Filters {
+export function filtersOf(p: Pick<typeof schema.profiles.$inferSelect, "radarCatsInclude" | "radarCatsExclude" | "radarBlockWords"> | null | undefined): Filters {
   return { include: p?.radarCatsInclude ?? [], exclude: p?.radarCatsExclude ?? [], blockWords: p?.radarBlockWords ?? [] };
 }
 
 async function interestsOf(db: Database, userId: string): Promise<Interest[]> {
   const rows = await db.execute<{ product_id: string; name: string; urls: string[] | null }>(sql`
-    select p.id as product_id, p.canonical_name as name, array_agg(l.url) filter (where l.url is not null) as urls
+    select p.id as product_id, p.canonical_name as name, json_agg(l.url) filter (where l.url is not null) as urls
     from watches w
     join products p on p.id = w.product_id
     left join watch_listings wl on wl.watch_id = w.id and wl.enabled
@@ -294,13 +295,28 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
   const cache = new Map<string, { interests: Interest[]; keywords: string[]; priceErrors: boolean; filters: Filters }>();
   let matched = 0;
 
+  // Suscriptores una vez por canal (no por mensaje) y solo con lo que se usa.
+  const pf = schema.profiles;
+  const allSubs = await db
+    .select({
+      sub: { userId: schema.dealSubscriptions.userId, channelId: schema.dealSubscriptions.channelId, createdAt: schema.dealSubscriptions.createdAt },
+      profile: {
+        id: pf.id,
+        pauseRadar: pf.pauseRadar,
+        radarKeywords: pf.radarKeywords,
+        radarPriceErrors: pf.radarPriceErrors,
+        radarCatsInclude: pf.radarCatsInclude,
+        radarCatsExclude: pf.radarCatsExclude,
+        radarBlockWords: pf.radarBlockWords,
+      },
+    })
+    .from(schema.dealSubscriptions)
+    .leftJoin(pf, eq(pf.id, schema.dealSubscriptions.userId))
+    .where(and(inArray(schema.dealSubscriptions.channelId, [...new Set(posts.map((p) => p.channelId))]), eq(schema.dealSubscriptions.enabled, true)));
+
   for (const post of posts) {
-    const subs = await db
-      .select({ sub: schema.dealSubscriptions, profile: schema.profiles })
-      .from(schema.dealSubscriptions)
-      .leftJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
-      .where(and(eq(schema.dealSubscriptions.channelId, post.channelId), eq(schema.dealSubscriptions.enabled, true)));
-    for (const { sub, profile } of subs) {
+    for (const { sub, profile } of allSubs) {
+      if (sub.channelId !== post.channelId) continue;
       if (post.postedAt < sub.createdAt || profile?.pauseRadar) continue;
       let ctx = cache.get(sub.userId);
       if (!ctx) {
@@ -506,7 +522,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       discountPct: post.discountPct,
       originalUrl: originalMessageUrl(channel, post.externalId),
       stockLine: stockLine(stock, id.price, extractCoupons(post.text).length > 0, post.postedAt),
-      radarUrl: `${appUrl.replace(/\/+$/, "")}/radar`,
+      radarUrl: `${appUrl.replace(/\/+$/, "")}/radar/enviadas`,
     });
     try {
       if (profile?.telegramChatId) {
@@ -522,10 +538,17 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
         } else await transport.telegram(profile.telegramChatId, plain);
       } else if (profile?.emailAlerts) {
         const [u] = await db.execute<{ email: string | null }>(sql`select email from auth.users where id = ${match.userId}`);
-        if (u?.email) await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
-      }
+        if (!u?.email) continue;
+        await transport.email(u.email, `Radar: ${match.reasons[0]}`, plain);
+      } else continue; // Sin Telegram ni correo: no hay a dónde mandarla.
       sent++;
       c.recent.push(id);
+      // Queda en Radar → Enviadas. Si esto falla, el aviso ya salió: no se reintenta (llegaría dos veces).
+      await db
+        .update(schema.dealMatches)
+        .set({ sentAt: new Date() })
+        .where(and(eq(schema.dealMatches.userId, match.userId), eq(schema.dealMatches.postId, match.postId)))
+        .catch(() => {});
     } catch {
       // Se libera para reintentar en la próxima pasada (hasta que pasen 2 días).
       await db
@@ -590,9 +613,19 @@ export async function radarWanted(db: Database): Promise<boolean> {
   return !!row;
 }
 
-/** Estado de un grupo leído por la cuenta dedicada (id "u:<chat_id>"); `undefined` si es la primera vez. */
-export async function readerChatState(db: Database, chatId: number) {
-  return db.query.dealChannels.findFirst({ where: eq(schema.dealChannels.id, `u:${chatId}`) });
+/** Estado de un grupo leído por la cuenta dedicada: hasta qué mensaje se leyó. */
+export interface ReaderChatState {
+  lastPostId: number;
+}
+
+/**
+ * Estado de TODOS los grupos que lee la cuenta dedicada, por id de chat, en una sola consulta corta (antes era una
+ * por grupo en cada pasada). Un grupo que no está es nuevo.
+ */
+export async function readerChatStates(db: Database): Promise<Map<number, ReaderChatState>> {
+  const c = schema.dealChannels;
+  const rows = await db.select({ chatId: c.chatId, lastPostId: c.lastPostId }).from(c).where(like(c.id, "u:%"));
+  return new Map(rows.filter((r) => r.chatId != null).map((r) => [r.chatId!, { lastPostId: r.lastPostId }]));
 }
 
 /**
@@ -604,9 +637,10 @@ export async function ingestReaderChat(
   db: Database,
   chat: { chatId: number; title: string; handle?: string; broadcast?: boolean },
   posts: RawPost[],
+  /** Estado del grupo (readerChatStates); `undefined` si es la primera vez que aparece. */
+  existing: ReaderChatState | undefined,
 ): Promise<number> {
   const id = `u:${chat.chatId}`;
-  const existing = await readerChatState(db, chat.chatId);
   if (!existing) {
     await db
       .insert(schema.dealChannels)
@@ -642,42 +676,38 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
   const since = Date.now() - HOT_WINDOW_MS;
   const recent = posts.filter((p) => p.postedAt.getTime() >= since);
   if (!recent.length) return;
-  // Una sola lectura y solo se actualiza lo que cambió (antes: un UPDATE por mensaje, lento desde GitHub).
-  const rows = await db
-    .select({
-      externalId: schema.dealPosts.externalId,
-      reactions: schema.dealPosts.reactions,
-      replies: schema.dealPosts.replies,
-      links: schema.dealPosts.links,
-      replyTo: schema.dealPosts.replyTo,
-      photo: schema.dealPosts.photo,
-      previewTitle: schema.dealPosts.previewTitle,
-    })
-    .from(schema.dealPosts)
-    .where(and(eq(schema.dealPosts.channelId, channelId), inArray(schema.dealPosts.externalId, recent.map((p) => p.id))));
-  const byId = new Map(rows.map((r) => [r.externalId, r]));
-  for (const p of recent) {
-    const cur = byId.get(p.id);
-    if (!cur) continue;
-    // Solo completa links si el mensaje no tenía (no pisa los ya resueltos al guardarlo).
-    const bl = cur.links.length ? [] : buyLinks(p.links, p.links);
-    const fillReply = cur.replyTo == null && p.replyTo != null;
-    // La vista previa del link (foto y nombre) Telegram la arma unos segundos después del mensaje.
-    const fillPhoto = cur.photo == null && !!p.photo;
-    const fillTitle = cur.previewTitle == null && !!p.previewTitle;
-    if (cur.reactions === (p.reactions ?? 0) && cur.replies === (p.replies ?? 0) && !bl.length && !fillReply && !fillPhoto && !fillTitle) continue;
-    await db
-      .update(schema.dealPosts)
-      .set({
-        reactions: p.reactions ?? 0,
-        replies: p.replies ?? 0,
-        ...(bl.length > 0 && { links: bl }),
-        ...(fillReply && { replyTo: p.replyTo }),
-        ...(fillPhoto && { photo: p.photo }),
-        ...(fillTitle && { previewTitle: p.previewTitle }),
-      })
-      .where(and(eq(schema.dealPosts.channelId, channelId), eq(schema.dealPosts.externalId, p.id)));
-  }
+  // Un solo UPDATE que compara dentro de la base y no devuelve nada: lo que se manda a Supabase es gratis, lo que
+  // baja no (antes bajaba los mensajes de 6 h en cada pasada solo para ver si algo había cambiado).
+  const data = recent.map((p) => ({
+    ext: p.id,
+    reactions: p.reactions ?? 0,
+    replies: p.replies ?? 0,
+    links: buyLinks(p.links, p.links),
+    reply_to: p.replyTo ?? null,
+    photo: p.photo || null,
+    title: p.previewTitle || null,
+  }));
+  // - links: solo se completan si el mensaje no tenía (no pisa los ya resueltos al guardarlo).
+  // - photo y preview_title: la vista previa del link Telegram la arma unos segundos después del mensaje.
+  await db.execute(sql`
+    update deal_posts d set
+      reactions = x.reactions,
+      replies = x.replies,
+      links = case when cardinality(d.links) = 0 then array(select jsonb_array_elements_text(x.links)) else d.links end,
+      reply_to = coalesce(d.reply_to, x.reply_to),
+      photo = coalesce(d.photo, x.photo),
+      preview_title = coalesce(d.preview_title, x.title)
+    from jsonb_to_recordset(${JSON.stringify(data)}::text::jsonb)
+      as x(ext bigint, reactions int, replies int, links jsonb, reply_to bigint, photo text, title text)
+    where d.channel_id = ${channelId} and d.external_id = x.ext
+      and (
+        d.reactions <> x.reactions or d.replies <> x.replies
+        or (cardinality(d.links) = 0 and jsonb_array_length(x.links) > 0)
+        or (d.reply_to is null and x.reply_to is not null)
+        or (d.photo is null and x.photo is not null)
+        or (d.preview_title is null and x.title is not null)
+      )
+  `);
 }
 
 /**
@@ -728,13 +758,22 @@ export async function hotContext(db: Database, groups: string[], channels: strin
  * de cada usuario (con tope diario y sin repetir la misma oferta vista en otro grupo).
  */
 export async function scoreHotPosts(db: Database): Promise<number> {
-  const subs = await db
-    .select({ sub: schema.dealSubscriptions, profile: schema.profiles, kind: schema.dealChannels.kind })
-    .from(schema.dealSubscriptions)
-    .innerJoin(schema.profiles, eq(schema.profiles.id, schema.dealSubscriptions.userId))
-    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, schema.dealSubscriptions.channelId))
-    .where(and(eq(schema.dealSubscriptions.enabled, true), gt(schema.profiles.radarHotLevel, 0), eq(schema.profiles.pauseRadar, false)));
-  if (!subs.length) return 0;
+  // Los gustos de cada persona van aparte: unidos a sus canales, se bajaban repetidos por cada canal.
+  const pf = schema.profiles;
+  const people = await db
+    .select({ id: pf.id, radarHotLevel: pf.radarHotLevel, radarHotWords: pf.radarHotWords, radarKeywords: pf.radarKeywords, radarCatsInclude: pf.radarCatsInclude, radarCatsExclude: pf.radarCatsExclude, radarBlockWords: pf.radarBlockWords })
+    .from(pf)
+    .where(and(gt(pf.radarHotLevel, 0), eq(pf.pauseRadar, false)));
+  if (!people.length) return 0;
+  const ds = schema.dealSubscriptions;
+  const rows = await db
+    .select({ userId: ds.userId, channelId: ds.channelId, createdAt: ds.createdAt, kind: schema.dealChannels.kind })
+    .from(ds)
+    .innerJoin(schema.dealChannels, eq(schema.dealChannels.id, ds.channelId))
+    .where(and(eq(ds.enabled, true), inArray(ds.userId, people.map((p) => p.id))));
+  if (!rows.length) return 0;
+  const byUser = new Map(people.map((p) => [p.id, p]));
+  const subs = rows.map(({ kind, ...sub }) => ({ sub, kind, profile: byUser.get(sub.userId)! }));
   const groups = new Set(subs.filter((s) => s.kind === "group").map((s) => s.sub.channelId));
   const context = await hotContext(db, [...groups], [...new Set(subs.filter((s) => s.kind !== "group").map((s) => s.sub.channelId))]);
   // Solo se evalúa lo que todavía puede avisarse (ver hotGate); lo más antiguo de los grupos es contexto.

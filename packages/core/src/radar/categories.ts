@@ -21,11 +21,11 @@ export const DEAL_CATEGORIES = {
   },
   accesorios: {
     label: "Bolsos y accesorios",
-    words: ["mochila", "cartera", "bolso", "billetera", "reloj", "lentes de sol", "gafas", "cinturon", "jockey", "gorro", "bufanda", "maleta", "joya", "aros", "collar", "pulsera"],
+    words: ["mochila", "cartera", "bolso", "billetera", "reloj", "lentes de sol", "gafas", "cinturon", "jockey", "gorro", "bufanda", "maleta", "joya", "aros", "collar", "pulsera", "banano"],
   },
   tecnologia: {
     label: "Tecnología",
-    words: ["notebook", "laptop", "celular", "smartphone", "iphone", "galaxy", "xiaomi", "tablet", "ipad", "audifonos", "airpods", "monitor", "tv", "televisor", "smart tv", "consola", "ps5", "playstation", "xbox", "nintendo", "switch", "cable", "cargador", "mouse", "teclado", "ssd", "disco duro", "pendrive", "parlante", "smartwatch", "motorola", "huawei", "honor", "oppo", "realme", "pixel", "razr", "lenovo", "asus", "acer", "hp", "dell", "camara", "impresora", "router", "gamer", "memoria ram", "power bank"],
+    words: ["notebook", "laptop", "celular", "smartphone", "iphone", "galaxy", "xiaomi", "tablet", "ipad", "audifonos", "airpods", "monitor", "tv", "televisor", "smart tv", "consola", "ps5", "playstation", "xbox", "nintendo", "switch", "cable", "cargador", "mouse", "teclado", "ssd", "disco duro", "pendrive", "parlante", "smartwatch", "motorola", "huawei", "honor", "oppo", "realme", "pixel", "razr", "lenovo", "asus", "acer", "hp", "dell", "camara", "impresora", "router", "gamer", "memoria ram", "power bank", "audifono", "soundcore", "gopro", "ps4", "hdmi", "joystick", "base de carga"],
   },
   electrohogar: {
     label: "Electrohogar",
@@ -33,19 +33,19 @@ export const DEAL_CATEGORIES = {
   },
   hogar: {
     label: "Hogar y muebles",
-    words: ["sabanas", "plumon", "almohada", "toalla", "toallas", "sillon", "sofa", "colchon", "mesa", "silla", "lampara", "cortina", "olla", "ollas", "sarten", "vajilla", "cuchillo", "organizador", "alfombra", "velador", "escritorio", "closet", "comoda"],
+    words: ["sabanas", "plumon", "almohada", "toalla", "toallas", "sillon", "sofa", "colchon", "mesa", "silla", "lampara", "cortina", "olla", "ollas", "sarten", "vajilla", "cuchillo", "organizador", "alfombra", "velador", "escritorio", "closet", "comoda", "cama", "cojin", "cojines", "cortinas", "mesas", "sillas", "ampolleta", "ampolletas", "aplique", "molde", "moldes", "tetera", "colador", "plato", "platos", "parrilla", "servilletero", "toallero", "caja organizadora", "incienso"],
   },
   belleza: {
     label: "Belleza y cuidado personal",
-    words: ["bloqueador", "protector solar", "perfume", "colonia", "shampoo", "acondicionador", "crema", "maquillaje", "labial", "serum", "desodorante", "cepillo de dientes", "cepillo dental", "pasta dental", "afeitadora", "rasuradora", "secador de pelo", "plancha de pelo", "eucerin", "isdin", "la roche", "cerave", "nivea", "loreal"],
+    words: ["bloqueador", "protector solar", "perfume", "colonia", "shampoo", "acondicionador", "crema", "maquillaje", "labial", "serum", "desodorante", "cepillo de dientes", "cepillo dental", "pasta dental", "afeitadora", "rasuradora", "secador de pelo", "plancha de pelo", "eucerin", "isdin", "la roche", "cerave", "nivea", "loreal", "l oreal", "edp", "edt", "maybelline", "revlon", "nars", "estee lauder", "lipstick", "masglo", "enjuague bucal", "oral fresh", "oralfresh", "secador multistyler"],
   },
   salud: {
     label: "Farmacia y salud",
-    words: ["comprimidos", "capsulas", "jarabe", "medicamento", "vitamina", "vitaminas", "suplemento", "proteina", "colageno", "paracetamol", "ibuprofeno", "mascarilla", "termometro"],
+    words: ["comprimidos", "capsulas", "jarabe", "medicamento", "vitamina", "vitaminas", "suplemento", "proteina", "colageno", "paracetamol", "ibuprofeno", "mascarilla", "termometro", "aposito", "glicemia", "cofar", "jeringa"],
   },
   supermercado: {
     label: "Supermercado y bebidas",
-    words: ["vino", "cerveza", "pisco", "whisky", "ron", "aceite", "arroz", "fideos", "cafe", "leche", "detergente", "papel higienico", "toalla de papel", "lavaloza", "suavizante", "chocolate", "galletas", "bebida", "jugo", "atun", "cloro"],
+    words: ["vino", "cerveza", "pisco", "whisky", "ron", "aceite", "arroz", "fideos", "cafe", "leche", "detergente", "papel higienico", "toalla de papel", "lavaloza", "suavizante", "chocolate", "galletas", "bebida", "jugo", "atun", "cloro", "vodka", "gin", "espumante", "agua mineral", "mentos", "caramelo", "caramelos"],
   },
   bebe: {
     label: "Bebé",
@@ -53,19 +53,23 @@ export const DEAL_CATEGORIES = {
   },
   juguetes: {
     label: "Juguetes",
-    words: ["lego", "juguete", "juguetes", "muneca", "muñeca", "hot wheels", "barbie", "peluche", "puzzle", "rompecabezas", "juego de mesa", "funko"],
+    words: ["lego", "juguete", "juguetes", "muneca", "muñeca", "hot wheels", "barbie", "peluche", "puzzle", "rompecabezas", "juego de mesa", "funko", "mattel", "stumble guys", "juego de cartas", "juego logica"],
+  },
+  navidad: {
+    label: "Navidad y fiestas",
+    words: ["navidad", "navideno", "navidena", "navidenos", "navidenas", "xmas", "guirnalda", "guirnaldas", "holiday time", "viejito pascuero", "arbol de pascua"],
   },
   deporte: {
     label: "Deporte y aire libre",
-    words: ["bicicleta", "mancuerna", "mancuernas", "trotadora", "pelota", "carpa", "saco de dormir", "patineta", "scooter", "pesas", "yoga", "camping"],
+    words: ["bicicleta", "mancuerna", "mancuernas", "trotadora", "pelota", "carpa", "saco de dormir", "patineta", "scooter", "pesas", "yoga", "camping", "balon", "balones", "suntour", "sunrace", "pedales", "conos de entrenamiento", "munequera"],
   },
   herramientas: {
     label: "Herramientas y construcción",
-    words: ["taladro", "atornillador", "herramienta", "herramientas", "sierra", "esmeril", "hidrolavadora", "escalera", "pintura", "llave", "set de puntas"],
+    words: ["taladro", "atornillador", "herramienta", "herramientas", "sierra", "esmeril", "hidrolavadora", "escalera", "pintura", "llave", "set de puntas", "bisagra", "bisagras", "remache", "remaches", "perno", "pernos", "clavos", "tornillos", "cincel", "cerradura", "sds", "bornera", "tomacorriente", "tapacanto", "pala"],
   },
   mascotas: {
     label: "Mascotas",
-    words: ["perro", "perros", "gato", "gatos", "mascota", "mascotas", "arena sanitaria", "pedigree", "whiskas", "dog chow", "cat chow", "royal canin"],
+    words: ["perro", "perros", "gato", "gatos", "mascota", "mascotas", "arena sanitaria", "pedigree", "whiskas", "dog chow", "cat chow", "royal canin", "gatito", "cachorro"],
   },
   autos: {
     label: "Autos y repuestos",
@@ -83,7 +87,7 @@ export const DEAL_CATEGORIES = {
   libros: {
     label: "Libros y cómics",
     // Sin "manga" ni "comics": chocan con "polera manga corta" y "Funko Pop DC Comics".
-    words: ["libro", "libros", "novela", "novela grafica", "historieta", "tapa dura", "tapa blanda", "isbn", "editorial", "zig zag", "zigzag", "panini", "anaya", "salamandra", "penguin random house", "planeta lector"],
+    words: ["libro", "libros", "novela", "novela grafica", "historieta", "tapa dura", "tapa blanda", "isbn", "editorial", "zig zag", "zigzag", "panini", "anaya", "salamandra", "penguin random house", "planeta lector", "buscalibre"],
   },
 } as const satisfies Record<string, { label: string; words: string[] }>;
 

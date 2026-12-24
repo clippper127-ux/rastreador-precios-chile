@@ -1,6 +1,6 @@
 import type { RawPost } from "@rastreador/core";
 import type { Database } from "@rastreador/db";
-import { ingestReaderChat, readerChatState, updateEngagement } from "@rastreador/db/radar";
+import { ingestReaderChat, readerChatStates, updateEngagement } from "@rastreador/db/radar";
 import { Api, TelegramClient } from "telegram";
 import { LogLevel } from "telegram/extensions/Logger.js";
 import { StringSession } from "telegram/sessions/index.js";
@@ -154,15 +154,16 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
   await checkReaderHealth(db, client, token, new Set(list.map((c) => c.info.chatId))).catch((err: Error) =>
     console.error("Revisión de la cuenta:", err.message.slice(0, 200)),
   );
+  const states = await readerChatStates(db);
   for (const { info, entity } of list) {
     chats++;
     try {
-      const state = await readerChatState(db, info.chatId);
+      const state = states.get(info.chatId);
       // Se leen los últimos 150 (primera vez: 20, como punto de partida que no se avisa).
       const msgs = (await client.getMessages(entity, { limit: state ? 150 : 20 })).filter((m): m is Api.Message => m instanceof Api.Message);
       for (const m of msgs) if (m.mentioned) await alertVerification(db, token, info, m);
       const posts = toRawPosts(msgs);
-      newPosts += await ingestReaderChat(db, info, posts);
+      newPosts += await ingestReaderChat(db, info, posts, state);
       if (state) await updateEngagement(db, `u:${info.chatId}`, posts.filter((p) => p.id <= state.lastPostId));
       await new Promise((r) => setTimeout(r, 500));
     } catch (err) {

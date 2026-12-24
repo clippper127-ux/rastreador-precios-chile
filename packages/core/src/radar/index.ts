@@ -192,6 +192,7 @@ export * from "./coupons";
 export * from "./topics";
 export * from "./card";
 export * from "./image";
+export * from "./live";
 export * from "./bins";
 export * from "./taste";
 export * from "./sold-out";
