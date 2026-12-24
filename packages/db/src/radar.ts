@@ -742,7 +742,7 @@ export async function updateEngagement(db: Database, channelId: string, posts: R
       and (
         d.reactions <> x.reactions or d.replies <> x.replies or d.bad_reactions <> x.bad
         or x.forwards > d.forwards
-        or (x.views > d.views * 1.25 + 30 and d.posted_at > now() - interval '3 hours')
+        or (x.views > d.views * 1.25 + 4 and d.posted_at > now() - interval '3 hours')
         or (cardinality(d.links) = 0 and jsonb_array_length(x.links) > 0)
         or (d.reply_to is null and x.reply_to is not null)
         or (d.photo is null and x.photo is not null)
