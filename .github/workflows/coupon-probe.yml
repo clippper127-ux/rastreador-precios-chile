@@ -39,6 +39,10 @@ jobs:
         run: pnpm --filter @rastreador/worker speed:probe
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      - if: ${{ inputs.stock == 'sitios' }}
+        run: pnpm --filter @rastreador/worker sites:probe
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
       - if: ${{ inputs.stock == 'si' }}
         run: pnpm --filter @rastreador/worker stock:probe
         env:

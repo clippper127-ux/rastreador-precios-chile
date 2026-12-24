@@ -14,6 +14,7 @@
     "radar:live": "tsx --use-system-ca src/radar-live.ts",
     "search:probe": "tsx --use-system-ca src/search-probe.ts",
     "speed:probe": "tsx --use-system-ca src/speed-probe.ts",
+    "sites:probe": "tsx --use-system-ca src/sites-probe.ts",
     "stock:probe": "tsx --use-system-ca src/stock-probe.ts",
     "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts"
   },
