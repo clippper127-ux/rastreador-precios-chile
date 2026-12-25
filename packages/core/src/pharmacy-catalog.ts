@@ -27,6 +27,9 @@ export const CATALOG_PHARMACIES: CatalogPharmacy[] = [
   { id: "meki", name: "Meki", host: "farmaciameki.cl", sitemaps: ["https://farmaciameki.cl/server-sitemap.xml"], product: /^\/producto\/[^/]+$/, read: "fetch" },
 ];
 
+/** Accesos rápidos de la app. El trabajador los lee primero para que siempre tengan precios. */
+export const QUICK_MEDICINES = ["Paracetamol 500 mg", "Ibuprofeno 400 mg", "Losartán 50 mg", "Omeprazol 20 mg", "Metformina 850 mg", "Atorvastatina 20 mg"];
+
 export const sitemapLocs = (xml: string): string[] => [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1]!.replace(/&amp;/g, "&"));
 
 /** Solo https y del mismo sitio: un mapa no puede mandar al lector a otra parte. */

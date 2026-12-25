@@ -1,6 +1,6 @@
 "use client";
 
-import { compareMedicines, foldText, formatCLP, offersFromPage, perUnitLabel, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
+import { compareMedicines, foldText, formatCLP, offersFromPage, perUnitLabel, QUICK_MEDICINES, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
 import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { findMedicine, type PharmacyAnswer } from "@/app/medicine-actions";
@@ -10,7 +10,6 @@ import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const FIRST = 4;
-const POPULAR = ["Paracetamol 500 mg", "Ibuprofeno 400 mg", "Losartán 50 mg", "Omeprazol 20 mg", "Metformina 850 mg", "Atorvastatina 20 mg"];
 
 export function MedicineCompare() {
   const [text, setText] = useState("");
@@ -96,8 +95,8 @@ export function MedicineCompare() {
         )}
         {!answer && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-sm text-muted-foreground">Más buscados:</span>
-            {POPULAR.map((name) => (
+            <span className="mr-1 text-sm text-muted-foreground">Prueba con:</span>
+            {QUICK_MEDICINES.map((name) => (
               <Button
                 key={name}
                 type="button"

@@ -1,4 +1,4 @@
-import { CATALOG_PHARMACIES, foldText, medicineWords, type CatalogEntry, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
+import { CATALOG_PHARMACIES, foldText, medicineWords, QUICK_MEDICINES, type CatalogEntry, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
 import { and, asc, desc, eq, gte, isNotNull, like, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as schema from "./schema";
@@ -28,12 +28,12 @@ export async function nextCatalogItems(db: Database, pharmacy: string, limit: nu
     .select({ url: t.url })
     .from(t)
     .where(and(eq(t.pharmacy, pharmacy), gte(t.seenAt, sql`now() - interval '3 days'`), sql`(${t.triedAt} is null or ${t.triedAt} < now() - interval '12 hours')`))
-    .orderBy(sql`${t.triedAt} asc nulls first`, desc(t.common), asc(t.url))
+    .orderBy(sql`${t.triedAt} asc nulls first`, desc(sql`${t.search} ~ ${QUICK_MEDICINES.map((m) => medicineWords(m)[0]).join("|")}`), desc(t.common), asc(t.url))
     .limit(limit);
   return rows.map((r) => r.url);
 }
 
-/** Resultado de leer una ficha. Sin oferta (ya no existe o no trae precio): solo se anota el intento. */
+/** Resultado de leer una ficha. Sin oferta (agotado, retirado o sin precio): deja de mostrarse. */
 export async function saveCatalogPrice(db: Database, url: string, offer: MedicineOffer | undefined): Promise<void> {
   await db
     .update(t)
@@ -51,7 +51,7 @@ export async function saveCatalogPrice(db: Database, url: string, offer: Medicin
             checkedAt: sql`now()`,
             triedAt: sql`now()`,
           }
-        : { triedAt: sql`now()` },
+        : { inStock: false, triedAt: sql`now()` },
     )
     .where(eq(t.url, url));
 }
