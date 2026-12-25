@@ -56,6 +56,11 @@ export async function saveCatalogPrice(db: Database, url: string, offer: Medicin
     .where(eq(t.url, url));
 }
 
+/** Nombres para sugerir al escribir. Son unos 700 KB: quien la use debe guardar el resultado (cambia poco). */
+export async function catalogTitles(db: Database): Promise<{ title: string; exact: boolean }[]> {
+  return db.select({ title: t.title, exact: sql<boolean>`${t.checkedAt} is not null` }).from(t).where(gte(t.seenAt, sql`now() - interval '7 days'`));
+}
+
 /** Remedios del catálogo que nombran lo buscado, con precio de los últimos 4 días. No guarda la búsqueda. */
 export async function searchCatalog(db: Database, query: string): Promise<{ store: string; ok: boolean; offers: MedicineOffer[] }[]> {
   // Igual que `compareMedicines`: una letra menos al final ("omeprazole" = "omeprazol"). Las palabras son solo a-z y 0-9.

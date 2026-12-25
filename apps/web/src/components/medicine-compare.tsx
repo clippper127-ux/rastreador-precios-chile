@@ -1,11 +1,12 @@
 "use client";
 
-import { compareMedicines, foldText, formatCLP, offersFromPage, perUnitLabel, QUICK_MEDICINES, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
+import { bestBenefitPrice, compareMedicines, foldText, formatCLP, nextDays, offersFromPage, perUnitLabel, QUICK_MEDICINES, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
 import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { PharmacyAnswer } from "@/app/api/remedios/route";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { DidYouMean, MedicineInput } from "@/components/medicine-input";
+import { PharmacyBenefits, useMyBenefits } from "@/components/pharmacy-benefits";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -65,6 +66,11 @@ export function MedicineCompare() {
       setAnswer(r);
     });
 
+  const go = (value: string) => {
+    setText(value);
+    search(value);
+  };
+
   const result = useMemo(
     () => {
       if (!answer) return null;
@@ -94,7 +100,7 @@ export function MedicineCompare() {
           Remedio y dosis
         </label>
         <div className="flex gap-2">
-          <Input id="remedio" value={text} onChange={(e) => setText(e.target.value)} placeholder="Ej: losartán 50 mg" autoComplete="off" maxLength={80} />
+          <MedicineInput value={text} onChange={setText} onPick={go} />
           <Button type="submit" disabled={pending || !text.trim()}>
             {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Search aria-hidden />}
             Comparar
@@ -120,10 +126,7 @@ export function MedicineCompare() {
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                onClick={() => {
-                  setText(name);
-                  search(name);
-                }}
+                onClick={() => go(name)}
               >
                 {name}
               </Button>
@@ -144,17 +147,16 @@ export function MedicineCompare() {
             <Button
               variant="outline"
               className="h-auto self-start py-2 text-left whitespace-normal"
-              onClick={() => {
-                const next = [active, dose].filter(Boolean).join(" ");
-                setText(next);
-                search(next);
-              }}
+              onClick={() => go([active, dose].filter(Boolean).join(" "))}
             >
               Ver todas las marcas con {active}
             </Button>
           )}
           {!result.groups.length && !result.loose.length && (
-            <p className="rounded-xl border bg-card p-4 text-sm">No encontré “{answer.query}”. Revisa cómo se escribe, o búscalo sin la dosis.</p>
+            <div className="rounded-xl border bg-card p-4 text-sm">
+              <p>No encontré “{answer.query}”. Revisa cómo se escribe, o búscalo sin la dosis.</p>
+              <DidYouMean key={answer.query} query={answer.query} onPick={go} />
+            </div>
           )}
           {result.groups.slice(0, FIRST).map((g) => (
             <Group key={g.key} g={g} />
@@ -204,6 +206,7 @@ export function MedicineCompare() {
           </section>}
         </div>
       )}
+      <PharmacyBenefits />
     </div>
   );
 }
@@ -241,6 +244,8 @@ function Group({ g }: { g: MedicineGroup }) {
 
 function Row({ r, place }: { r: MedicineRow; place?: number }) {
   const best = place === 1;
+  const [mine] = useMyBenefits();
+  const cheaper = bestBenefitPrice(r.store, r.offer.priceNormal ?? r.price, r.price, mine);
   return (
     <li>
       <a href={r.offer.url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 py-2.5 text-sm hover:text-brand">
@@ -253,6 +258,11 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
           <span className="font-medium">{r.store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.offer.title}</span>
           {r.offer.priceCard != null && <span className="block text-xs text-card-price">{formatCLP(r.offer.priceCard)} con club o convenio</span>}
+          {cheaper && (
+            <span className="block text-xs font-medium text-deal">
+              Aprox. {formatCLP(cheaper.price)} {cheaper.today ? "hoy" : `el ${nextDays().find((d) => d.date === cheaper.date)!.name}`} con {cheaper.benefit.who}
+            </span>
+          )}
           {r.offer.checkedAt && <span className="block text-xs text-muted-foreground">Precio de {timeAgo(r.offer.checkedAt)}</span>}
         </span>
         <span className="shrink-0 text-right">

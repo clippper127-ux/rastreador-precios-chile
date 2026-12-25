@@ -21,3 +21,5 @@ export * from "./shop-search";
 export * from "./basket";
 export * from "./pharmacy";
 export * from "./pharmacy-catalog";
+export * from "./pharmacy-benefits";
+export * from "./medicine-suggest";

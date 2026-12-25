@@ -195,6 +195,11 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   leen de a una las fichas de remedios que tocan (precio normal, de oferta y con convenio) y la app busca en lo guardado (hasta 4
   días). Respeta robots.txt, usa Chrome sin disfraz y se detiene si la farmacia bloquea. A mano: `pnpm --filter @rastreador/worker
   pharmacies:once cruzverde 5` (minutos).
+- **Sugerencias de remedios** (`packages/core/src/medicine-suggest.ts`, `/api/remedios/nombres`): la lista de nombres se baja una vez y
+  se filtra en el navegador; lo que se escribe no viaja. Corrige faltas de ortografía y solo sugiere dosis leídas en una ficha.
+- **Descuentos de farmacias** (`packages/core/src/pharmacy-benefits.ts`): por día y banco, anotados a mano desde las páginas
+  oficiales. Cada uno tiene fecha de término (`until`): vencido, deja de contarse y pasa a "revisa si los renovaron". Casi todos
+  vencen a fin de mes o de año: para renovarlos, abrir cada `source`, actualizar `until` y `BENEFITS_CHECKED_ON`.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si
   el tráfico, la base o las búsquedas de Google se acercan al límite gratis. Se ve en `/estado`.
 - **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta
