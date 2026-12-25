@@ -54,6 +54,25 @@ describe("comparar", () => {
     expect(r.groups[0]!.rows.map((x) => x.price)).toEqual([6000, 9000]);
     expect(r.active).toBe("levotiroxina");
   });
+  it("un nombre parecido no es el mismo remedio", () => {
+    const r = cmp("omeprazol 20 mg", [o("Omeprazol 20 mg 30 capsulas", 990), o("Esomeprazol 20 mg 30 capsulas", 500)]);
+    expect(r.groups.flatMap((g) => g.rows.map((x) => x.price))).toEqual([990]);
+    expect(cmp("citalopram", [o("Escitalopram 10 mg 30 comprimidos", 500)]).groups).toEqual([]);
+  });
+  it("«sin cafeína» no es «con cafeína»; con recubrimiento entérico va aparte", () => {
+    const r = cmp("paracetamol 500 mg", [o("Tapsin Puro Sin Cafeina Paracetamol 500 mg x 16 Comprimidos", 970), o("Paracetamol 500 mg 16 comprimidos", 480), o("Paracetamol Cafeina 500 mg 16 comprimidos", 700)]);
+    expect(r.groups.map((g) => g.rows.map((x) => x.price))).toEqual([[480, 970], [700]]);
+    expect(cmp("aspirina", [o("Aspirina 100 mg 30 comprimidos", 1000), o("Aspirina 100 mg 30 comprimidos con recubrimiento entérico", 1000)]).groups).toHaveLength(2);
+  });
+  it("combinación pedida por su dosis mayor", () => {
+    const r = cmp("amoxicilina clavulanico 875 mg", [o("Amoxicilina Ácido Clavulánico 875/125 mg 14 comprimidos", 5000), o("Amoxicilina 875 mg 14 comprimidos", 2000)]);
+    expect(r.groups.flatMap((g) => g.rows.map((x) => x.price))).toEqual([5000]);
+    expect(cmp("losartan 50 mg", [o("Losartan 50/12,5 mg 30 comprimidos", 3000)]).groups).toEqual([]);
+  });
+  it("duplicados de la misma farmacia: el precio más alto; suscripciones fuera", () => {
+    const r = cmp("losartan 50 mg", [o("Losartan 50 mg x 30 comprimidos.", 891), o("Losartan 50 mg x 30 comprimidos", 980, { url: "https://x.cl/b" }), o("Losartan 50 mg x 30 comprimidos susc-1 de 4 meses", 700)]);
+    expect(r.groups[0]!.rows.map((x) => x.price)).toEqual([980]);
+  });
   it("sin dosis, formato o cantidad se muestra aparte", () => {
     const r = cmp("losartan", [o("Losartan comprimidos", 3000), o("Losartan 50 mg comprimidos", 2000)]);
     expect(r.groups).toEqual([]);

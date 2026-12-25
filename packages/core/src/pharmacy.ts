@@ -228,7 +228,9 @@ export function readMedicine(title: string, active?: string): Medicine {
   const t = ` ${foldText(title).replace(/μ|µ/g, "u").replace(/\bmicrogramos?\b/g, "mcg").replace(/\bmiligramos?\b/g, "mg").replace(/(\d)\s*(?:mgs|mgr)\b/g, "$1 mg")} `;
   const form = FORMS.find(([, re]) => re.test(t))?.[0];
   const variants = VARIANTS.filter(([, re]) => re.test(t)).map(([n]) => n);
-  const actives = ACTIVES.filter((a) => new RegExp(`\\b${a.slice(0, -1)}`).test(`${t} ${foldText(active ?? "")}`));
+  // En cápsulas (omeprazol) es lo normal y no siempre se dice; en comprimidos sí cambia el remedio.
+  if (form === "comprimido" && /recubrimiento enterico|gastrorresistente|\benteric\w*/.test(t)) variants.push("recubrimiento entérico");
+  const actives = ACTIVES.filter((a) => new RegExp(`\\b${a.slice(0, -1)}`).test(`${t.replace(/\bsin [a-z]+/g, " ")} ${foldText(active ?? "")}`));
 
   // "875/125 mg" → "875 mg 125 mg".
   let rest = t.replace(/(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*(mg|mcg)\b/g, "$1 $3 $2 $3");
@@ -319,25 +321,43 @@ export const medicineWords = (query: string) =>
 export function compareMedicines(query: string, found: { store: string; offers: MedicineOffer[] }[]): MedicineComparison {
   const words = medicineWords(query);
   const asked = readMedicine(query);
+  // Al inicio de palabra: "omeprazol" no es "esomeprazol", ni "cetirizina" es "levocetirizina".
+  const wanted = words.map((w) => new RegExp(`(?:^|[^a-z0-9])${w.length > 5 ? w.slice(0, -1) : w}`));
+  const askedDoses = asked.dose?.split(" + ") ?? [];
+  const doseOk = (dose: string | undefined) => {
+    if (!askedDoses.length || dose === asked.dose) return true;
+    // "amoxicilina clavulánico 875 mg" pide una combinación nombrando solo la dosis mayor.
+    return asked.actives.length > 1 && !!dose && askedDoses.every((d) => dose.split(" + ").includes(d));
+  };
   const rows = found.flatMap(({ store, offers }) =>
     offers.flatMap((offer): MedicineRow[] => {
       const price = bestPriceNoCard(offer);
       const text = foldText(`${offer.title} ${offer.active ?? ""} ${offer.brand ?? ""}`);
       // Una letra menos al final: "losartan" = "losartán", "omeprazole" = "omeprazol".
-      if (!price || offer.stockStatus === "out_of_stock" || !words.length || !words.every((w) => text.includes(w.length > 5 ? w.slice(0, -1) : w))) return [];
+      if (!price || offer.stockStatus === "out_of_stock" || !words.length || !wanted.every((re) => re.test(text))) return [];
+      // Precio de suscripción: no es lo que se paga en una compra suelta.
+      if (/\bsusc\w*[- ]?\d|suscripcion/.test(text)) return [];
       const med = readMedicine(offer.title, offer.active);
-      if (asked.dose && med.dose !== asked.dose) return [];
+      if (!doseOk(med.dose)) return [];
       return [{ offer, store, price, med, ...(med.amount && { perUnit: price / med.amount }) }];
     }),
   );
+  // La misma farmacia a veces publica varias veces el mismo producto con otro precio: se deja el más alto, para no
+  // prometer un precio que quizás tiene condiciones.
+  const unique = new Map<string, MedicineRow>();
+  for (const r of rows) {
+    const key = `${r.store}|${foldText(r.offer.title).replace(/[^a-z0-9]+/g, " ").trim()}`;
+    const seen = unique.get(key);
+    if (!seen || seen.price < r.price) unique.set(key, r);
+  }
   // El principio activo base: el que está en más resultados. Lo que traiga además otro, es una combinación aparte.
   const count = new Map<string, number>();
-  for (const r of rows) for (const a of r.med.actives) count.set(a, (count.get(a) ?? 0) + 1);
+  for (const r of unique.values()) for (const a of r.med.actives) count.set(a, (count.get(a) ?? 0) + 1);
   const named = asked.actives[0];
   const base = named ?? [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
   const groups = new Map<string, MedicineGroup>();
   const loose: MedicineRow[] = [];
-  for (const r of rows) {
+  for (const r of unique.values()) {
     const { dose, form, variants, actives } = r.med;
     if (!dose || !form || !r.med.amount) {
       loose.push(r);
