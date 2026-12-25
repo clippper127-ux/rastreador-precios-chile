@@ -20,8 +20,7 @@ const FRONT: Record<string, { name: string; url: string }> = {
 function whenText(b: BannerDeal) {
   const days = b.days.length ? `Todos los ${list(b.days.map((d) => DAYS[d]!))}` : "";
   const dates = b.until ? `hasta el ${date(b.until)}` : b.from ? `desde el ${date(b.from)}` : "";
-  const all = [days, dates].filter(Boolean).join(", ") || "Sin fecha de término publicada";
-  return all.charAt(0).toUpperCase() + all.slice(1);
+  return upper([days, dates].filter(Boolean).join(", ") || "Sin fecha de término publicada");
 }
 
 /** Descuentos encontrados para el remedio buscado. Se cargan aparte: los precios no esperan por esto. */
@@ -63,25 +62,7 @@ export function MedicineFinds({ query }: { query: string }) {
           )}
           {finds.fronts.map(({ pharmacy, deals }) => (
             <Block key={pharmacy} title={`Publicado por ${FRONT[pharmacy]?.name ?? pharmacy}`} note="Leído de su página, en parte con IA: confirma antes de comprar." href={FRONT[pharmacy]?.url} link="Ver su página">
-              <ul className="flex flex-col divide-y">
-                {deals.map((b) => (
-                  <li key={`${b.who}${b.percent}${b.days.join()}`} className="flex gap-3 py-2.5 text-sm">
-                    <span className={cn("tabular w-14 shrink-0 font-semibold", b.when === "today" ? "text-deal" : "text-muted-foreground")}>
-                      {b.upTo && <span className="block text-xs font-normal">Hasta</span>}
-                      {b.percent ? `${b.percent}%` : "Dcto."}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium">{b.who ? `Con ${b.who}` : "Para todos"}</span>
-                      {b.when === "today" && <span className="ml-1.5 rounded-full bg-deal-soft px-2 py-0.5 text-xs font-medium text-deal">Vale hoy</span>}
-                      <span className="block text-xs text-muted-foreground">
-                        {b.on}
-                        {b.where ? ` · ${b.where}` : ""}
-                      </span>
-                      <span className="block text-xs text-muted-foreground">{whenText(b)}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <Fold items={deals.map(dealRow)} first={3} />
             </Block>
           ))}
           {finds.offers.length > 0 && (
@@ -130,18 +111,43 @@ interface Item {
   before?: number;
 }
 
-function Rows({ items, first }: { items: Item[]; first: number }) {
+const Rows = ({ items, first }: { items: Item[]; first: number }) => <Fold items={items.map(row)} first={first} />;
+
+/** Las primeras filas a la vista; el resto, plegado. */
+function Fold({ items, first }: { items: ReactNode[]; first: number }) {
   const rest = items.slice(first);
   return (
     <>
-      <ul className="flex flex-col divide-y">{items.slice(0, first).map(row)}</ul>
+      <ul className="flex flex-col divide-y">{items.slice(0, first)}</ul>
       {rest.length > 0 && (
         <details className="border-t pt-3">
           <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">Ver {rest.length} más</summary>
-          <ul className="mt-1 flex flex-col divide-y">{rest.map(row)}</ul>
+          <ul className="mt-1 flex flex-col divide-y">{rest}</ul>
         </details>
       )}
     </>
+  );
+}
+
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function dealRow(b: Finds["fronts"][number]["deals"][number]) {
+  return (
+    <li key={`${b.who}${b.percent}${b.days.join()}`} className="flex gap-3 py-2.5 text-sm">
+      <span className={cn("tabular w-14 shrink-0 font-semibold", b.when === "today" ? "text-deal" : "text-muted-foreground")}>
+        {b.upTo && <span className="block text-xs font-normal">Hasta</span>}
+        {b.percent ? `${b.percent}%` : "Dcto."}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">{b.who ? `Con ${b.who}` : "Para todos"}</span>
+        {b.when === "today" && <span className="ml-1.5 rounded-full bg-deal-soft px-2 py-0.5 text-xs font-medium text-deal">Vale hoy</span>}
+        <span className="block text-xs text-muted-foreground">
+          {upper(b.on)}
+          {b.where ? ` · ${b.where}` : ""}
+        </span>
+        <span className="block text-xs text-muted-foreground">{whenText(b)}</span>
+      </span>
+    </li>
   );
 }
 
