@@ -3,13 +3,26 @@
 import { compareMedicines, foldText, formatCLP, offersFromPage, perUnitLabel, QUICK_MEDICINES, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
 import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { findMedicine, type PharmacyAnswer } from "@/app/medicine-actions";
+import type { PharmacyAnswer } from "@/app/api/remedios/route";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const FIRST = 4;
+
+/** Si se corta la conexión o el servidor falla, prueba una vez más antes de avisar. */
+async function findMedicine(query: string): Promise<PharmacyAnswer | { error: string }> {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const res = await fetch("/api/remedios", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query }) });
+      if (res.status < 500) return (await res.json()) as PharmacyAnswer | { error: string };
+    } catch {
+      /* sin conexión: se reintenta */
+    }
+  }
+  return { error: "No se pudo buscar. Revisa tu conexión y prueba de nuevo." };
+}
 
 export function MedicineCompare() {
   const [text, setText] = useState("");
@@ -42,8 +55,12 @@ export function MedicineCompare() {
   const search = (value: string) =>
     start(async () => {
       setError(null);
-      const r = await findMedicine(value).catch(() => ({ error: "No se pudo buscar. Prueba de nuevo." }));
-      if ("error" in r) return setError(r.error);
+      const r = await findMedicine(value);
+      if ("error" in r) {
+        // Sin esto quedaban a la vista los precios del remedio anterior.
+        setAnswer(null);
+        return setError(r.error);
+      }
       setVisited({});
       setAnswer(r);
     });
@@ -117,7 +134,12 @@ export function MedicineCompare() {
 
       {answer && result && (
         <div className={cn("flex flex-col gap-4", pending && "opacity-60")}>
-          {answer.failed.length > 0 && <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">No respondió: {answer.failed.join(", ")}.</p>}
+          {answer.failed.length > 0 && (
+            <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">
+              Faltan precios de {answer.failed.map((f) => f.store).join(", ")}.{" "}
+              {answer.failed.some((f) => f.limited) ? "Hubo muchas búsquedas seguidas: espera un minuto y toca Comparar otra vez." : "No respondió ahora."}
+            </p>
+          )}
           {active && (
             <Button
               variant="outline"

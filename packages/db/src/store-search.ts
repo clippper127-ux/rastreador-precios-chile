@@ -55,6 +55,8 @@ export interface StoreSearchOutcome {
   storeName: string;
   status: "ok" | "cached" | "limited" | "blocked" | "error";
   results: SearchResult[];
+  /** Por qué falló ("HTTP 403", "timeout"…). */
+  detail?: string;
 }
 
 export async function searchServerStores(d: Database, q: ParsedQuery): Promise<StoreSearchOutcome[]> {
@@ -90,7 +92,7 @@ async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: (
     return { ...base, status: "ok", results };
   } catch (err) {
     console.warn(`Búsqueda en ${a.name} falló:`, (err as Error).message, (err as { cause?: unknown }).cause);
-    return { ...base, status: "error", results: [] };
+    return { ...base, status: "error", results: [], detail: (err as Error).message.slice(0, 80) };
   }
 }
 
@@ -131,7 +133,7 @@ export async function searchSoloTodo(d: Database, q: ParsedQuery): Promise<Store
  * Farmacias que dejan consultar, en paralelo. La búsqueda no se guarda en la base ni en los registros: solo queda un
  * rato en la memoria del servidor para no repetir la visita a la farmacia.
  */
-export async function searchPharmacies(d: Database, query: string): Promise<{ store: string; ok: boolean; offers: MedicineOffer[] }[]> {
+export async function searchPharmacies(d: Database, query: string): Promise<{ store: string; ok: boolean; limited: boolean; detail?: string; offers: MedicineOffer[] }[]> {
   const words = medicineWords(query).join(" ");
   return Promise.all(
     PHARMACIES.map(async (p) => {
@@ -139,7 +141,7 @@ export async function searchPharmacies(d: Database, query: string): Promise<{ st
       let r = await ask(query);
       // "50 mg" y "50mg" no calzan en todos los buscadores: sin resultados, se busca solo por el nombre.
       if (!r.results.length && r.status !== "limited" && words && words !== query.trim().toLowerCase()) r = await ask(words);
-      return { store: p.name, ok: r.status === "ok" || r.status === "cached", offers: r.results as MedicineOffer[] };
+      return { store: p.name, ok: r.status === "ok" || r.status === "cached", limited: r.status === "limited", detail: r.detail ?? r.status, offers: r.results as MedicineOffer[] };
     }),
   );
 }
