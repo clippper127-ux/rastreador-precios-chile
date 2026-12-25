@@ -127,6 +127,11 @@ export function readProductPage(p: CatalogPharmacy, url: string, scripts: string
   };
 }
 
+/** Convenios que marca la ficha de Salcobrand para ese producto. No publica el precio con Fonasa: se pide en el local. */
+export function salcobrandPrograms(html: string): string[] {
+  return [...(/class="product-fonasa"/.test(html) ? ["fonasa"] : []), ...(/misb-banner-pdp__logo|"misalcobrand"/.test(html) ? ["misalcobrand"] : [])];
+}
+
 /** Precios que muestra la ficha de Salcobrand ("Precio Farmacia" y "Precio Internet"), sin los de otros productos. */
 export function salcobrandPrices(html: string): number[] {
   const box = html.match(/id="product-price"[\s\S]{0,2500}/)?.[0] ?? "";

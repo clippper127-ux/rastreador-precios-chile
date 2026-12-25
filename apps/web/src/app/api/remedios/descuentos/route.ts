@@ -1,21 +1,21 @@
 import { bannerWhen, chileDate, fonasaFor, medicineWords, type BannerDeal, type FonasaPrice } from "@rastreador/core";
-import { loadBannerUrls, loadFonasa, readBanner, telegramFinds, type TelegramFind } from "@rastreador/db/pharmacy-finds";
+import { currentBannerDeals, loadFonasa, telegramFinds, type TelegramFind } from "@rastreador/db/pharmacy-finds";
 import { unstable_cache } from "next/cache";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { getUser } from "@/lib/supabase/server";
 import { takeRateLimit } from "@/lib/track";
 
-/*
- * Descuentos para el remedio que se está buscando. Va aparte de la comparación para no demorarla: leer un banner nuevo
- * con la IA toma unos segundos. Cada imagen se lee una sola vez, y las páginas de Ahumada, cada pocas horas.
- */
+/* Descuentos para el remedio que se está buscando. Va aparte de la comparación para no demorarla. */
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 30;
+
+export type FrontDeal = BannerDeal & { when: "today" | "soon" };
 
 export interface MedicineFinds {
   fonasa: FonasaPrice[];
-  banners: (BannerDeal & { when: "today" | "soon" })[];
+  /** Por farmacia: lo que anuncia su portada, primero lo que vale hoy. */
+  fronts: { pharmacy: string; deals: FrontDeal[] }[];
   offers: TelegramFind[];
   tips: TelegramFind[];
   /** Lo que no se pudo consultar ahora. */
@@ -23,36 +23,23 @@ export interface MedicineFinds {
 }
 
 const fonasa = unstable_cache(loadFonasa, ["remedios-fonasa-1"], { revalidate: 12 * 3600 });
-const bannerUrls = unstable_cache(loadBannerUrls, ["remedios-portada-1"], { revalidate: 3 * 3600 });
-// La fecha no va en la clave: la misma imagen no se vuelve a leer cada día.
-const banner = (url: string) => unstable_cache(() => readBanner(db(), url, chileDate()), ["remedios-banner-1", url], { revalidate: 14 * 86_400 })();
 
-/** De a una: la IA gratis lee unas 2 imágenes por minuto. Lo que falte se completa en las búsquedas siguientes. */
-async function banners(): Promise<{ deals: MedicineFinds["banners"]; ok: boolean }> {
-  const queue = await bannerUrls();
+async function fronts(): Promise<MedicineFinds["fronts"]> {
   const today = chileDate();
-  const all: BannerDeal[] = [];
-  let failed = 0;
-  for (const url of queue) {
-    // Dos fallas: la IA llegó a su límite, no se insiste.
-    if (failed >= 2) break;
-    await banner(url).then(
-      (d) => all.push(...d),
-      (err: Error) => {
-        failed++;
-        console.warn("[remedios]", err.message.slice(0, 160));
-      },
-    );
+  const by = new Map<string, Map<string, FrontDeal>>();
+  for (const { pharmacy, deals } of await currentBannerDeals(db())) {
+    const mine = by.get(pharmacy) ?? new Map<string, FrontDeal>();
+    by.set(pharmacy, mine);
+    for (const d of deals) {
+      const when = bannerWhen(d, today);
+      const key = `${d.who}|${d.percent}|${d.days.join()}`;
+      if (when && !mine.has(key)) mine.set(key, { ...d, when });
+    }
   }
-  const seen = new Set<string>();
-  const deals = all.flatMap((b) => {
-    const when = bannerWhen(b, today);
-    const key = `${b.who}|${b.percent}|${b.days.join()}`;
-    if (!when || seen.has(key)) return [];
-    seen.add(key);
-    return [{ ...b, when }];
-  });
-  return { deals: deals.sort((a, b) => Number(a.when === "soon") - Number(b.when === "soon") || (b.percent ?? 0) - (a.percent ?? 0)), ok: !failed };
+  return [...by]
+    .filter(([, m]) => m.size)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([pharmacy, m]) => ({ pharmacy, deals: [...m.values()].sort((a, b) => Number(a.when === "soon") - Number(b.when === "soon") || (b.percent ?? 0) - (a.percent ?? 0)) }));
 }
 
 const json = (body: MedicineFinds | { error: string }, status = 200) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -73,9 +60,8 @@ export async function POST(request: NextRequest) {
     });
   const [rows, front, telegram] = await Promise.all([
     soft("los precios Fonasa", fonasa(), []),
-    soft("la portada de Ahumada", banners(), { deals: [], ok: true }),
+    soft("las portadas de las farmacias", fronts(), []),
     soft("Telegram", telegramFinds(db(), user.id, query), { offers: [], tips: [] }),
   ]);
-  if (!front.ok) missing.push("algunos banners de Ahumada");
-  return json({ fonasa: fonasaFor(rows, query).slice(0, 30), banners: front.deals, ...telegram, missing });
+  return json({ fonasa: fonasaFor(rows, query).slice(0, 30), fronts: front, ...telegram, missing });
 }

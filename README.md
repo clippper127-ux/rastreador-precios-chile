@@ -201,8 +201,11 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   oficiales. Cada uno tiene fecha de término (`until`): vencido, deja de contarse y pasa a "revisa si los renovaron". Casi todos
   vencen a fin de mes o de año: para renovarlos, abrir cada `source`, actualizar `until` y `BENEFITS_CHECKED_ON`.
 - **Descuentos al buscar un remedio** (`/api/remedios/descuentos`, `packages/core/src/pharmacy-finds.ts`): precio Fonasa de Ahumada
-  (lunes y jueves; la lista se guarda 12 h), banners de su portada leídos con la IA de imágenes (cada imagen una sola vez) y lo
-  publicado en los canales de Telegram que sigues. Se carga aparte para no demorar los precios. Lo buscado no se guarda.
+  (lunes y jueves; la lista se guarda 12 h), lo anunciado en las portadas de Ahumada, Cruz Verde y Salcobrand, y lo publicado en
+  los canales de Telegram que sigues. Se carga aparte para no demorar los precios. Lo buscado no se guarda. Las portadas las lee
+  cada 3 horas `.github/workflows/farmacias-portadas.yml` (`pnpm --filter @rastreador/worker pharmacies:fronts [farmacia]`): cada
+  imagen pasa una sola vez por la IA y queda en `pharmacy_banners`; el Club Cruz Verde se lee como texto. Salcobrand marca en cada
+  ficha si el producto tiene convenio Fonasa o Mi Salcobrand (`programs`), pero no publica ese precio.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si
   el tráfico, la base o las búsquedas de Google se acercan al límite gratis. Se ve en `/estado`.
 - **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta

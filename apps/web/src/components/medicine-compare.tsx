@@ -263,6 +263,9 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
           <span className="font-medium">{r.store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.offer.title}</span>
           {r.offer.priceCard != null && <span className="block text-xs text-card-price">{formatCLP(r.offer.priceCard)} con club o convenio</span>}
+          {r.offer.programs?.length ? (
+            <span className="block text-xs text-card-price">Descuento con {r.offer.programs.map((p) => (p === "fonasa" ? "Fonasa" : "código Mi Salcobrand")).join(" o ")}: pídelo en el local</span>
+          ) : null}
           {cheaper && (
             <span className="block text-xs font-medium text-deal">
               Aprox. {formatCLP(cheaper.price)} {cheaper.today ? "hoy" : `el ${nextDays().find((d) => d.date === cheaper.date)!.name}`} con {cheaper.benefit.who}

@@ -14,6 +14,8 @@ import type { SearchResult } from "./types";
 export interface MedicineOffer extends SearchResult {
   /** Principio activo que declara la farmacia, si lo hace. */
   active?: string;
+  /** Convenios que marca la farmacia en la ficha. */
+  programs?: string[];
 }
 
 export interface MedicineSource {

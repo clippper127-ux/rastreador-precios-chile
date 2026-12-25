@@ -1,7 +1,5 @@
 import {
-  AHUMADA,
   askLlmJson,
-  bannerImages,
   bannerPrompt,
   FONASA_URL,
   foldText,
@@ -13,14 +11,17 @@ import {
   type BannerDeal,
   type FonasaRow,
 } from "@rastreador/core";
-import { and, desc, eq, gte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import { mimeOf, visionProviders } from "./image-reader";
 import { originalMessageUrl } from "./radar";
 import * as schema from "./schema";
 import { storeFetch } from "./store-search";
 
-/* Descuentos que se consultan al buscar un remedio. Las páginas de Ahumada se guardan unas horas (ver la ruta web). */
+/*
+ * Descuentos que se muestran al buscar un remedio. Las portadas las lee apps/worker/src/pharmacy-fronts-once.ts (Salcobrand
+ * solo responde a un navegador) y quedan en pharmacy_banners; la lista Fonasa la pide la web y la guarda unas horas.
+ */
 
 /** Precios Fonasa de Ahumada. Falla si la página no trae la lista, para no guardar una lista vacía. */
 export async function loadFonasa(): Promise<FonasaRow[]> {
@@ -31,17 +32,49 @@ export async function loadFonasa(): Promise<FonasaRow[]> {
   return rows;
 }
 
-export async function loadBannerUrls(): Promise<string[]> {
-  const res = await storeFetch(`${AHUMADA}/`);
-  if (!res.ok) throw new Error(`Portada de Ahumada: HTTP ${res.status}`);
-  return bannerImages(await res.text());
+const b = schema.pharmacyBanners;
+
+/**
+ * Anota lo que está publicado ahora en la portada de una farmacia y devuelve las imágenes que falta leer. `known`: lo que
+ * ya viene leído (páginas que escriben sus descuentos como texto).
+ */
+export async function savePharmacyFront(db: Database, pharmacy: string, urls: string[], known: { url: string; deals: BannerDeal[] }[] = []): Promise<string[]> {
+  const seenAt = new Date();
+  const rows = [...urls.map((url) => ({ url, pharmacy, seenAt, deals: null as BannerDeal[] | null })), ...known.map((k) => ({ ...k, pharmacy, seenAt }))];
+  if (!rows.length) return [];
+  await db
+    .insert(b)
+    .values(rows)
+    .onConflictDoUpdate({ target: b.url, set: { seenAt, deals: sql`coalesce(excluded.deals, ${b.deals})` } });
+  await db.delete(b).where(and(eq(b.pharmacy, pharmacy), lt(b.seenAt, new Date(Date.now() - 30 * 86_400_000))));
+  const todo = await db.select({ url: b.url, tries: b.tries }).from(b).where(and(eq(b.pharmacy, pharmacy), eq(b.seenAt, seenAt), isNull(b.deals)));
+  const tries = new Map(todo.map((r) => [r.url, r.tries]));
+  // Las que ya fallaron van al final: una imagen ilegible no puede tapar a las demás.
+  return urls.filter((u) => tries.has(u)).sort((x, y) => tries.get(x)! - tries.get(y)!);
+}
+
+export async function saveBannerDeals(db: Database, url: string, deals: BannerDeal[] | undefined): Promise<void> {
+  await db.update(b).set({ tries: sql`${b.tries} + 1`, ...(deals && { deals }) }).where(eq(b.url, url));
+}
+
+/** Descuentos en remedios publicados en la última revisión de cada farmacia (de hace a lo más un día y medio). */
+export async function currentBannerDeals(db: Database): Promise<{ pharmacy: string; deals: BannerDeal[] }[]> {
+  const last = db
+    .select({ pharmacy: b.pharmacy, at: sql<Date>`max(${b.seenAt})`.as("at") })
+    .from(b)
+    .where(gte(b.seenAt, sql`now() - interval '36 hours'`))
+    .groupBy(b.pharmacy)
+    .as("last");
+  const rows = await db
+    .select({ pharmacy: b.pharmacy, deals: b.deals })
+    .from(b)
+    .innerJoin(last, and(eq(last.pharmacy, b.pharmacy), eq(last.at, b.seenAt)))
+    .where(sql`jsonb_array_length(coalesce(${b.deals}, '[]'::jsonb)) > 0`);
+  return rows as { pharmacy: string; deals: BannerDeal[] }[];
 }
 
 /** Lee un banner con la IA. Falla si no se pudo leer (para reintentar después); [] si no anuncia descuentos en remedios. */
-export async function readBanner(db: Database, url: string, today: string): Promise<BannerDeal[]> {
-  const res = await storeFetch(url);
-  if (!res.ok) throw new Error(`Banner: HTTP ${res.status}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
+export async function readBanner(db: Database, bytes: Buffer, today: string): Promise<BannerDeal[]> {
   const mime = mimeOf(bytes);
   if (!mime || bytes.length > 4_000_000) return [];
   let why = "sin IA que lea imágenes";

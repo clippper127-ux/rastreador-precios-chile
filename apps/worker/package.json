@@ -15,6 +15,7 @@
     "search:probe": "tsx --use-system-ca src/search-probe.ts",
     "speed:probe": "tsx --use-system-ca src/speed-probe.ts",
     "pharmacies:once": "tsx --use-system-ca src/pharmacies-once.ts",
+    "pharmacies:fronts": "tsx --use-system-ca src/pharmacy-fronts-once.ts",
     "pharmacy:probe": "tsx --use-system-ca src/pharmacy-probe.ts",
     "market:probe": "tsx --use-system-ca src/market-probe.ts",
     "seen:probe": "tsx --use-system-ca src/seen-probe.ts",

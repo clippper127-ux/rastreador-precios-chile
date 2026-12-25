@@ -1,0 +1,34 @@
+name: Portadas de farmacias
+
+# Descuentos que publican Ahumada, Cruz Verde y Salcobrand en su portada (ver apps/worker/src/pharmacy-fronts-once.ts).
+# Cada 3 horas; la IA lee solo las imágenes nuevas. Usa el Chrome que ya trae la máquina de GitHub.
+on:
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: farmacias-portadas
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  portadas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rastreador/worker pharmacies:fronts
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WORKER_USER_AGENT: ${{ vars.WORKER_USER_AGENT }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_MODEL: ${{ vars.LLM_MODEL }}

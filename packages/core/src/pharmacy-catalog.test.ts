@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareMedicines } from "./pharmacy";
-import { CATALOG_PHARMACIES, ldScripts, medicineEntries, productSitemaps, readProductPage, salcobrandPrices, titleFromProductUrl } from "./pharmacy-catalog";
+import { CATALOG_PHARMACIES, ldScripts, medicineEntries, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, titleFromProductUrl } from "./pharmacy-catalog";
 
 const [cv, sb, mk] = CATALOG_PHARMACIES as [(typeof CATALOG_PHARMACIES)[0], (typeof CATALOG_PHARMACIES)[0], (typeof CATALOG_PHARMACIES)[0]];
 const map = (...urls: string[]) => urls.map((u) => `<url><loc>${u}</loc></url>`).join("\n");
@@ -38,6 +38,8 @@ describe("fichas", () => {
   });
   it("Salcobrand: la oferta va en otro nodo, y no toma el precio por comprimido", () => {
     expect(salcobrandPrices(SB_HTML)).toEqual([37799, 26459]);
+    expect(salcobrandPrograms(`<div class="product-fonasa"><img></div> "medicamentos","misalcobrand"`)).toEqual(["fonasa", "misalcobrand"]);
+    expect(salcobrandPrograms(`<a href="/t/fonasa">Fonasa</a>`)).toEqual([]);
     expect(readProductPage(sb, SB_URL, ldScripts(SB_HTML), salcobrandPrices(SB_HTML))).toMatchObject({ priceNormal: 37799, priceOffer: 26459, priceCard: undefined, active: "Losartán Potásico" });
   });
   it("Meki: la presentación viene en la descripción", () => {

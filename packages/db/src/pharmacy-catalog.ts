@@ -48,6 +48,7 @@ export async function saveCatalogPrice(db: Database, url: string, offer: Medicin
             priceOffer: offer.priceOffer ?? null,
             priceCard: offer.priceCard ?? null,
             inStock: offer.stockStatus !== "out_of_stock",
+            programs: offer.programs ?? [],
             checkedAt: sql`now()`,
             triedAt: sql`now()`,
           }
@@ -67,7 +68,7 @@ export async function searchCatalog(db: Database, query: string): Promise<{ stor
   const words = medicineWords(query).map((w) => (w.length > 5 ? w.slice(0, -1) : w));
   if (!words.length) return [];
   const rows = await db
-    .select({ url: t.url, pharmacy: t.pharmacy, title: t.title, brand: t.brand, active: t.active, priceNormal: t.priceNormal, priceOffer: t.priceOffer, priceCard: t.priceCard, checkedAt: t.checkedAt })
+    .select({ url: t.url, pharmacy: t.pharmacy, title: t.title, brand: t.brand, active: t.active, priceNormal: t.priceNormal, priceOffer: t.priceOffer, priceCard: t.priceCard, programs: t.programs, checkedAt: t.checkedAt })
     .from(t)
     .where(and(...words.map((w) => like(t.search, `%${w}%`)), isNotNull(t.priceNormal), eq(t.inStock, true), gte(t.checkedAt, sql`now() - interval '4 days'`)))
     .orderBy(asc(sql`coalesce(${t.priceOffer}, ${t.priceNormal})`))
@@ -86,6 +87,7 @@ export async function searchCatalog(db: Database, query: string): Promise<{ stor
         priceNormal: r.priceNormal ?? undefined,
         priceOffer: r.priceOffer ?? undefined,
         priceCard: r.priceCard ?? undefined,
+        ...(r.programs.length && { programs: r.programs }),
         stockStatus: "in_stock" as const,
         checkedAt: r.checkedAt!,
       })),

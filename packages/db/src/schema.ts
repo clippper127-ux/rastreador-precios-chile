@@ -745,6 +745,8 @@ export const pharmacyItems = pgTable(
     /** Solo con club o convenio. */
     priceCard: integer("price_card"),
     inStock: boolean("in_stock"),
+    /** Convenios que marca la ficha: "fonasa", "misalcobrand". */
+    programs: text("programs").array().notNull().default(sql`'{}'::text[]`),
     /** Última vez que apareció en el mapa de la farmacia. */
     seenAt: ts("seen_at").notNull().defaultNow(),
     /** Cuándo se leyó el precio, y la última vez que se intentó. */
@@ -753,6 +755,18 @@ export const pharmacyItems = pgTable(
   },
   (t) => [index("pharmacy_items_turn_idx").on(t.pharmacy, t.triedAt)],
 );
+
+/** Anuncios de la portada de cada farmacia y los descuentos en remedios que nombran. Cada imagen se lee una vez. */
+export const pharmacyBanners = pgTable("pharmacy_banners", {
+  url: text("url").primaryKey(),
+  /** ahumada · cruzverde · salcobrand. */
+  pharmacy: text("pharmacy").notNull(),
+  /** Descuentos leídos (BannerDeal[] de core). null = sin leer todavía. */
+  deals: jsonb("deals"),
+  tries: integer("tries").notNull().default(0),
+  /** Última vez que estuvo publicado. Los de una misma revisión comparten la hora. */
+  seenAt: ts("seen_at").notNull(),
+});
 
 /** "Me funcionó" / "No me funcionó" de cada persona sobre un BIN. */
 export const dealBinVotes = pgTable(

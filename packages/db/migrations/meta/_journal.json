@@ -232,6 +232,13 @@
       "when": 1798232842342,
       "tag": "0032_catalogo_farmacias",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798239327373,
+      "tag": "0033_anuncios_farmacias",
+      "breakpoints": true
     }
   ]
 }

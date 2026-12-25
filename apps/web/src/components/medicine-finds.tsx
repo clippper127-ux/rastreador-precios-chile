@@ -1,6 +1,6 @@
 "use client";
 
-import { AHUMADA, FONASA_URL, formatCLP, type BannerDeal } from "@rastreador/core";
+import { AHUMADA, chileDate, FONASA_URL, formatCLP, type BannerDeal } from "@rastreador/core";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { MedicineFinds as Finds } from "@/app/api/remedios/descuentos/route";
@@ -9,12 +9,19 @@ import { cn } from "@/lib/utils";
 
 const DAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const list = (x: string[]) => (x.length < 2 ? (x[0] ?? "") : `${x.slice(0, -1).join(", ")} y ${x.at(-1)}`);
-const date = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("es-CL", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+const date = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("es-CL", { day: "numeric", month: "long", ...(d.slice(0, 4) !== chileDate().slice(0, 4) && { year: "numeric" }), timeZone: "UTC" });
+
+const FRONT: Record<string, { name: string; url: string }> = {
+  ahumada: { name: "Ahumada", url: `${AHUMADA}/` },
+  cruzverde: { name: "Cruz Verde", url: "https://www.cruzverde.cl/club/" },
+  salcobrand: { name: "Salcobrand", url: "https://salcobrand.cl/" },
+};
 
 function whenText(b: BannerDeal) {
-  if (b.until) return `Hasta el ${date(b.until)}`;
-  if (b.from) return `Desde el ${date(b.from)}`;
-  return b.days.length ? `Todos los ${list(b.days.map((d) => DAYS[d]!))}` : "Publicado en su portada, sin fecha de término";
+  const days = b.days.length ? `Todos los ${list(b.days.map((d) => DAYS[d]!))}` : "";
+  const dates = b.until ? `hasta el ${date(b.until)}` : b.from ? `desde el ${date(b.from)}` : "";
+  const all = [days, dates].filter(Boolean).join(", ") || "Sin fecha de término publicada";
+  return all.charAt(0).toUpperCase() + all.slice(1);
 }
 
 /** Descuentos encontrados para el remedio buscado. Se cargan aparte: los precios no esperan por esto. */
@@ -31,7 +38,7 @@ export function MedicineFinds({ query }: { query: string }) {
     return () => stop.abort();
   }, [query]);
 
-  const some = finds && finds !== "error" && finds.fonasa.length + finds.banners.length + finds.offers.length + finds.tips.length > 0;
+  const some = finds && finds !== "error" && finds.fonasa.length + finds.fronts.length + finds.offers.length + finds.tips.length > 0;
   return (
     <section aria-labelledby="para-este" className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-soft">
       <h2 id="para-este" className="font-medium">
@@ -39,7 +46,7 @@ export function MedicineFinds({ query }: { query: string }) {
       </h2>
       {!finds && (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 aria-hidden className="size-4 animate-spin" /> Buscando en Ahumada y en tus canales de Telegram…
+          <Loader2 aria-hidden className="size-4 animate-spin" /> Buscando en las farmacias y en tus canales de Telegram…
         </p>
       )}
       {finds === "error" && <p className="text-sm text-muted-foreground">No pude buscar descuentos ahora. Los precios de arriba no cambian.</p>}
@@ -54,12 +61,15 @@ export function MedicineFinds({ query }: { query: string }) {
               />
             </Block>
           )}
-          {finds.banners.length > 0 && (
-            <Block title="En la portada de Ahumada" note="Leído de sus banners con IA: confirma antes de comprar." href={`${AHUMADA}/`} link="Ver la portada">
+          {finds.fronts.map(({ pharmacy, deals }) => (
+            <Block key={pharmacy} title={`Publicado por ${FRONT[pharmacy]?.name ?? pharmacy}`} note="Leído de su página, en parte con IA: confirma antes de comprar." href={FRONT[pharmacy]?.url} link="Ver su página">
               <ul className="flex flex-col divide-y">
-                {finds.banners.map((b) => (
+                {deals.map((b) => (
                   <li key={`${b.who}${b.percent}${b.days.join()}`} className="flex gap-3 py-2.5 text-sm">
-                    <span className={cn("tabular w-14 shrink-0 font-semibold", b.when === "today" ? "text-deal" : "text-muted-foreground")}>{b.percent ? `${b.percent}%` : "Dcto."}</span>
+                    <span className={cn("tabular w-14 shrink-0 font-semibold", b.when === "today" ? "text-deal" : "text-muted-foreground")}>
+                      {b.upTo && <span className="block text-xs font-normal">Hasta</span>}
+                      {b.percent ? `${b.percent}%` : "Dcto."}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="font-medium">{b.who ? `Con ${b.who}` : "Para todos"}</span>
                       {b.when === "today" && <span className="ml-1.5 rounded-full bg-deal-soft px-2 py-0.5 text-xs font-medium text-deal">Vale hoy</span>}
@@ -73,7 +83,7 @@ export function MedicineFinds({ query }: { query: string }) {
                 ))}
               </ul>
             </Block>
-          )}
+          ))}
           {finds.offers.length > 0 && (
             <Block title="Publicado en tus canales de Telegram" note="Últimas 2 semanas. El precio puede haber cambiado.">
               <Rows

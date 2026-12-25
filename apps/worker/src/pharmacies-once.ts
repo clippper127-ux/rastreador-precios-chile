@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-import { CATALOG_PHARMACIES, isAllowed, ldScripts, medicineEntries, parseRobots, productSitemaps, readProductPage, salcobrandPrices, sitemapLocs, toCLP, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
+import { CATALOG_PHARMACIES, isAllowed, ldScripts, medicineEntries, parseRobots, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, sitemapLocs, toCLP, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
 import { catalogIsFresh, nextCatalogItems, saveCatalogEntries, saveCatalogPrice } from "@rastreador/db/pharmacy-catalog";
 import { saveTraffic } from "@rastreador/db/usage";
@@ -50,7 +50,8 @@ async function reader(p: CatalogPharmacy, ctx: BrowserContext | undefined): Prom
       text: raw,
       offer: async (url) => {
         const html = await raw(url);
-        return readProductPage(p, url, ldScripts(html), salcobrandPrices(html));
+        const offer = readProductPage(p, url, ldScripts(html), salcobrandPrices(html));
+        return offer && { ...offer, programs: salcobrandPrograms(html) };
       },
     };
   return {
