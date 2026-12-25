@@ -16,6 +16,8 @@ export async function getSettings(): Promise<Settings> {
 export type Msg =
   | { type: "capture"; capture: CapturedProduct; follow: boolean }
   | { type: "searchCapture"; pageUrl: string; query?: string; results: CapturedProduct[] }
+  /** Remedios leídos en una farmacia que abriste desde la app: van directo a esa página, no al servidor. */
+  | { type: "pharmacy"; id: string; query: string; results: CapturedProduct[] }
   | { type: "ping" }
   /** La búsqueda abierta desde la app no encontró productos (o la tienda pidió verificación). */
   | { type: "searchEmpty"; pageUrl: string };

@@ -2,8 +2,10 @@ import {
   classifyPriceCandidates,
   falabellaFromSearchItem,
   normalizeListingUrl,
+  pharmacyPrices,
   queryFromSearchUrl,
   toCLP,
+  visitPharmacyForUrl,
   type CapturedProduct,
   type ExtensionStore,
 } from "@rastreador/core";
@@ -120,7 +122,7 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
       continue;
     }
     const title = titleIn(tile, a);
-    const prices = (store.id === "mercadolibre" ? mlPrices(card) : undefined) ?? classifyPriceCandidates(collectCandidates(tile));
+    const prices = (store.id === "mercadolibre" ? mlPrices(card) : undefined) ?? (visitPharmacyForUrl(url) ? pharmacyPrices : classifyPriceCandidates)(collectCandidates(tile));
     if (!title || (prices.priceNormal ?? prices.priceOffer) == null) continue;
     seen.add(url);
     const seller = tile.innerText.match(/vendido por\s*:?\s*([^\n]{2,40})/i)?.[1]?.trim();

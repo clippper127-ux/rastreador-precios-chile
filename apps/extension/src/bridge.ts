@@ -41,3 +41,9 @@ window.addEventListener("message", (e: MessageEvent) => {
     post({ type: "progress", progress: { type: "finished" } });
   }
 });
+
+// Precios de una farmacia que la persona abrió desde la app (Comparar remedios).
+chrome.runtime.onMessage.addListener((msg: { type?: string; id?: string; query?: string; results?: unknown }, sender) => {
+  if (sender.id !== chrome.runtime.id || msg?.type !== "pharmacy") return;
+  post({ type: "pharmacy", pharmacy: { id: msg.id, query: msg.query, results: msg.results } });
+});

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Rastreador de precios",
   "description": "Sigue y actualiza precios de Falabella, Sodimac, Tottus, Paris, Ripley, Lider, PC Factory, Mercado Libre y Belsport mientras navegas. Solo lee fichas y búsquedas de esas tiendas.",
-  "version": "0.3.4",
+  "version": "0.4.0",
   "icons": {
     "16": "icon-16.png",
     "48": "icon-48.png",
@@ -39,7 +39,10 @@
         "https://articulo.mercadolibre.cl/*",
         "https://www.mercadolibre.cl/*",
         "https://listado.mercadolibre.cl/*",
-        "https://www.belsport.cl/*"
+        "https://www.belsport.cl/*",
+        "https://www.cruzverde.cl/*",
+        "https://salcobrand.cl/*",
+        "https://www.novasalud.cl/*"
       ],
       "js": [
         "content.js"

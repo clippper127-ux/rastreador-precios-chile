@@ -107,6 +107,14 @@ chrome.runtime.onMessage.addListener((msg: Msg, sender, reply) => {
     done?.({ status: "empty" });
     return false;
   }
+  if (msg.type === "pharmacy") {
+    // Solo a pestañas de la app (los sitios de host_permissions). No pasa por el servidor.
+    const urls = chrome.runtime.getManifest().host_permissions ?? [];
+    chrome.tabs.query({ url: urls }).then((tabs) => {
+      for (const t of tabs) if (t.id != null) chrome.tabs.sendMessage(t.id, msg).catch(() => {});
+    });
+    return false;
+  }
   if (msg.type === "ping") {
     call("/api/ingest", { method: "GET" }).then(reply);
     return true;

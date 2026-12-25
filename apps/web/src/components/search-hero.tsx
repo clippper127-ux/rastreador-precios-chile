@@ -2,6 +2,7 @@
 
 import { ArrowRight, Link2, Loader2, Search } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { trackUrl } from "@/app/actions";
@@ -124,6 +125,11 @@ export function SearchHero({ aiEnabled = false }: { aiEnabled?: boolean }) {
         ))}
       </ul>
 
+      <p className="mt-5 text-sm">
+        <Link href="/remedios" className="font-medium text-brand underline-offset-4 hover:underline">
+          Comparar remedios en farmacias
+        </Link>
+      </p>
       <div className="mt-6">
         <PhotoSearchButton aiEnabled={aiEnabled} />
       </div>

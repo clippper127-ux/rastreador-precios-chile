@@ -2,7 +2,10 @@ import {
   adapters,
   falabellaSearch,
   isAllowed,
+  medicineWords,
   OPEN_SHOPS,
+  PHARMACIES,
+  type MedicineOffer,
   parseQuery,
   parseRobots,
   solotodoSearch,
@@ -122,4 +125,21 @@ export async function searchSoloTodo(d: Database, q: ParsedQuery): Promise<Store
     console.warn("Búsqueda en SoloTodo falló:", (err as Error).message);
     return { ...base, status: "error", results: [] };
   }
+}
+
+/**
+ * Farmacias que dejan consultar, en paralelo. La búsqueda no se guarda en la base ni en los registros: solo queda un
+ * rato en la memoria del servidor para no repetir la visita a la farmacia.
+ */
+export async function searchPharmacies(d: Database, query: string): Promise<{ store: string; ok: boolean; offers: MedicineOffer[] }[]> {
+  const words = medicineWords(query).join(" ");
+  return Promise.all(
+    PHARMACIES.map(async (p) => {
+      const ask = (text: string) => querySource(d, p, parseQuery(text), () => takeRateLimit(d, `remedios:${p.id}`, 12, 60));
+      let r = await ask(query);
+      // "50 mg" y "50mg" no calzan en todos los buscadores: sin resultados, se busca solo por el nombre.
+      if (!r.results.length && r.status !== "limited" && words && words !== query.trim().toLowerCase()) r = await ask(words);
+      return { store: p.name, ok: r.status === "ok" || r.status === "cached", offers: r.results as MedicineOffer[] };
+    }),
+  );
 }

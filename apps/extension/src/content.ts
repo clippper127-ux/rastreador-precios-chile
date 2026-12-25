@@ -3,6 +3,9 @@ import {
   falabellaFromNextData,
   formatCLP,
   genericCapture,
+  offersFromPage,
+  visitPharmacyForUrl,
+  type VISIT_PHARMACIES,
   type CapturedProduct,
   type ExtensionStore,
 } from "@rastreador/core";
@@ -115,7 +118,28 @@ async function runSearch(store: ExtensionStore) {
   }
 }
 
+/**
+ * Farmacias: solo si abriste la página desde "Comparar remedios" (#rq=). Lee lo que muestra la página y lo pasa a la
+ * app en este navegador; no se envía al servidor ni se abre nada por su cuenta.
+ */
+async function runPharmacy(pharmacy: (typeof VISIT_PHARMACIES)[number]) {
+  const query = queryFromApp();
+  if (!query) return;
+  const href = location.href;
+  let sent = 0;
+  for (let i = 0; i < 10 && location.href === href; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    const results = offersFromPage(pharmacy.id, query, captureSearchResults(pharmacy));
+    // Los resultados aparecen de a poco: se reenvía solo si hay más.
+    if (results.length <= sent) continue;
+    sent = results.length;
+    chrome.runtime.sendMessage({ type: "pharmacy", id: pharmacy.id, query, results } satisfies Msg).catch(() => {});
+  }
+}
+
 async function run() {
+  const pharmacy = visitPharmacyForUrl(location.href);
+  if (pharmacy) return runPharmacy(pharmacy);
   const store = extensionStoreForUrl(location.href);
   if (store && isSearchPage(store)) {
     if (!running) {
