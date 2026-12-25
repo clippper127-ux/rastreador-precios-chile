@@ -20,3 +20,4 @@ export * from "./coupon-hunt";
 export * from "./shop-search";
 export * from "./basket";
 export * from "./pharmacy";
+export * from "./pharmacy-catalog";

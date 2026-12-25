@@ -14,6 +14,7 @@
     "radar:live": "tsx --use-system-ca src/radar-live.ts",
     "search:probe": "tsx --use-system-ca src/search-probe.ts",
     "speed:probe": "tsx --use-system-ca src/speed-probe.ts",
+    "pharmacies:once": "tsx --use-system-ca src/pharmacies-once.ts",
     "pharmacy:probe": "tsx --use-system-ca src/pharmacy-probe.ts",
     "market:probe": "tsx --use-system-ca src/market-probe.ts",
     "seen:probe": "tsx --use-system-ca src/seen-probe.ts",
@@ -26,6 +27,7 @@
     "@rastreador/db": "workspace:*",
     "dotenv": "^17.0.0",
     "drizzle-orm": "^0.45.4",
+    "playwright-core": "^1.66.1",
     "qrcode-terminal": "^0.12.0",
     "telegram": "^2.26.22"
   },

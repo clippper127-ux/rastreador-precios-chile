@@ -187,9 +187,14 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Lista de compras** (`/listas/compras`, `/compras`): compara en Jumbo, Santa Isabel, Acuenta y Farmacias Ahumada, en el mismo
   tamaño. Lider no se usa: su robots.txt es ambiguo (lista `/search*` como prohibido); Tottus, Unimarc y Cugat bloquean programas.
 - **Comparar remedios** (`/remedios`, `packages/core/src/pharmacy.ts`): Ahumada, Farmex, EcoFarmacias, Dr. Simi y El Químico. Solo
-  junta la misma dosis, formato y combinación, por precio de cada comprimido. No guarda lo que se busca. Cruz Verde, Salcobrand y
-  Novasalud no permiten consultas de programas (o no responden): se abren con un botón y la extensión (0.4+) lee la página abierta
-  y pasa los precios directo a la pestaña de la app, sin servidor.
+  junta la misma dosis, formato y combinación, por precio de cada comprimido. No guarda lo que se busca. Novasalud no permite
+  consultas de programas: se abre con un botón y la extensión (0.4+) lee la página abierta y pasa los precios directo a la pestaña
+  de la app, sin servidor. Lo mismo con Cruz Verde y Salcobrand si aún no hay precio guardado de ese remedio.
+- **Catálogo de farmacias** (`pharmacy_items`, `packages/core/src/pharmacy-catalog.ts`, `.github/workflows/farmacias.yml`): Cruz
+  Verde, Salcobrand y Meki no tienen un buscador que se pueda consultar, pero publican el mapa de sus productos. Cada 4 horas se
+  leen de a una las fichas de remedios que tocan (precio normal, de oferta y con convenio) y la app busca en lo guardado (hasta 4
+  días). Respeta robots.txt, usa Chrome sin disfraz y se detiene si la farmacia bloquea. A mano: `pnpm --filter @rastreador/worker
+  pharmacies:once cruzverde 5` (minutos).
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si
   el tráfico, la base o las búsquedas de Google se acercan al límite gratis. Se ve en `/estado`.
 - **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta

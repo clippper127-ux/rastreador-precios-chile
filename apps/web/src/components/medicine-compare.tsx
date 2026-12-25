@@ -6,9 +6,11 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 import { findMedicine, type PharmacyAnswer } from "@/app/medicine-actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
 const FIRST = 4;
+const POPULAR = ["Paracetamol 500 mg", "Ibuprofeno 400 mg", "Losartán 50 mg", "Omeprazol 20 mg", "Metformina 850 mg", "Atorvastatina 20 mg"];
 
 export function MedicineCompare() {
   const [text, setText] = useState("");
@@ -48,9 +50,16 @@ export function MedicineCompare() {
     });
 
   const result = useMemo(
-    () => answer && compareMedicines(answer.query, [...answer.found, ...VISIT_PHARMACIES.flatMap((p) => (visited[p.id] ? [{ store: p.name, offers: visited[p.id]! }] : []))]),
+    () => {
+      if (!answer) return null;
+      // Lo que acabas de abrir es más nuevo que lo guardado: lo reemplaza.
+      const seen = VISIT_PHARMACIES.flatMap((p) => (visited[p.id] ? [{ store: p.name, offers: visited[p.id]! }] : []));
+      return compareMedicines(answer.query, [...answer.found.filter((f) => !seen.some((s) => s.store === f.store)), ...seen]);
+    },
     [answer, visited],
   );
+  // Las que ya entregaron precios no hace falta abrirlas a mano.
+  const toVisit = VISIT_PHARMACIES.filter((p) => visited[p.id] || !answer?.found.some((f) => f.store === p.name && f.offers.length));
   // "eutirox" → ofrece ver todo lo que trae levotiroxina.
   const active = result?.active && query && !foldText(query).includes(result.active.slice(0, -1)) ? result.active : undefined;
   const dose = query?.match(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|g)\b/i)?.[0];
@@ -84,6 +93,26 @@ export function MedicineCompare() {
           <p role="alert" className="text-sm text-danger">
             {error}
           </p>
+        )}
+        {!answer && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-sm text-muted-foreground">Más buscados:</span>
+            {POPULAR.map((name) => (
+              <Button
+                key={name}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={() => {
+                  setText(name);
+                  search(name);
+                }}
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
         )}
       </form>
 
@@ -130,17 +159,17 @@ export function MedicineCompare() {
             </details>
           )}
 
-          <section aria-labelledby="otras" className="flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-soft">
+          {toVisit.length > 0 && <section aria-labelledby="otras" className="flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-soft">
             <h2 id="otras" className="text-sm font-medium">
               Otras farmacias
             </h2>
             <p className="text-sm text-muted-foreground">
               {ext
                 ? "Ábrelas aquí y la extensión suma sus precios a la comparación. En Novasalud, busca el remedio en su página."
-                : "Estas no permiten consultas automáticas: ábrelas y compara a mano. En el computador, con la extensión actualizada, sus precios se suman solos."}
+                : "De estas no tengo precios para tu búsqueda: ábrelas y compara a mano. En el computador, con la extensión actualizada, sus precios se suman solos."}
             </p>
             <div className="flex flex-wrap gap-2">
-              {VISIT_PHARMACIES.map((p) => (
+              {toVisit.map((p) => (
                 <Button key={p.id} asChild variant={visited[p.id] ? "secondary" : "outline"} size="sm">
                   <a href={p.openUrl(answer.query)} target="_blank" rel="noopener noreferrer">
                     {visited[p.id] && <Check aria-hidden className="text-deal" />}
@@ -151,37 +180,59 @@ export function MedicineCompare() {
                 </Button>
               ))}
             </div>
-          </section>
+          </section>}
         </div>
       )}
     </div>
   );
 }
 
+/** Un puesto por farmacia, con su opción más barata; el resto de los productos queda plegado. */
 function Group({ g }: { g: MedicineGroup }) {
+  const best = g.rows.filter((r, i) => g.rows.findIndex((x) => x.store === r.store) === i);
+  const rest = g.rows.filter((r) => !best.includes(r));
   return (
     <section aria-label={g.label} className="rounded-xl border bg-card p-4 shadow-soft">
       <h2 className="font-medium">{g.label}</h2>
       <p className="text-xs text-muted-foreground">
         {g.stores === 1 ? "Solo en 1 farmacia" : `En ${g.stores} farmacias`} · ordenado por precio de cada {g.rows[0]!.med.unit}
       </p>
-      <ul className="mt-2 flex flex-col divide-y">
-        {g.rows.slice(0, 12).map((r, i) => (
-          <Row key={r.offer.url} r={r} best={!i && g.rows.length > 1} />
+      <ol className="mt-2 flex flex-col divide-y">
+        {best.map((r, i) => (
+          <Row key={r.offer.url} r={r} place={best.length > 1 ? i + 1 : undefined} />
         ))}
-      </ul>
+      </ol>
+      {rest.length > 0 && (
+        <details className="border-t pt-3">
+          <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+            {rest.length === 1 ? "Ver 1 producto más" : `Ver ${rest.length} productos más`} de estas farmacias
+          </summary>
+          <ul className="mt-1 flex flex-col divide-y">
+            {rest.slice(0, 40).map((r) => (
+              <Row key={r.offer.url} r={r} />
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
 
-function Row({ r, best = false }: { r: MedicineRow; best?: boolean }) {
+function Row({ r, place }: { r: MedicineRow; place?: number }) {
+  const best = place === 1;
   return (
     <li>
       <a href={r.offer.url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 py-2.5 text-sm hover:text-brand">
-        <span className="min-w-0">
+        {place && (
+          <span aria-hidden className={cn("tabular grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold", best ? "bg-deal-soft text-deal" : "bg-muted text-muted-foreground")}>
+            {place}
+          </span>
+        )}
+        <span className="min-w-0 flex-1">
           <span className="font-medium">{r.store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.offer.title}</span>
           {r.offer.priceCard != null && <span className="block text-xs text-card-price">{formatCLP(r.offer.priceCard)} con club o convenio</span>}
+          {r.offer.checkedAt && <span className="block text-xs text-muted-foreground">Precio de {timeAgo(r.offer.checkedAt)}</span>}
         </span>
         <span className="shrink-0 text-right">
           <span className={cn("tabular block font-semibold", best && "text-deal")}>{perUnitLabel(r) ?? formatCLP(r.price)}</span>

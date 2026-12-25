@@ -1,0 +1,37 @@
+name: Farmacias
+
+# Precios de remedios de Cruz Verde, Salcobrand y Meki, de a poco (ver apps/worker/src/pharmacies-once.ts).
+# Repo público: minutos ilimitados. Usa el Chrome que ya trae la máquina de GitHub.
+on:
+  schedule:
+    - cron: "23 */4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: farmacias
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  precios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      # Una farmacia que falla no detiene a las otras.
+      fail-fast: false
+      matrix:
+        farmacia: [cruzverde, salcobrand, meki]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rastreador/worker pharmacies:once ${{ matrix.farmacia }} 25
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WORKER_USER_AGENT: ${{ vars.WORKER_USER_AGENT }}

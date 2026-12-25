@@ -727,6 +727,33 @@ export const dealBins = pgTable(
   (t) => [uniqueIndex("deal_bins_bin_store_uq").on(t.bin, t.storeKey), index("deal_bins_seen_idx").on(t.lastSeenAt.desc())],
 );
 
+/** Remedios de farmacias sin buscador para programas: ficha pública y su último precio (pharmacy-catalog.ts). */
+export const pharmacyItems = pgTable(
+  "pharmacy_items",
+  {
+    url: text("url").primaryKey(),
+    /** cruzverde · salcobrand · meki. */
+    pharmacy: text("pharmacy").notNull(),
+    title: text("title").notNull(),
+    brand: text("brand"),
+    active: text("active"),
+    /** Nombre, principio activo y marca en minúsculas y sin tildes, para buscar. */
+    search: text("search").notNull(),
+    common: boolean("common").notNull().default(false),
+    priceNormal: integer("price_normal"),
+    priceOffer: integer("price_offer"),
+    /** Solo con club o convenio. */
+    priceCard: integer("price_card"),
+    inStock: boolean("in_stock"),
+    /** Última vez que apareció en el mapa de la farmacia. */
+    seenAt: ts("seen_at").notNull().defaultNow(),
+    /** Cuándo se leyó el precio, y la última vez que se intentó. */
+    checkedAt: ts("checked_at"),
+    triedAt: ts("tried_at"),
+  },
+  (t) => [index("pharmacy_items_turn_idx").on(t.pharmacy, t.triedAt)],
+);
+
 /** "Me funcionó" / "No me funcionó" de cada persona sobre un BIN. */
 export const dealBinVotes = pgTable(
   "deal_bin_votes",

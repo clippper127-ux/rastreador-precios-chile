@@ -225,6 +225,13 @@
       "when": 1798154500003,
       "tag": "0031_compras_y_consumo",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798232842342,
+      "tag": "0032_catalogo_farmacias",
+      "breakpoints": true
     }
   ]
 }

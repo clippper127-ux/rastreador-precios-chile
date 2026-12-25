@@ -116,7 +116,10 @@ const ahumada = OPEN_SHOPS.find((s) => s.id === "web:farmaciasahumada.cl")!;
 const ecoUrl = (q: string) => `https://www.ecofarmacias.cl/wp-json/wc/store/v1/products?search=${encodeURIComponent(q)}&per_page=30`;
 const simiUrl = (q: string) => `https://www.drsimi.cl/api/catalog_system/pub/products/search?ft=${encodeURIComponent(q)}&_from=0&_to=29`;
 
-/** Farmacias que dejan consultar sus precios (su robots.txt lo permite). Cruz Verde y Novasalud lo prohíben; Salcobrand no entrega datos. */
+/**
+ * Farmacias con un buscador que deja consultar (su robots.txt lo permite). Cruz Verde y Novasalud prohíben el suyo y
+ * Salcobrand no responde ahí: Cruz Verde, Salcobrand y Meki van por catálogo (pharmacy-catalog.ts).
+ */
 export const PHARMACIES: MedicineSource[] = [
   { id: ahumada.id, name: ahumada.name, searchUrl: ahumada.searchUrl, search: ahumada.search },
   shopify("farmex.cl", "Farmex"),
