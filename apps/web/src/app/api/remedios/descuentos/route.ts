@@ -27,27 +27,23 @@ const bannerUrls = unstable_cache(loadBannerUrls, ["remedios-portada-1"], { reva
 // La fecha no va en la clave: la misma imagen no se vuelve a leer cada día.
 const banner = (url: string) => unstable_cache(() => readBanner(db(), url, chileDate()), ["remedios-banner-1", url], { revalidate: 14 * 86_400 })();
 
-/** De a tres, para no chocar con el límite por minuto de las IAs gratis. Lo que falle se reintenta después. */
+/** De a una: la IA gratis lee unas 2 imágenes por minuto. Lo que falte se completa en las búsquedas siguientes. */
 async function banners(): Promise<{ deals: MedicineFinds["banners"]; ok: boolean }> {
   const queue = await bannerUrls();
   const today = chileDate();
   const all: BannerDeal[] = [];
   let failed = 0;
-  let next = 0;
-  const work = async () => {
-    // Dos fallas seguidas: la IA llegó a su límite, no se insiste.
-    while (next < queue.length && failed < 2) {
-      const url = queue[next++]!;
-      await banner(url).then(
-        (d) => all.push(...d),
-        (err: Error) => {
-          failed++;
-          console.warn("[remedios]", err.message.slice(0, 160));
-        },
-      );
-    }
-  };
-  await Promise.all([work(), work(), work()]);
+  for (const url of queue) {
+    // Dos fallas: la IA llegó a su límite, no se insiste.
+    if (failed >= 2) break;
+    await banner(url).then(
+      (d) => all.push(...d),
+      (err: Error) => {
+        failed++;
+        console.warn("[remedios]", err.message.slice(0, 160));
+      },
+    );
+  }
   const seen = new Set<string>();
   const deals = all.flatMap((b) => {
     const when = bannerWhen(b, today);

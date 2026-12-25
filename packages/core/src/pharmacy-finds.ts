@@ -56,7 +56,10 @@ export function bannerImages(html: string, limit = 12): string[] {
   // Cada anuncio viene en dos tamaños: basta uno.
   const phone = urls.filter((u) => /mobile|homem\d*/i.test(u.split("/").at(-1)!));
   const strips = urls.filter((u) => !u.includes("/banner-home/"));
-  return [...(phone.length ? phone : urls.filter((u) => u.includes("/banner-home/"))), ...strips].slice(0, limit);
+  const slides = phone.length ? phone : urls.filter((u) => u.includes("/banner-home/"));
+  // Se leen pocas por minuto: primero las que nombran un medio de pago o remedios, y las tiras (descuentos fijos).
+  const first = (u: string) => (/rutpay|banco|cmr|falabella|fonasa|ripley|itau|medicament|remedio|tarjeta/i.test(u.split("/").at(-1)!) ? 0 : strips.includes(u) ? 1 : 2);
+  return [...slides, ...strips].sort((a, b) => first(a) - first(b)).slice(0, limit);
 }
 
 export const bannerPrompt = (today: string) => `Eres un asistente que lee banners de una farmacia chilena. Hoy es ${today}.

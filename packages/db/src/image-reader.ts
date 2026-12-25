@@ -25,10 +25,16 @@ const VISION_MODEL = /vision|[-_/]vl\b|vl-|pixtral|llama-4|scout|maverick|gemma-
 /** Descarga la foto de un mensaje de un chat leído con la cuenta dedicada (Telegram). */
 export type PhotoDownload = (chatId: number, messageId: number) => Promise<Buffer | undefined>;
 
-/** Solo IAs que leen imágenes: Gemini y modelos con visión (gpt-oss de Groq no: responde error y gasta una llamada). */
+/** El modelo gratis de Groq que lee imágenes (unas 2 por minuto). */
+const GROQ_VISION = "qwen/qwen3.8-27b";
+
+/** IAs que leen imágenes: Gemini, modelos con visión y Groq, cambiando su modelo de texto por el que ve imágenes. */
 export async function visionProviders(db: Database): Promise<LlmProvider[]> {
   const stored = await storedAiProviders(db).catch(() => []);
-  return [...llmProviders(), ...stored].filter((p) => p.kind === "gemini" || VISION_MODEL.test(p.model));
+  return [...llmProviders(), ...stored].flatMap((p): LlmProvider[] => {
+    if (p.kind === "gemini" || VISION_MODEL.test(p.model)) return [p];
+    return p.url.startsWith("https://api.groq.com/") ? [{ ...p, model: GROQ_VISION }] : [];
+  });
 }
 
 export function mimeOf(b: Buffer): string | undefined {
