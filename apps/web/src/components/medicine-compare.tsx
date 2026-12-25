@@ -5,6 +5,7 @@ import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { PharmacyAnswer } from "@/app/api/remedios/route";
 import { Button } from "@/components/ui/button";
+import { MedicineFinds } from "@/components/medicine-finds";
 import { DidYouMean, MedicineInput } from "@/components/medicine-input";
 import { PharmacyBenefits, useMyBenefits } from "@/components/pharmacy-benefits";
 import { timeAgo } from "@/lib/time";
@@ -158,7 +159,11 @@ export function MedicineCompare() {
               <DidYouMean key={answer.query} query={answer.query} onPick={go} />
             </div>
           )}
-          {result.groups.slice(0, FIRST).map((g) => (
+          {result.groups.slice(0, 1).map((g) => (
+            <Group key={g.key} g={g} />
+          ))}
+          <MedicineFinds key={answer.query} query={answer.query} />
+          {result.groups.slice(1, FIRST).map((g) => (
             <Group key={g.key} g={g} />
           ))}
           {result.groups.length > FIRST && (

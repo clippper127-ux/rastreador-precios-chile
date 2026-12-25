@@ -25,7 +25,13 @@ const VISION_MODEL = /vision|[-_/]vl\b|vl-|pixtral|llama-4|scout|maverick|gemma-
 /** Descarga la foto de un mensaje de un chat leído con la cuenta dedicada (Telegram). */
 export type PhotoDownload = (chatId: number, messageId: number) => Promise<Buffer | undefined>;
 
-function mimeOf(b: Buffer): string | undefined {
+/** Solo IAs que leen imágenes: Gemini y modelos con visión (gpt-oss de Groq no: responde error y gasta una llamada). */
+export async function visionProviders(db: Database): Promise<LlmProvider[]> {
+  const stored = await storedAiProviders(db).catch(() => []);
+  return [...llmProviders(), ...stored].filter((p) => p.kind === "gemini" || VISION_MODEL.test(p.model));
+}
+
+export function mimeOf(b: Buffer): string | undefined {
   if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
   if (b[0] === 0x89 && b[1] === 0x50) return "image/png";
   if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "image/webp";

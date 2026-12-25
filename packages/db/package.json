@@ -27,6 +27,7 @@
     "./falabella": "./src/falabella.ts",
     "./live-deals": "./src/live-deals.ts",
     "./pharmacy-catalog": "./src/pharmacy-catalog.ts",
+    "./pharmacy-finds": "./src/pharmacy-finds.ts",
     "./stock-check": "./src/stock-check.ts"
   },
   "scripts": {
