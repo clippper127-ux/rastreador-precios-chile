@@ -38,12 +38,16 @@ import {
   matchDeal,
   ODUM,
   parseChannelPage,
+  forumBins,
   parseForumFeed,
+  parseForumReplies,
   parseForumTopic,
   postUrl,
   storeLinks,
   tasteScore,
   type DealId,
+  type ForumBin,
+  type ForumReply,
   type ForumTopic,
   type Interest,
   type RawPost,
@@ -94,11 +98,16 @@ async function odumPage(url: string): Promise<string> {
  * responde vuelven al canal RSS con su número de siempre, así que no se repiten.
  * `newest`: los más recientes (al agregarlo); si no, los más antiguos primero, para no saltarse ninguno.
  */
-export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number }> {
+export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number; bins?: ForumTopic }> {
   const page = opts.page ?? odumPage;
   const wait = () => new Promise((r) => setTimeout(r, opts.waitMs ?? 1_000));
   const topics = new Map<number, ForumTopic>();
-  for (const feed of ODUM.feeds) for (const t of parseForumFeed(await page(feed))) if (t.id > lastPostId) topics.set(t.id, t);
+  let bins: ForumTopic | undefined;
+  for (const feed of ODUM.feeds)
+    for (const t of parseForumFeed(await page(feed))) {
+      if (t.id === ODUM.binsTopic) bins = t;
+      else if (t.id > lastPostId) topics.set(t.id, t);
+    }
   const sorted = [...topics.values()].sort((a, b) => a.id - b.id);
   const list = opts.newest ? sorted.slice(-ODUM_TOPICS) : sorted.slice(0, ODUM_TOPICS);
   const posts: RawPost[] = [];
@@ -108,7 +117,62 @@ export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; pa
     // Si el tema no se puede abrir, queda al menos el título (suele traer el precio) y no se reintenta.
     posts.push(post ?? { id: t.id, postedAt: new Date(), text: t.title, links: [] });
   }
-  return { posts, lastId: Math.max(lastPostId, ...list.map((t) => t.id)) };
+  return { posts, lastId: Math.max(lastPostId, ...list.map((t) => t.id)), ...(bins && { bins }) };
+}
+
+/** Respuestas del tema de los 6 dígitos posteriores a `last`: la última página y, si hace falta, hasta 2 anteriores. */
+export async function fetchOdumReplies(topicUrl: string, last: number, opts: { page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<ForumReply[]> {
+  const page = opts.page ?? odumPage;
+  const base = topicUrl.replace(/\/?$/, "/");
+  const latest = parseForumReplies(await page(`${base}latest`));
+  if (!latest.replies.length) throw new Error("tema sin respuestas legibles");
+  let replies = latest.replies;
+  for (let n = latest.page - 1; n >= 1 && n >= latest.page - 2 && last > 0 && replies[0]!.id > last; n--) {
+    await new Promise((r) => setTimeout(r, opts.waitMs ?? 1_000));
+    replies = [...parseForumReplies(await page(`${base}page-${n}`)).replies, ...replies];
+  }
+  return replies;
+}
+
+const ODUM_BINS = "odum_bins";
+
+/** Si alguien respondió en el tema de los 6 dígitos desde la última vez, guarda los números nuevos. */
+async function readOdumBins(db: Database, topic: ForumTopic): Promise<number> {
+  const s = schema.botState;
+  const [state] = await db.select().from(s).where(eq(s.id, ODUM_BINS)).limit(1);
+  if (state && topic.at && topic.at <= state.updatedAt) return 0;
+  const last = state?.lastUpdateId ?? 0;
+  const replies = await fetchOdumReplies(topic.url, last);
+  const n = await saveForumBins(db, forumBins(replies, last));
+  const next = { lastUpdateId: Math.max(last, ...replies.map((r) => r.id)), updatedAt: topic.at ?? new Date() };
+  await db.insert(s).values({ id: ODUM_BINS, ...next }).onConflictDoUpdate({ target: s.id, set: next });
+  return n;
+}
+
+/** Guarda números del foro. Quedan fijos para quienes siguen Odum; no se pisa el banco ni el tipo ya anotados. */
+export async function saveForumBins(db: Database, bins: ForumBin[]): Promise<number> {
+  if (!bins.length) return 0;
+  const b = schema.dealBins;
+  const ds = schema.dealSubscriptions;
+  const people = await db.select({ id: ds.userId }).from(ds).where(and(eq(ds.channelId, ODUM.id), eq(ds.enabled, true)));
+  for (const x of bins)
+    await db
+      .insert(b)
+      .values({ bin: x.bin, bank: x.bank ?? null, cardType: x.type ?? null, cardTier: x.tier ?? null, addedBy: people.map((p) => p.id), channelId: ODUM.id, firstSeenAt: x.at, lastSeenAt: x.at })
+      .onConflictDoUpdate({
+        target: [b.bin, b.storeKey],
+        set: {
+          bank: sql`coalesce(${b.bank}, excluded.bank)`,
+          cardType: sql`coalesce(${b.cardType}, excluded.card_type)`,
+          cardTier: sql`coalesce(${b.cardTier}, excluded.card_tier)`,
+          addedBy: sql`array(select distinct x from unnest(${b.addedBy} || excluded.added_by) x)`,
+          // Lo compartieron de nuevo: vale la fecha y el origen más recientes.
+          lastSeenAt: sql`greatest(${b.lastSeenAt}, excluded.last_seen_at)`,
+          channelId: sql`case when excluded.last_seen_at > ${b.lastSeenAt} then excluded.channel_id else ${b.channelId} end`,
+          postId: sql`case when excluded.last_seen_at > ${b.lastSeenAt} then null else ${b.postId} end`,
+        },
+      });
+  return bins.length;
 }
 
 async function subscribeOdum(db: Database, userId: string): Promise<{ ok: true; title: string } | { error: string }> {
@@ -292,11 +356,13 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
   for (const [i, { channel }] of channels.entries()) {
     if (i > 0) await new Promise((r) => setTimeout(r, 1500));
     try {
-      const page: { title?: string; posts: RawPost[] } = channel.id === ODUM.id ? await fetchOdum(channel.lastPostId) : await fetchChannelPage(channel.handle!);
+      const page: { title?: string; posts: RawPost[]; bins?: ForumTopic } = channel.id === ODUM.id ? await fetchOdum(channel.lastPostId) : await fetchChannelPage(channel.handle!);
       const fresh = page.posts.filter((p) => p.id > channel.lastPostId);
       const ids = await storePosts(db, channel.id, fresh);
       newPosts += ids.length;
       await matchPosts(db, ids);
+      // Si falla, no se anota como leído y se reintenta en la próxima vuelta; las ofertas ya quedaron guardadas.
+      if (page.bins) await readOdumBins(db, page.bins).catch((err: Error) => console.warn("Dígitos de Odum:", err.message.slice(0, 160)));
       await db
         .update(schema.dealChannels)
         .set({

@@ -1,5 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { buyLinks, fetchOdum } from "./radar";
+import { buyLinks, fetchOdum, fetchOdumReplies } from "./radar";
+
+describe("fetchOdumReplies (tema de los 6 dígitos)", () => {
+  const html = (page: number, ids: number[]) =>
+    `<link rel="canonical" href="https://odum.cl/tema/x.40599/page-${page}" />` +
+    ids.map((i) => `<a data-content="post-${i}"><time datetime="2026-12-27T10:00:00-0300" itemprop="datePublished">x</time><div class="bbWrapper">hola</div><i class="js-selectToQuoteEnd">`).join("");
+  const run = async (last: number) => {
+    const opened: string[] = [];
+    const pages: Record<string, string> = { latest: html(9, [41, 42]), "page-8": html(8, [31, 32]), "page-7": html(7, [21, 22]), "page-6": html(6, [11]) };
+    const r = await fetchOdumReplies("https://odum.cl/tema/x.40599/", last, { waitMs: 0, page: async (u) => (opened.push(u.split("/").pop()!), pages[u.split("/").pop()!]!) });
+    return { ids: r.map((x) => x.id), opened };
+  };
+
+  it("abre páginas anteriores solo si quedaron respuestas sin leer, con un máximo de 3", async () => {
+    expect(await run(41)).toEqual({ ids: [41, 42], opened: ["latest"] });
+    expect(await run(31)).toEqual({ ids: [31, 32, 41, 42], opened: ["latest", "page-8"] });
+    expect((await run(5)).opened).toEqual(["latest", "page-8", "page-7"]);
+    expect((await run(0)).opened).toEqual(["latest"]);
+  });
+
+  it("si la página no se entiende, falla en vez de darla por leída", async () => {
+    await expect(fetchOdumReplies("https://odum.cl/tema/x.40599/", 1, { page: async () => "<html>" })).rejects.toThrow();
+  });
+});
 
 describe("fetchOdum (temas nuevos del foro)", () => {
   const feed = (ids: number[]) => ids.map((i) => `<item><title>Tema ${i}</title><link>https://odum.cl/tema/t.${i}/</link></item>`).join("");

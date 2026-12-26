@@ -149,7 +149,7 @@ function BinRow({ b, withBank }: { b: BinCard; withBank?: boolean }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
   const code = `${b.bin.slice(0, 4)} ${b.bin.slice(4)}`;
-  const kind = [withBank && (b.bank ?? NO_BANK), cardNetwork(b.bin), b.type && CARD_TYPES[b.type]].filter(Boolean).join(" · ");
+  const kind = [withBank && (b.bank ?? NO_BANK), cardNetwork(b.bin)].filter(Boolean).join(" · ");
   const votes = [b.yes + b.groupYes && `funcionó a ${b.yes + b.groupYes}`, b.no + b.groupNo && `no a ${b.no + b.groupNo}`].filter(Boolean).join(", ");
   return (
     <li className="bg-background/60">
@@ -163,6 +163,7 @@ function BinRow({ b, withBank }: { b: BinCard; withBank?: boolean }) {
         >
           <span className="shrink-0 font-mono font-semibold tracking-wider">{code}</span>
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            {b.type && <Badge>{CARD_TYPES[b.type]}</Badge>}
             {b.tier && <Badge variant="outline">{CARD_TIERS[b.tier]}</Badge>}
             <span>{kind}</span>
             <span>{b.seen}</span>

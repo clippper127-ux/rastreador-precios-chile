@@ -521,16 +521,17 @@ export interface HuntPromo {
 /** Bancos, tarjetas y medios de pago de Chile (nombre visible → variantes sin tildes). */
 const BANKS: [string, RegExp][] = [
   ["Santander", /santander/],
-  ["Banco de Chile", /banco de chile|bancochile|banco edwards|\bedwards\b/],
+  ["Banco de Chile", /banco de chile|bancochile|\bbco\.? (de )?chile|banco edwards|\bedwards\b/],
   ["BancoEstado", /banco ?estado|cuenta rut/],
+  // Antes que BCI y Scotiabank: "Lider BCI" y "Cencosud Scotiabank" son tarjetas de la tienda.
+  ["Lider BCI", /lider bci|tarjeta lider|lider (mastercard|visa)/],
+  ["Cencosud", /cencosud/],
   ["BCI", /\bbci\b/],
   ["Scotiabank", /scotia/],
   ["Itaú", /\bitau\b/],
   ["Security", /banco security|\bsecurity\b/],
   ["Banco Falabella / CMR", /\bcmr\b|banco falabella/],
   ["Banco Ripley", /banco ripley|tarjeta ripley|ripley mastercard/],
-  ["Lider BCI", /lider bci|tarjeta lider/],
-  ["Cencosud", /cencosud/],
   ["Tenpo", /tenpo/],
   ["Mach", /\bmach\b/],
   ["Mercado Pago", /mercado ?pago/],

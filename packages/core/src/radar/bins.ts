@@ -32,7 +32,10 @@ export type CardTier = keyof typeof CARD_TIERS;
 /** Crédito/débito/prepago y categoría, si el mensaje las nombra ("bci credito black"). */
 export function cardCategory(text: string): { type?: CardType; tier?: CardTier } {
   const f = foldText(text);
-  const type = /\bdebito\b|cuenta rut/.test(f) ? "debito" : /\bprepago\b/.test(f) ? "prepago" : /\bcredito\b/.test(f) ? "credito" : undefined;
+  // "TC" y "TD": tarjeta de crédito y de débito.
+  const debit = /\b(debito|td)\b/.test(f);
+  const credit = /\b(credito|tc)\b/.test(f);
+  const type = debit || /cuenta rut/.test(f) ? "debito" : /\bprepago\b/.test(f) ? "prepago" : credit ? "credito" : undefined;
   const tier = (
     [
       ["infinite", /\binfinite\b/],
@@ -47,7 +50,7 @@ export function cardCategory(text: string): { type?: CardType; tier?: CardTier }
     ] as const
   ).find(([, re]) => re.test(f))?.[0];
   // Con "crédito o débito" en el mismo mensaje no se puede saber cuál es.
-  const both = /\bdebito\b/.test(f) && /\bcredito\b/.test(f);
+  const both = debit && credit;
   return { ...(type && !both && { type }), ...(tier && { tier }) };
 }
 
