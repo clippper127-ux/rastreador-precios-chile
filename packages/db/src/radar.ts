@@ -128,7 +128,8 @@ export async function fetchOdumReplies(topicUrl: string, last: number, opts: { p
   const latest = parseForumReplies(await page(`${base}latest`));
   if (!latest.replies.length) throw new Error("tema sin respuestas legibles");
   let replies = latest.replies;
-  for (let n = latest.page - 1; n >= 1 && n >= latest.page - 2 && last > 0 && replies[0]!.id > last; n--) {
+  // La primera vez se abre también la anterior: la última puede tener una o dos respuestas.
+  for (let n = latest.page - 1; n >= 1 && n >= latest.page - (last ? 2 : 1) && replies[0]!.id > last; n--) {
     await new Promise((r) => setTimeout(r, opts.waitMs ?? 1_000));
     replies = [...parseForumReplies(await page(`${base}page-${n}`)).replies, ...replies];
   }
@@ -377,7 +378,7 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
           ? await fetchOdum(channel.lastPostId)
           : await fetchChannelPage(channel.handle!);
       // La última página de un tema puede tener meses: de la primera lectura solo sirven las ofertas recientes.
-      const since = thread && !channel.lastPostId ? Date.now() - 14 * 86_400_000 : 0;
+      const since = thread && !channel.lastPostId ? Date.now() - 21 * 86_400_000 : 0;
       const fresh = page.posts.filter((p) => p.id > channel.lastPostId && p.postedAt.getTime() > since);
       const ids = await storePosts(db, channel.id, fresh);
       newPosts += ids.length;

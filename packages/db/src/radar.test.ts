@@ -27,7 +27,7 @@ describe("fetchOdumReplies (tema de los 6 dígitos)", () => {
     expect(await run(41)).toEqual({ ids: [41, 42], opened: ["latest"] });
     expect(await run(31)).toEqual({ ids: [31, 32, 41, 42], opened: ["latest", "page-8"] });
     expect((await run(5)).opened).toEqual(["latest", "page-8", "page-7"]);
-    expect((await run(0)).opened).toEqual(["latest"]);
+    expect((await run(0)).opened).toEqual(["latest", "page-8"]);
   });
 
   it("si la página no se entiende, falla en vez de darla por leída", async () => {
