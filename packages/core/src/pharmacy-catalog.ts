@@ -127,6 +127,19 @@ export function readProductPage(p: CatalogPharmacy, url: string, scripts: string
   };
 }
 
+/**
+ * Meki publica para los buscadores el precio sin el convenio de laboratorio, pero ese convenio es para todos (se aceptan
+ * sus condiciones al pagar): es el precio que se paga. Solo se usa si la ficha también lo muestra.
+ */
+export function withMekiDeal(html: string, offer: MedicineOffer): MedicineOffer {
+  const off = Number(html.match(/\\?"benefitPrice\\?":\{[^{}]*?\\?"discount\\?":(\d+)/)?.[1]);
+  const listed = offer.priceOffer ?? offer.priceNormal;
+  if (!off || !listed || off >= listed) return offer;
+  const price = listed - off;
+  const shown = [...html.matchAll(/>\$\s?([\d.]+)</g)].some((m) => toCLP(m[1]) === price);
+  return shown ? { ...offer, priceNormal: offer.priceNormal ?? listed, priceOffer: price, programs: ["laboratorio"] } : offer;
+}
+
 /** Convenios que marca la ficha de Salcobrand para ese producto. No publica el precio con Fonasa: se pide en el local. */
 export function salcobrandPrograms(html: string): string[] {
   return [...(/class="product-fonasa"/.test(html) ? ["fonasa"] : []), ...(/misb-banner-pdp__logo|"misalcobrand"/.test(html) ? ["misalcobrand"] : [])];

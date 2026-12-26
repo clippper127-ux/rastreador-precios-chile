@@ -193,7 +193,8 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Catálogo de farmacias** (`pharmacy_items`, `packages/core/src/pharmacy-catalog.ts`, `.github/workflows/farmacias.yml`): Cruz
   Verde, Salcobrand y Meki no tienen un buscador que se pueda consultar, pero publican el mapa de sus productos. Cada 4 horas se
   leen de a una las fichas de remedios que tocan (precio normal, de oferta y con convenio) y la app busca en lo guardado (hasta 4
-  días). Respeta robots.txt, usa Chrome sin disfraz y se detiene si la farmacia bloquea. A mano: `pnpm --filter @rastreador/worker
+  días). En Meki, el convenio de laboratorio es para todos y cuenta como precio de oferta. Respeta robots.txt, usa Chrome sin
+  disfraz y se detiene si la farmacia bloquea. A mano: `pnpm --filter @rastreador/worker
   pharmacies:once cruzverde 5` (minutos).
 - **Sugerencias de remedios** (`packages/core/src/medicine-suggest.ts`, `/api/remedios/nombres`): la lista de nombres se baja una vez y
   se filtra en el navegador; lo que se escribe no viaja. Corrige faltas de ortografía y solo sugiere dosis leídas en una ficha.

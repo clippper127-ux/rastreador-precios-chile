@@ -3,6 +3,7 @@
 import { BENEFIT_GROUPS, BENEFITS_CHECKED_ON, benefitDays, benefitsOn, formatCLP, nextDays, type PharmacyBenefit } from "@rastreador/core";
 import { ExternalLink } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { PharmacyLogo } from "@/components/pharmacy-logo";
 import { cn } from "@/lib/utils";
 
 const KEY = "remedios:beneficios";
@@ -121,9 +122,12 @@ export function PharmacyBenefits() {
 function Benefit({ b, old = false }: { b: PharmacyBenefit; old?: boolean }) {
   return (
     <li className="flex items-start gap-3 py-3 text-sm">
-      <span className={cn("tabular w-16 shrink-0 font-semibold", old ? "text-muted-foreground" : "text-deal")}>
-        {b.percent && b.upTo && <span className="block text-xs font-normal">Hasta</span>}
-        {b.percent ? `${b.percent}%` : "Dcto."}
+      <span className="flex shrink-0 flex-col gap-1.5 sm:flex-row sm:gap-3">
+        <PharmacyLogo store={b.store} />
+        <span className={cn("tabular w-12 font-semibold", old ? "text-muted-foreground" : "text-deal")}>
+          {b.percent && b.upTo && <span className="block text-xs font-normal">Hasta</span>}
+          {b.percent ? `${b.percent}%` : "Dcto."}
+        </span>
       </span>
       <span className="min-w-0 flex-1">
         <span className="font-medium">{b.store}</span> con {b.who}

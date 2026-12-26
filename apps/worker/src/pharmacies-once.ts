@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
-import { CATALOG_PHARMACIES, isAllowed, ldScripts, medicineEntries, parseRobots, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, sitemapLocs, toCLP, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
+import { CATALOG_PHARMACIES, isAllowed, ldScripts, medicineEntries, parseRobots, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, sitemapLocs, toCLP, withMekiDeal, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
 import { catalogIsFresh, nextCatalogItems, saveCatalogEntries, saveCatalogPrice } from "@rastreador/db/pharmacy-catalog";
 import { saveTraffic } from "@rastreador/db/usage";
@@ -35,7 +35,15 @@ async function plain(url: string): Promise<string> {
 }
 
 async function reader(p: CatalogPharmacy, ctx: BrowserContext | undefined): Promise<Reader> {
-  if (!ctx) return { text: plain, offer: async (url) => readProductPage(p, url, ldScripts(await plain(url))) };
+  if (!ctx)
+    return {
+      text: plain,
+      offer: async (url) => {
+        const html = await plain(url);
+        const offer = readProductPage(p, url, ldScripts(html));
+        return offer && withMekiDeal(html, offer);
+      },
+    };
   const page = await ctx.newPage();
   const raw = async (url: string) => {
     const res = await page.goto(url, { waitUntil: "commit", timeout: 30_000 });

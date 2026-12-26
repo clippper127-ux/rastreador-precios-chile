@@ -204,7 +204,8 @@ const VARIANTS: [string, RegExp][] = [
   ["masticable", /\bmasticable/],
   ["bucodispersable", /\b(?:buco|oro)?dispersable|\bflash\b/],
   ["pediátrico", /\bpediatric\w*|\binfantil|\bninos?\b|\bbebe/],
-  ["compuesto", /\b(?:plus|forte|compuesto|compuesta|duo|hct|hctz|cold|flu|noche|day|night|full|max|extra|migran\w*)\b|(?<=[a-z]) d(?= |$)/],
+  ["forte", /\bforte\b/],
+  ["compuesto", /\b(?:plus|compuesto|compuesta|duo|hct|hctz|cold|flu|noche|day|night|full|max|extra|migran\w*)\b|(?<=[a-z]) d(?= |$)/],
 ];
 /** Principios activos comunes: si un nombre trae otro además del buscado, es una combinación. */
 export const ACTIVES =

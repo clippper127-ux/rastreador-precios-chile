@@ -4,6 +4,7 @@ import { AHUMADA, chileDate, FONASA_URL, formatCLP, type BannerDeal } from "@ras
 import { ExternalLink, Loader2 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { MedicineFinds as Finds } from "@/app/api/remedios/descuentos/route";
+import { PharmacyLogo } from "@/components/pharmacy-logo";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -53,7 +54,7 @@ export function MedicineFinds({ query }: { query: string }) {
         <>
           {!some && <p className="text-sm text-muted-foreground">No encontré descuentos ahora. Revisa los de tu banco más abajo.</p>}
           {finds.fonasa.length > 0 && (
-            <Block title="Con Fonasa en Ahumada" note="Precio de los lunes y jueves." href={FONASA_URL} link="Ver la lista de Ahumada">
+            <Block store="ahumada" title="Con Fonasa en Ahumada" note="Precio de los lunes y jueves." href={FONASA_URL} link="Ver la lista de Ahumada">
               <Rows
                 items={finds.fonasa.map((f) => ({ key: f.url, href: f.url, title: f.title, price: f.price, before: f.before }))}
                 first={3}
@@ -61,7 +62,7 @@ export function MedicineFinds({ query }: { query: string }) {
             </Block>
           )}
           {finds.fronts.map(({ pharmacy, deals }) => (
-            <Block key={pharmacy} title={`Publicado por ${FRONT[pharmacy]?.name ?? pharmacy}`} note="Leído de su página, en parte con IA: confirma antes de comprar." href={FRONT[pharmacy]?.url} link="Ver su página">
+            <Block key={pharmacy} store={pharmacy} title={`Publicado por ${FRONT[pharmacy]?.name ?? pharmacy}`} note="Leído de su página, en parte con IA: confirma antes de comprar." href={FRONT[pharmacy]?.url} link="Ver su página">
               <Fold items={deals.map(dealRow)} first={3} />
             </Block>
           ))}
@@ -85,18 +86,23 @@ export function MedicineFinds({ query }: { query: string }) {
   );
 }
 
-function Block({ title, note, href, link, children }: { title: string; note: string; href?: string; link?: string; children: ReactNode }) {
+function Block({ title, store, note, href, link, children }: { title: string; store?: string; note: string; href?: string; link?: string; children: ReactNode }) {
   return (
     <div>
-      <h3 className="text-sm font-medium">{title}</h3>
-      <p className="text-xs text-muted-foreground">
-        {note}{" "}
-        {href && (
-          <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
-            {link}
-          </a>
-        )}
-      </p>
+      <div className="flex items-start gap-3">
+        {store && <PharmacyLogo store={store} />}
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-medium">{title}</h3>
+          <p className="text-xs text-muted-foreground">
+            {note}{" "}
+            {href && (
+              <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                {link}
+              </a>
+            )}
+          </p>
+        </div>
+      </div>
       {children}
     </div>
   );

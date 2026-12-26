@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareMedicines } from "./pharmacy";
-import { CATALOG_PHARMACIES, ldScripts, medicineEntries, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, titleFromProductUrl } from "./pharmacy-catalog";
+import { CATALOG_PHARMACIES, ldScripts, medicineEntries, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, titleFromProductUrl, withMekiDeal } from "./pharmacy-catalog";
 
 const [cv, sb, mk] = CATALOG_PHARMACIES as [(typeof CATALOG_PHARMACIES)[0], (typeof CATALOG_PHARMACIES)[0], (typeof CATALOG_PHARMACIES)[0]];
 const map = (...urls: string[]) => urls.map((u) => `<url><loc>${u}</loc></url>`).join("\n");
@@ -44,6 +44,17 @@ describe("fichas", () => {
   });
   it("Meki: la presentación viene en la descripción", () => {
     expect(readProductPage(mk, MK_URL, [MK_LD])).toMatchObject({ title: "Losartan Potasico CENABAST 100 mg 30 Comprimidos recubiertos", priceNormal: 1674, active: "Losartan" });
+  });
+  it("Meki: el convenio de laboratorio es para todos y cuenta como precio", () => {
+    const ld = JSON.stringify({ "@type": "Product", name: "Alexia Forte 180 mg", description: "30 Comprimidos recubiertos • Fexofenadina • Saval", offers: { price: "18895", availability: "https://schema.org/InStock" } });
+    const offer = readProductPage(mk, MK_URL, [ld])!;
+    const data = String.raw`\"benefitPrice\":{\"__typename\":\"BenefitPrice\",\"brand\":\"Saval\",\"discount\":4000}`;
+    const got = withMekiDeal(`<span>$14.895</span><span>$18.895</span>${data}`, offer);
+    expect(got).toMatchObject({ priceNormal: 18895, priceOffer: 14895, programs: ["laboratorio"] });
+    const row = compareMedicines("alexia forte", [{ store: "Meki", offers: [got] }]).groups[0]!.rows[0]!;
+    expect([row.price, row.perUnit]).toEqual([14895, 496.5]);
+    // Sin convenio, o si la ficha no muestra ese precio, queda el publicado.
+    for (const html of [`<span>$18.895</span>${data}`, String.raw`<span>$14.895</span>\"benefitPrice\":null,\"x\":{\"discount\":4000}`]) expect(withMekiDeal(html, offer)).toEqual(offer);
   });
   it("sin precio o con datos rotos no inventa", () => {
     expect(readProductPage(mk, MK_URL, ["{roto", JSON.stringify({ "@type": "Product", name: "X", offers: { price: "0" } })])).toBeUndefined();

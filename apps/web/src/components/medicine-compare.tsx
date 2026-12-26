@@ -263,7 +263,11 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
           <span className="font-medium">{r.store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.offer.title}</span>
           {r.offer.priceCard != null && <span className="block text-xs text-card-price">{formatCLP(r.offer.priceCard)} con club o convenio</span>}
-          {r.offer.programs?.length ? (
+          {r.offer.programs?.includes("laboratorio") ? (
+            <span className="block text-xs text-card-price">
+              Con convenio del laboratorio: es para todos, aceptas sus condiciones al pagar. Sin él, {formatCLP(r.offer.priceNormal ?? r.price)}
+            </span>
+          ) : r.offer.programs?.length ? (
             <span className="block text-xs text-card-price">Descuento con {r.offer.programs.map((p) => (p === "fonasa" ? "Fonasa" : "código Mi Salcobrand")).join(" o ")}: pídelo en el local</span>
           ) : null}
           {cheaper && (
