@@ -201,6 +201,7 @@ export * from "./card";
 export * from "./image";
 export * from "./live";
 export * from "./bins";
+export * from "./forum";
 export * from "./taste";
 export * from "./sold-out";
 export * from "./prices";

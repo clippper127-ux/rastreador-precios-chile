@@ -24,6 +24,7 @@ import {
   parseHuntAnswer,
   pagesText,
   parsePromoAnswer,
+  postUrl,
   tavilyFromEnv,
   tavilySearch,
   verifyPrompt,
@@ -128,7 +129,9 @@ export async function huntProviders(db: Database): Promise<(LlmProvider & { keyI
 
 // ─── 2. Lo que ya leyó el Radar ──────────────────────────────────────────────
 
-const linkOf = (handle: string | null, externalId: number | null | undefined) => (handle && externalId ? `https://t.me/${handle}/${externalId}` : undefined);
+const linkOf = (handle: string | null, externalId: number | null | undefined) => (handle && externalId ? postUrl(handle, externalId) : undefined);
+/** Odum es una página web, no un canal de Telegram. */
+const kindOf = (url?: string): HuntSourceKind => (url?.startsWith("https://odum.cl/") ? "web" : "telegram");
 const dateOf = (d: Date) => chileToday(d);
 const lineWith = (text: string, code: string) =>
   anonymize(text.split(/\n+/).find((l) => l.toUpperCase().includes(code)) ?? text)
@@ -160,7 +163,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
       benefit: c.benefit ?? undefined,
       minPurchase: c.minPurchase ?? undefined,
       source: {
-        kind: "telegram",
+        kind: kindOf(linkOf(ch.handle, post?.externalId)),
         title: ch.title ?? ch.handle ?? "Telegram",
         url: linkOf(ch.handle, post?.externalId),
         date: dateOf(c.lastSeenAt),
@@ -187,7 +190,7 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
         benefit: k.benefit,
         minPurchase: k.minPurchase,
         source: {
-          kind: "telegram",
+          kind: kindOf(linkOf(ch.handle, p.externalId)),
           title: ch.title ?? ch.handle ?? "Telegram",
           url: linkOf(ch.handle, p.externalId),
           date: dateOf(p.postedAt),
@@ -241,7 +244,7 @@ function storeIn(text: string, store: string): string | undefined {
 
 function promosFrom(text: string, title: string, url: string | undefined, date: Date, store: string, links: string[] = []): HuntPromoCandidate[] {
   const where = storeIn(text, store) ?? detectStore(text, links) ?? (store || undefined);
-  const source = (quote: string) => ({ kind: "telegram" as HuntSourceKind, title: title.slice(0, 60), url, date: dateOf(date), quote: anonymize(quote), works: null });
+  const source = (quote: string) => ({ kind: kindOf(url), title: title.slice(0, 60), url, date: dateOf(date), quote: anonymize(quote), works: null });
   const bins = extractBins(text);
   const promos: HuntPromoCandidate[] = extractBankPromos(text).map((b) => ({
     type: "campana" as const,

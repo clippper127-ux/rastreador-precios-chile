@@ -1,4 +1,5 @@
 import "server-only";
+import { postUrl } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { buyLinks } from "@rastreador/db/radar";
 import { and, eq, sql } from "drizzle-orm";
@@ -104,5 +105,5 @@ export async function getPinned(userId: string) {
     .where(eq(p.pinned, true))
     .orderBy(sql`${p.postedAt} desc`)
     .limit(12);
-  return rows.map((r) => ({ id: r.id, text: r.text, postedAt: r.at, channel: r.title ?? r.handle ?? "Telegram", url: r.handle ? `https://t.me/${r.handle}/${r.ext}` : null }));
+  return rows.map((r) => ({ id: r.id, text: r.text, postedAt: r.at, channel: r.title ?? r.handle ?? "Telegram", url: r.handle ? postUrl(r.handle, r.ext) : null }));
 }

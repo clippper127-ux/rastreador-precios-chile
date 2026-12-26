@@ -43,9 +43,9 @@ export function AddChannelForm() {
   const [state, action, pending] = useActionState<RadarMsg, FormData>(addChannel, undefined);
   return (
     <form action={action} className="flex flex-col gap-2">
-      <Label htmlFor="channel">Canal público de Telegram</Label>
+      <Label htmlFor="channel">Canal público de Telegram, o Odum</Label>
       <div className="flex gap-2">
-        <Input id="channel" name="channel" placeholder="@canal o t.me/canal" required autoComplete="off" />
+        <Input id="channel" name="channel" placeholder="@canal, t.me/canal u odum.cl" required autoComplete="off" />
         <Button type="submit" disabled={pending}>
           {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           Agregar

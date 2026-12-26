@@ -34,11 +34,17 @@ import {
   hotScore,
   isRepeatDeal,
   formatCLP,
+  isOdum,
   matchDeal,
+  ODUM,
   parseChannelPage,
+  parseForumFeed,
+  parseForumTopic,
+  postUrl,
   storeLinks,
   tasteScore,
   type DealId,
+  type ForumTopic,
   type Interest,
   type RawPost,
   type Taste,
@@ -73,8 +79,63 @@ export async function fetchChannelPage(handle: string): Promise<{ title?: string
   return parseChannelPage(await res.text(), handle);
 }
 
-/** Suscribe al usuario a un canal público (verifica que tenga vista web pública). */
+/** Cada cuánto se mira Odum y cuántos temas nuevos se abren por vez: es un foro chico, se lee con calma. */
+const ODUM_EVERY_MS = 10 * 60_000;
+const ODUM_TOPICS = 5;
+
+async function odumPage(url: string): Promise<string> {
+  const res = await fetch(url, { headers: { "user-agent": UA, "accept-language": "es-CL,es;q=0.9" }, signal: AbortSignal.timeout(12_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.text();
+}
+
+/**
+ * Temas nuevos de Odum (número mayor que el último leído) con su primer mensaje. Los temas antiguos que alguien
+ * responde vuelven al canal RSS con su número de siempre, así que no se repiten.
+ * `newest`: los más recientes (al agregarlo); si no, los más antiguos primero, para no saltarse ninguno.
+ */
+export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number }> {
+  const page = opts.page ?? odumPage;
+  const wait = () => new Promise((r) => setTimeout(r, opts.waitMs ?? 1_000));
+  const topics = new Map<number, ForumTopic>();
+  for (const feed of ODUM.feeds) for (const t of parseForumFeed(await page(feed))) if (t.id > lastPostId) topics.set(t.id, t);
+  const sorted = [...topics.values()].sort((a, b) => a.id - b.id);
+  const list = opts.newest ? sorted.slice(-ODUM_TOPICS) : sorted.slice(0, ODUM_TOPICS);
+  const posts: RawPost[] = [];
+  for (const t of list) {
+    await wait();
+    const post = await page(t.url).then((html) => parseForumTopic(html, t), () => null);
+    // Si el tema no se puede abrir, queda al menos el título (suele traer el precio) y no se reintenta.
+    posts.push(post ?? { id: t.id, postedAt: new Date(), text: t.title, links: [] });
+  }
+  return { posts, lastId: Math.max(lastPostId, ...list.map((t) => t.id)) };
+}
+
+async function subscribeOdum(db: Database, userId: string): Promise<{ ok: true; title: string } | { error: string }> {
+  const known = await db.query.dealChannels.findFirst({ where: eq(schema.dealChannels.id, ODUM.id) });
+  if (!known) {
+    let first: Awaited<ReturnType<typeof fetchOdum>>;
+    try {
+      first = await fetchOdum(0, { newest: true });
+    } catch {
+      return { error: "Odum no respondió. Intenta de nuevo." };
+    }
+    await db
+      .insert(schema.dealChannels)
+      .values({ id: ODUM.id, kind: "channel", handle: ODUM.handle, title: ODUM.title, lastPostId: first.lastId, lastCheckedAt: new Date() })
+      .onConflictDoNothing();
+    await storePosts(db, ODUM.id, first.posts);
+  }
+  await db
+    .insert(schema.dealSubscriptions)
+    .values({ userId, channelId: ODUM.id })
+    .onConflictDoUpdate({ target: [schema.dealSubscriptions.userId, schema.dealSubscriptions.channelId], set: { enabled: true } });
+  return { ok: true, title: ODUM.title };
+}
+
+/** Suscribe al usuario a un canal público (verifica que tenga vista web pública) o al foro Odum. */
 export async function subscribeChannel(db: Database, userId: string, input: string): Promise<{ ok: true; title: string } | { error: string }> {
+  if (isOdum(input)) return subscribeOdum(db, userId);
   const handle = channelHandle(input);
   if (!handle) return { error: "Escribe el canal como @nombre o t.me/nombre." };
   let page: Awaited<ReturnType<typeof fetchChannelPage>>;
@@ -217,7 +278,10 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
     .where(
       and(
         eq(schema.dealChannels.kind, "channel"),
-        sql`${schema.dealChannels.id} like 'c:%'`,
+        or(
+          sql`${schema.dealChannels.id} like 'c:%'`,
+          and(eq(schema.dealChannels.id, ODUM.id), or(isNull(schema.dealChannels.lastCheckedAt), lt(schema.dealChannels.lastCheckedAt, new Date(Date.now() - ODUM_EVERY_MS)))),
+        ),
         eq(schema.dealSubscriptions.enabled, true),
         eq(schema.profiles.pauseRadar, false),
       ),
@@ -228,7 +292,7 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
   for (const [i, { channel }] of channels.entries()) {
     if (i > 0) await new Promise((r) => setTimeout(r, 1500));
     try {
-      const page = await fetchChannelPage(channel.handle!);
+      const page: { title?: string; posts: RawPost[] } = channel.id === ODUM.id ? await fetchOdum(channel.lastPostId) : await fetchChannelPage(channel.handle!);
       const fresh = page.posts.filter((p) => p.id > channel.lastPostId);
       const ids = await storePosts(db, channel.id, fresh);
       newPosts += ids.length;
@@ -382,7 +446,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 /** Link al mensaje original: canal con @nombre, o t.me/c/... (supergrupos privados: lo abre quien es miembro). */
 export function originalMessageUrl(channel: { handle: string | null; chatId: number | null }, externalId: number): string | undefined {
-  if (channel.handle) return `https://t.me/${channel.handle}/${externalId}`;
+  if (channel.handle) return postUrl(channel.handle, externalId);
   const id = String(channel.chatId ?? "");
   return id.startsWith("-100") ? `https://t.me/c/${id.slice(4)}/${externalId}` : undefined;
 }

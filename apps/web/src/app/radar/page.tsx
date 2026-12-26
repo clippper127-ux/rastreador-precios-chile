@@ -1,4 +1,4 @@
-import { formatCLP } from "@rastreador/core";
+import { formatCLP, ODUM, postUrl } from "@rastreador/core";
 import { AlertTriangle, ExternalLink, MessagesSquare, PauseCircle, Radio, Tag, Trash2, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -142,12 +142,12 @@ export default async function RadarPage() {
                     <time dateTime={p.postedAt.toISOString()}>{timeAgo(p.postedAt)}</time>
                     {p.channelHandle && (
                       <a
-                        href={`https://t.me/${p.channelHandle}/${p.externalId}`}
+                        href={postUrl(p.channelHandle, p.externalId)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 hover:text-foreground"
                       >
-                        Ver en Telegram <ExternalLink aria-hidden className="size-3" />
+                        {p.channelHandle === ODUM.handle ? "Ver en Odum" : "Ver en Telegram"} <ExternalLink aria-hidden className="size-3" />
                       </a>
                     )}
                   </span>
@@ -228,7 +228,7 @@ export default async function RadarPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Fuentes</CardTitle>
-              <CardDescription>Canales públicos y grupos con el bot.</CardDescription>
+              <CardDescription>Canales públicos, grupos con el bot y el foro Odum.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <AddChannelForm />

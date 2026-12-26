@@ -1,5 +1,5 @@
 import "server-only";
-import { anonymize, detectStore, extractBankPromos, onlyAsBrand, type CardTier, type CardType } from "@rastreador/core";
+import { anonymize, detectStore, extractBankPromos, ODUM, onlyAsBrand, postUrl, type CardTier, type CardType } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
@@ -95,7 +95,7 @@ export async function getCoupons(userId: string, opts: { store?: string; q?: str
         firstSeenAt: c.firstSeenAt,
         lastSeenAt: c.lastSeenAt,
         channelTitle: ch.title ?? ch.handle ?? "Telegram",
-        messageUrl: ch.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
+        messageUrl: ch.handle && post?.externalId ? postUrl(ch.handle, post.externalId) : null,
         expiredAt: c.expiredAt,
         expiredReason: c.expiredReason,
       }),
@@ -195,7 +195,8 @@ async function getBins(userId: string, channelIds: string[], days = 30): Promise
     groupNo: b.groupNo,
     lastSeenAt: b.lastSeenAt,
     channelTitle: ch ? (ch.title ?? ch.handle ?? "Telegram") : "Agregado a mano",
-    messageUrl: ch?.handle && post?.externalId ? `https://t.me/${ch.handle}/${post.externalId}` : null,
+    // Los recopilados en Odum no vienen de un mensaje guardado: llevan al tema donde la comunidad los junta.
+    messageUrl: ch?.handle && post?.externalId ? postUrl(ch.handle, post.externalId) : ch?.handle === ODUM.handle ? postUrl(ODUM.handle, ODUM.binsTopic) : null,
   }));
 }
 
@@ -247,7 +248,7 @@ async function readPromos(channelIds: string[]): Promise<PromoRow[]> {
           benefit: anonymize(x.benefit),
           postedAt: r.postedAt,
           channelTitle: r.title ?? r.handle ?? "Telegram",
-          messageUrl: r.handle ? `https://t.me/${r.handle}/${r.externalId}` : null,
+          messageUrl: r.handle ? postUrl(r.handle, r.externalId) : null,
         });
     }
   return [...out.values()].slice(0, 60);
