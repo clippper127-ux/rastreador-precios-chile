@@ -1,9 +1,10 @@
-import { chileToday, formatCLP, HUNT_KIND_LABEL, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
+import { chileToday, couponSite, formatCLP, HUNT_KIND_LABEL, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
 import { CalendarRange, CheckCircle2, CircleDashed, CreditCard, ExternalLink, History, Loader2, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, XCircle } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
+import { Button } from "@/components/ui/button";
 import { BinChecker } from "@/components/bin-checker";
 import { CouponHuntForm, HuntAutoRefresh } from "@/components/coupon-hunt-forms";
 import { CouponTabs } from "@/components/coupon-tabs";
@@ -102,6 +103,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const good = coupons.filter((c) => c.status === "vigente");
   const doubtful = coupons.filter((c) => c.status === "dudoso");
   const dead = coupons.filter((c) => c.status === "vencido");
+  const site = couponSite(hunt.store ?? "");
   const title = [hunt.store, hunt.extra].filter(Boolean).join(" · ") || "todas las tiendas";
 
   return (
@@ -133,6 +135,17 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
             La parte de Telegram la hace el radar (tu PC si está prendido, si no GitHub cada ~5 min). Esta página se actualiza sola.
           </p>
         )}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+          <Button asChild variant="outline" size="sm">
+            <a href={site.url} target="_blank" rel="noopener noreferrer">
+              {site.exact ? `Cupones de ${hunt.store} en ${site.name}` : `Ver cupones en ${site.name}`}
+              <ExternalLink aria-hidden />
+            </a>
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {site.exact || !hunt.store ? "Se abre en otra pestaña." : `No tiene una página para ${hunt.store}: abre su portada, con todas las tiendas.`}
+          </p>
+        </div>
       </div>
 
       {!coupons.length && !promos.length && !numbers.length ? (

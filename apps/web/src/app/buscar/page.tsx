@@ -1,7 +1,7 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
-import { Barcode, SearchX } from "lucide-react";
+import { Barcode, ExternalLink, SearchX } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -9,6 +9,7 @@ import { Suspense } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
+import { Button } from "@/components/ui/button";
 import { StoreDays } from "@/components/store-days";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
@@ -100,6 +101,18 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         <h2 id="otras" className="font-medium">Seguir buscando en la tienda</h2>
         <p className="mt-1 mb-3 text-sm text-muted-foreground">Abre la búsqueda ya hecha en cada tienda.</p>
         <StoreSearchLinks key={q.raw} links={links} query={q.raw} />
+        <h3 className="mt-5 text-sm font-medium">Comparar en otros sitios</h3>
+        <p className="mt-0.5 mb-2 text-sm text-muted-foreground">Abren tu búsqueda en otra pestaña; sus precios no se suman a esta página.</p>
+        <div className="flex flex-wrap gap-2">
+          {productSites(q.raw).map((s) => (
+            <Button key={s.name} asChild variant="outline" size="sm">
+              <a href={s.url} target="_blank" rel="noopener noreferrer">
+                {s.name}
+                <ExternalLink aria-hidden />
+              </a>
+            </Button>
+          ))}
+        </div>
       </section>
     </div>
   );

@@ -18,6 +18,7 @@ export * from "./twins";
 export * from "./llm";
 export * from "./coupon-hunt";
 export * from "./shop-search";
+export * from "./offer-sites";
 export * from "./basket";
 export * from "./pharmacy";
 export * from "./site-search";
