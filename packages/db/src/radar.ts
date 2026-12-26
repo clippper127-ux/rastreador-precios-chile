@@ -39,6 +39,7 @@ import {
   ODUM,
   parseChannelPage,
   forumBins,
+  forumDeals,
   parseForumFeed,
   parseForumReplies,
   parseForumTopic,
@@ -134,6 +135,14 @@ export async function fetchOdumReplies(topicUrl: string, last: number, opts: { p
   return replies;
 }
 
+/** Ofertas y cupones nuevos publicados en las respuestas de un tema largo. */
+export async function fetchOdumThread(thread: OdumThread, last: number, opts: { page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number }> {
+  const replies = (await fetchOdumReplies(thread.url, last, opts)).filter((r) => r.id > last);
+  return { posts: forumDeals(replies, thread.kind), lastId: Math.max(last, ...replies.map((r) => r.id)) };
+}
+type OdumThread = (typeof ODUM.threads)[number];
+const ODUM_IDS = [ODUM.id, ...ODUM.threads.map((t) => t.id)];
+
 const ODUM_BINS = "odum_bins";
 
 /** Si alguien respondió en el tema de los 6 dígitos desde la última vez, guarda los números nuevos. */
@@ -190,9 +199,14 @@ async function subscribeOdum(db: Database, userId: string): Promise<{ ok: true; 
       .onConflictDoNothing();
     await storePosts(db, ODUM.id, first.posts);
   }
+  // Los temas largos parten de cero: la primera pasada del Radar trae lo de la última página.
+  await db
+    .insert(schema.dealChannels)
+    .values(ODUM.threads.map((t) => ({ id: t.id, kind: "channel" as const, handle: t.handle, title: t.title })))
+    .onConflictDoNothing();
   await db
     .insert(schema.dealSubscriptions)
-    .values({ userId, channelId: ODUM.id })
+    .values(ODUM_IDS.map((channelId) => ({ userId, channelId })))
     .onConflictDoUpdate({ target: [schema.dealSubscriptions.userId, schema.dealSubscriptions.channelId], set: { enabled: true } });
   return { ok: true, title: ODUM.title };
 }
@@ -344,7 +358,7 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
         eq(schema.dealChannels.kind, "channel"),
         or(
           sql`${schema.dealChannels.id} like 'c:%'`,
-          and(eq(schema.dealChannels.id, ODUM.id), or(isNull(schema.dealChannels.lastCheckedAt), lt(schema.dealChannels.lastCheckedAt, new Date(Date.now() - ODUM_EVERY_MS)))),
+          and(inArray(schema.dealChannels.id, ODUM_IDS), or(isNull(schema.dealChannels.lastCheckedAt), lt(schema.dealChannels.lastCheckedAt, new Date(Date.now() - ODUM_EVERY_MS)))),
         ),
         eq(schema.dealSubscriptions.enabled, true),
         eq(schema.profiles.pauseRadar, false),
@@ -356,17 +370,25 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
   for (const [i, { channel }] of channels.entries()) {
     if (i > 0) await new Promise((r) => setTimeout(r, 1500));
     try {
-      const page: { title?: string; posts: RawPost[]; bins?: ForumTopic } = channel.id === ODUM.id ? await fetchOdum(channel.lastPostId) : await fetchChannelPage(channel.handle!);
-      const fresh = page.posts.filter((p) => p.id > channel.lastPostId);
+      const thread = ODUM.threads.find((t) => t.id === channel.id);
+      const page: { title?: string; posts: RawPost[]; bins?: ForumTopic; lastId?: number } = thread
+        ? await fetchOdumThread(thread, channel.lastPostId)
+        : channel.id === ODUM.id
+          ? await fetchOdum(channel.lastPostId)
+          : await fetchChannelPage(channel.handle!);
+      // La última página de un tema puede tener meses: de la primera lectura solo sirven las ofertas recientes.
+      const since = thread && !channel.lastPostId ? Date.now() - 14 * 86_400_000 : 0;
+      const fresh = page.posts.filter((p) => p.id > channel.lastPostId && p.postedAt.getTime() > since);
       const ids = await storePosts(db, channel.id, fresh);
       newPosts += ids.length;
-      await matchPosts(db, ids);
+      // Primera lectura de un tema: son mensajes anteriores, se guardan sin avisar.
+      if (!thread || channel.lastPostId > 0) await matchPosts(db, ids);
       // Si falla, no se anota como leído y se reintenta en la próxima vuelta; las ofertas ya quedaron guardadas.
       if (page.bins) await readOdumBins(db, page.bins).catch((err: Error) => console.warn("Dígitos de Odum:", err.message.slice(0, 160)));
       await db
         .update(schema.dealChannels)
         .set({
-          lastPostId: Math.max(channel.lastPostId, ...page.posts.map((p) => p.id)),
+          lastPostId: Math.max(channel.lastPostId, page.lastId ?? 0, ...page.posts.map((p) => p.id)),
           lastCheckedAt: new Date(),
           lastError: null,
           ...(page.title && { title: page.title }),
@@ -1175,8 +1197,10 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
   }
   const coupons = extractCoupons(text).filter((c) => !dead.includes(c.code));
   if (!coupons.length) return 0;
-  const store = detectStore(text, links) ?? null;
+  const main = detectStore(text, links) ?? null;
   for (const c of coupons) {
+    // Listas de varias apps (Odum): "Rappi: Banco de Chile" dice de cuál es cada código.
+    const store = c.benefit?.match(/^(PedidosYa|Rappi|Uber Eats): /)?.[1] ?? main;
     if (store) {
       // El mismo código visto antes sin tienda: ahora sabemos de cuál es (se combinan).
       await db.delete(schema.dealCoupons).where(and(eq(schema.dealCoupons.code, c.code), eq(schema.dealCoupons.storeKey, "")));

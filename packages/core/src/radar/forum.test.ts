@@ -1,9 +1,49 @@
 import { describe, expect, it } from "vitest";
 import { analyzeDealText, dealCard, extractCoupons } from "./index";
-import { forumBins, isOdum, parseForumFeed, parseForumReplies, parseForumTopic, postUrl, type ForumReply } from "./forum";
+import { detectStore } from "./coupons";
+import { forumBins, forumDeals, isOdum, isOdumHandle, parseForumFeed, parseForumReplies, parseForumTopic, postUrl, type ForumReply } from "./forum";
+
+describe("temas largos: ofertas en las respuestas", () => {
+  const say = (text: string, quote = "", links: string[] = []): ForumReply => ({ id: 1, at: new Date(), text, quote, links });
+  const codes = (text: string, quote = "") => forumDeals([say(text, quote)], "delivery").flatMap((p) => extractCoupons(p.text).map((c) => `${detectStore(p.text) ?? "-"} ${c.code} ${c.benefit ?? ""}`.trim()));
+
+  it("delivery: junta cada código con lo que da y con su app", () => {
+    expect(codes("Hoy 30% en PedidosYa con tarjeta Cencosud :\nCENCOABR1026")).toEqual(["PedidosYa CENCOABR1026 Hoy 30% en PedidosYa con tarjeta Cencosud"]);
+    expect(codes("BEPEYA0826\n3 cupones de 30% con tope de 5mil")).toEqual(["PedidosYa BEPEYA0826 3 cupones de 30% con tope de 5mil"]);
+    expect(codes("pedidosya\nscotiasep26\n30% 4k tope, toda la app\nripleysep26\n30% 4k tope, solo restaurantes")).toEqual(["PedidosYa SCOTIASEP26 30% 4k tope, toda la app", "PedidosYa RIPLEYSEP26 30% 4k tope, solo restaurantes"]);
+    expect(codes("uber eats\njumbo\n30 mil de descuento en compras sobre 45 mil\nsuperbestado")).toEqual(["Uber Eats SUPERBESTADO 30 mil de descuento en compras sobre 45 mil"]);
+    // Una lista vale aunque responda a alguien y aclare con qué tarjeta no sirve.
+    expect(codes("PedidosYA:\n- Scotiabank: SCOTIAOCT26\n- Banco Estado (no sirve cuenta Rut): BEPEYA1026\nRappi:\n- Bice: USAGOBICE10", "Nada para hoy?")).toEqual([
+      // La app de cada código va al inicio de lo que da (saveCoupons la usa como tienda).
+      "PedidosYa SCOTIAOCT26 PedidosYa: Scotiabank",
+      "PedidosYa BEPEYA1026 PedidosYa: Banco Estado (no sirve cuenta Rut)",
+      "PedidosYa USAGOBICE10 Rappi: Bice",
+    ]);
+  });
+
+  it("delivery: deja fuera preguntas, reclamos y conversación", () => {
+    for (const t of ["algún cupon para uber eats?", "Intenté usarlo, CENCOMAY2826 pero me dice que es con 30%", "Gracias, pero no me dejó aplicarlo...", "Nada para hoy?", "Yo hice el pedido tipo 2 pm y no me han cargado los créditos"]) expect(forumDeals([say(t)], "delivery"), t).toEqual([]);
+    expect(forumDeals([say("En Rappi hay 50% de devolución en Unimarc")], "delivery")[0]!.text).toBe("🎯 Rappi\nEn Rappi hay 50% de devolución en Unimarc");
+  });
+
+  it("chat: solo mensajes con precio o descuento, que no sean preguntas ni respuestas a otro", () => {
+    const keep = (text: string, quote = "", links: string[] = []) => forumDeals([say(text, quote, links)], "chat").length === 1;
+    expect(keep("queso laminado a 3.990 los 500 gr", "", ["https://www.tottus.cl/x"])).toBe(true);
+    expect(keep("comprando con RutPay dan un cupón de $3k")).toBe(true);
+    expect(keep("Mercado Libre\nSeran originales?", "", ["https://meli.la/1"])).toBe(false);
+    expect(keep("La encontré más barata a $9.990", "busco cocinilla", ["https://www.sodimac.cl/x"])).toBe(false);
+    expect(keep("uno acá pagando 6 lukas de cuenta gracias al ecoflow")).toBe(false);
+    expect(keep("Este es el thread, 20% oferta\nRespuestas: 48 Foro: OFERTAS")).toBe(false);
+  });
+
+  it("el link lleva a la respuesta", () => {
+    expect(postUrl("odum.cl/29607", 901380)).toBe("https://odum.cl/goto/post?id=901380");
+    expect([isOdumHandle("odum.cl"), isOdumHandle("odum.cl/29607"), isOdumHandle("odumcl"), isOdumHandle(null)]).toEqual([true, true, false, false]);
+  });
+});
 
 describe("tema de los 6 primeros dígitos", () => {
-  const say = (text: string, quote = "", id = 1): ForumReply => ({ id, at: new Date("2026-12-26T12:00:00Z"), text, quote });
+  const say = (text: string, quote = "", id = 1): ForumReply => ({ id, at: new Date("2026-12-26T12:00:00Z"), text, quote, links: [] });
   const read = (...r: ForumReply[]) => forumBins(r).map((b) => [b.bin, b.bank, b.type, b.tier].filter(Boolean).join(" "));
 
   it("lee las respuestas sin el nombre de quien escribe ni la firma", () => {

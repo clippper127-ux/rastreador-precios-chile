@@ -1,11 +1,12 @@
 import { foldText } from "../search";
 import { binVerdict, CARD_TIERS, cardCategory, detectBank, type CardTier, type CardType } from "./bins";
+import { extractCoupons } from "./coupons";
 import { htmlToText, type RawPost } from "./index";
 
 /*
  * Odum (odum.cl): foro chileno de ofertas. Publica un canal RSS por sección, solo con título y link; el cupón, la
  * tienda y el precio están en el primer mensaje del tema, que se lee sin cuenta. Aquí solo se interpreta el HTML.
- * No se guarda quién publicó ni las respuestas.
+ * No se guarda quién publicó. De las respuestas solo se toman los dígitos de tarjetas y, en dos temas largos, las ofertas.
  */
 
 export const ODUM = {
@@ -18,13 +19,23 @@ export const ODUM = {
   ],
   /** Tema donde la comunidad junta los 6 primeros dígitos de cada banco. */
   binsTopic: 40599,
+  /** Temas de años con miles de respuestas: ahí se publican ofertas que no llegan a tener tema propio. Cada uno es una fuente aparte. */
+  threads: [
+    { id: "f:odum-delivery", handle: "odum.cl/29607", title: "Odum · Delivery", kind: "delivery", url: "https://odum.cl/tema/pedidosya-rappi-uber-eats.29607/" },
+    { id: "f:odum-chat", handle: "odum.cl/28872", title: "Odum · Chat de ofertas", kind: "chat", url: "https://odum.cl/tema/el-chat-de-odum-ofertas-que-no-dan-para-tema-pedir-algo-y-mas.28872/" },
+  ],
 } as const;
+
+/** ¿La fuente es el foro (o uno de sus temas), y no un canal de Telegram? */
+export const isOdumHandle = (handle: string | null | undefined) => handle === ODUM.handle || !!handle?.startsWith(`${ODUM.handle}/`);
 
 /** ¿Escribió "odum", "odum.cl" o un link del foro? */
 export const isOdum = (input: string) => /^(?:(?:https?:\/\/)?(?:www\.)?odum\.cl(?:\/.*)?|odum)$/i.test(input.trim());
 
 /** Link al mensaje original de un canal público de Telegram o de un tema de Odum. */
 export function postUrl(handle: string, externalId: number): string {
+  // En los temas largos el número es el de la respuesta.
+  if (isOdumHandle(handle) && handle !== ODUM.handle) return `https://odum.cl/goto/post?id=${externalId}`;
   return handle === ODUM.handle ? `https://odum.cl/tema/${externalId}/` : `https://t.me/${handle}/${externalId}`;
 }
 
@@ -49,6 +60,15 @@ export function parseForumFeed(xml: string): ForumTopic[] {
   return out;
 }
 
+const outsideLinks = (html: string) =>
+  [
+    ...new Set(
+      [...html.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"/g)]
+        .map((m) => m[1]!.replace(/&amp;/g, "&"))
+        .filter((u) => !/^https?:\/\/([a-z0-9-]+\.)*odum(eros)?\.cl(\/|$)/i.test(u)),
+    ),
+  ].slice(0, 10);
+
 /** Primer mensaje del tema, con el mismo formato que un mensaje de Telegram. `null` si la página no trae el mensaje. */
 export function parseForumTopic(html: string, topic: ForumTopic): RawPost | null {
   const start = html.indexOf('<div class="bbWrapper">');
@@ -61,9 +81,7 @@ export function parseForumTopic(html: string, topic: ForumTopic): RawPost | null
     .replace(/<div class="odumCoupon"[^>]*data-code="([^"]+)"[\s\S]*?<\/div>/gi, "Cupón: $1<br />");
   const time = html.match(/<time[^>]+datetime="([^"]+)"[^>]*itemprop="datePublished"/)?.[1];
   const postedAt = time ? new Date(time) : new Date();
-  const links = [...body.matchAll(/<a[^>]+href="(https?:\/\/[^"]+)"/g)]
-    .map((m) => m[1]!.replace(/&amp;/g, "&"))
-    .filter((u) => !/^https?:\/\/([a-z0-9-]+\.)*odum(eros)?\.cl(\/|$)/i.test(u));
+  const links = outsideLinks(body);
   // Solo fotos subidas al tema: las otras son adornos del foro ("cupones principales", emojis).
   const photo = body.match(/<img[^>]+src="(https:\/\/odum\.cl\/attachments\/[^"]+)"/)?.[1];
   // Etiqueta del título: a veces es la tienda ("MERCADO LIBRE").
@@ -80,7 +98,7 @@ export function parseForumTopic(html: string, topic: ForumTopic): RawPost | null
     id: topic.id,
     postedAt: Number.isNaN(postedAt.getTime()) ? new Date() : postedAt,
     text: [topic.title, store, text].filter(Boolean).join("\n").slice(0, 4000),
-    links: [...new Set(links)].slice(0, 10),
+    links,
     ...(photo && { photo }),
   };
 }
@@ -93,6 +111,8 @@ export interface ForumReply {
   text: string;
   /** Lo que citó al responder: suele ser la pregunta ("¿alguien tiene los de Cencosud Black?"). */
   quote: string;
+  /** Links a tiendas (sin los del propio foro). */
+  links: string[];
 }
 
 /** Respuestas de una página del tema, sin quién las escribió, y el número de página. */
@@ -107,11 +127,15 @@ export function parseForumReplies(html: string): { page: number; replies: ForumR
     const at = new Date(chunk.match(/<time[^>]+datetime="([^"]+)"[^>]*itemprop="datePublished"/)?.[1] ?? "");
     if (start < 0 || end < 0 || Number.isNaN(at.getTime())) continue;
     const body = chunk.slice(start, chunk.lastIndexOf("<", end)).replace(/<script[\s\S]*?<\/script>/gi, "");
-    const plain = (h: string) => htmlToText(h.replace(/\s*\n\s*/g, " ")).replace(/[ \t\u00a0]+/g, " ").trim();
+    const plain = (h: string) => htmlToText(h.replace(/\s*\n\s*/g, " ")).replace(/[\u200b\u200c\ufeff]/g, "").replace(/[ \t\u00a0]+/g, " ").replace(/ ?\n ?/g, "\n").trim();
     const quotes = [...body.matchAll(/<blockquote[\s\S]*?<\/blockquote>/gi)].map((m) =>
       plain(m[0].replace(/<div class="bbCodeBlock-title">[\s\S]*?<\/div>/gi, "").replace(/<div class="bbCodeBlock-expandLink[\s\S]*?<\/div>/gi, "")),
     );
-    replies.push({ id: Number(parts[i]), at, text: plain(body.replace(/<blockquote[\s\S]*?<\/blockquote>/gi, "\n")), quote: quotes.join("\n") });
+    const own = body
+      .replace(/<blockquote[\s\S]*?<\/blockquote>/gi, "\n")
+      .replace(/<a[^>]+class="username"[^>]*>[\s\S]*?<\/a>/gi, "")
+      .replace(/<div class="odumCoupon"[^>]*data-code="([^"]+)"[\s\S]*?<\/div>/gi, "Cupón: $1<br />");
+    replies.push({ id: Number(parts[i]), at, text: plain(own), quote: quotes.join("\n"), links: outsideLinks(own) });
   }
   return { page, replies };
 }
@@ -187,4 +211,70 @@ export function forumBins(replies: ForumReply[], after = 0): ForumBin[] {
     }
   }
   return [...out.values()];
+}
+
+// ─── Temas largos: las ofertas están en las respuestas ──────────────────────
+
+/** "CENCOMAY1426", "scotiasep26", "EATSBESTADO": códigos como los escriben en el foro, casi siempre sin decir "cupón". */
+const isCode = (w: string) =>
+  (/^[A-Za-z]{4,}\d{1,6}[A-Za-z]{0,4}$/.test(w) && w.length >= 8 && w.length <= 20) || (/^[A-Z]{8,20}$/.test(w) && !/^(CUPONES|DESCUENTOS?|RESTAURANTES?|SUPERMERCADOS?|PEDIDOSYA|ACTUALIZACION|SCOTIABANK|BANCOESTADO|SANTANDER|CENCOSUD|MERCADOPAGO|MASTERCARD)$/.test(w));
+const BENEFIT = /\d\s?%|\$\s?\d|\b\d{1,3}(\.\d{3})+\b|\b\d+\s?(k|mil|lucas?|lukas?)\b|\bluca\b|gratis|2x1/i;
+const OFFER_WORD = /cup[oó]n|descuento|dcto|dscto|ofert|cashback|devoluci[oó]n|promo|rebaja|c[oó]digo|gratis|env[ií]o gratis/i;
+/** Preguntas, pedidos y reclamos: hablan de una oferta, pero no la entregan. */
+const NOT_OFFER =
+  /\?|\b(algui?en|alg[uú]n|alguna|busco|necesito)\b|\bno (me |nos )?(lo |la )?(deja|dej[oó]|pasa|pas[oó]|funciona|funcion[oó]|sirve|sirvi[oó])|agotad|intent[eé]|no me han|me cancel|se demora/i;
+
+/** Junta cada código suelto con lo que da, que suele venir en la línea de al lado: "Cupón: SCOTIASEP26 30% tope 4 mil". */
+function withCoupons(text: string): { text: string; count: number } {
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const words = (l: string) => l.split(/[\s:,;()"“”.!]+/);
+  let codes = lines.map((l) => (/https?:/.test(l) ? undefined : words(l).find(isCode)));
+  // "superbestado", solo en su línea y en minúsculas: se acepta si no hay otro código y el mensaje dice qué da.
+  if (!codes.some(Boolean) && BENEFIT.test(text)) codes = lines.map((l) => (/^[a-z]{8,20}$/.test(l) && !/mente$/.test(l) && !detectBank(l) && !STORE_WORD.test(l) ? l : undefined));
+  if (!codes.some(Boolean)) return { text, count: 0 };
+  const used = new Set<number>();
+  const tidy = (s: string) => s.replace(/^[\s:,\-–•*]+|[\s:,\-–]+$/g, "").replace(/\s+/g, " ").trim();
+  // "PedidosYa: … Rappi: …": cada código es de la app que encabeza su lista.
+  const several = deliveryApps(text).length > 1;
+  let section = "";
+  const out = lines.map((l, i) => {
+    const code = codes[i];
+    if (!code) {
+      if (l.length < 20 && deliveryApps(l).length === 1) section = deliveryApps(l)[0]!;
+      return l;
+    }
+    const rest = tidy(l.replace(code, " "));
+    const near = [i + 1, i - 1].find((j) => lines[j] && !codes[j] && !used.has(j) && BENEFIT.test(lines[j]!));
+    if (near !== undefined && !BENEFIT.test(rest)) used.add(near);
+    const benefit = BENEFIT.test(rest) || near === undefined ? rest : `${rest} ${tidy(lines[near]!)}`.trim();
+    return `Cupón: ${code.toUpperCase()} ${several && section ? `${section}: ` : ""}${benefit}`.trim();
+  });
+  return { text: out.filter((_, i) => !used.has(i)).join("\n"), count: codes.filter(Boolean).length };
+}
+const FAILED = /intent[eé]|\bno (me |nos )?(lo |la )?(deja|dej[oó]|pasa|pas[oó]|funciona|funcion[oó]|sirve|sirvi[oó])/i;
+/** Apps que nombra el mensaje ("BEPEYA0826" es de PedidosYa). */
+function deliveryApps(text: string): string[] {
+  return [/pedidos ?ya|peya/i.test(text) && "PedidosYa", /rappi(?! ?card)/i.test(text) && "Rappi", /\buber/i.test(text) && "Uber Eats"].filter(Boolean) as string[];
+}
+const STORE_WORD = /^(pedidosya|ubereats|restaurant\w*|supermercado)$/;
+
+/** Respuestas de un tema largo que entregan una oferta o un cupón, con el mismo formato que un mensaje de Telegram. */
+export function forumDeals(replies: ForumReply[], kind: "chat" | "delivery"): RawPost[] {
+  const out: RawPost[] = [];
+  for (const r of replies) {
+    // "Respuestas: 48 Foro: OFERTAS": es la ficha de otro tema, que ya se lee por su cuenta.
+    if (!r.text || r.text.length > 900 || /Respuestas: \d+ Foro:/.test(r.text)) continue;
+    const coupons = kind === "delivery" ? withCoupons(r.text) : { text: r.text, count: extractCoupons(r.text).length };
+    // Los links no cuentan como texto: "?ref=1" no es una pregunta ni "20%2F" un descuento.
+    const plain = r.text.replace(/https?:\/\/\S+/g, " ");
+    const offer = BENEFIT.test(plain) && (OFFER_WORD.test(plain) || r.links.length > 0);
+    const talk = NOT_OFFER.test(plain);
+    // Al contestarle a alguien rara vez se publica algo nuevo: ahí solo vale un código que diga qué da, o una lista de códigos.
+    if (coupons.count === 0 ? !offer || talk || !!r.quote : coupons.count === 1 && (!BENEFIT.test(plain) || FAILED.test(plain))) continue;
+    // La app va primero: "Unimarc en Rappi" y "Jumbo en Uber Eats" son cupones de la app, no del supermercado.
+    const named = kind === "delivery" ? deliveryApps(r.text) : [];
+    const app = (named.length || kind === "chat" ? named : deliveryApps(r.quote)).join(" y ");
+    out.push({ id: r.id, postedAt: r.at, text: app ? `🎯 ${app}\n${coupons.text}` : coupons.text, links: r.links });
+  }
+  return out;
 }

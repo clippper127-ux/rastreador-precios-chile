@@ -1,4 +1,4 @@
-import { formatCLP, ODUM, postUrl } from "@rastreador/core";
+import { formatCLP, isOdumHandle, postUrl } from "@rastreador/core";
 import { AlertTriangle, ExternalLink, MessagesSquare, PauseCircle, Radio, Tag, Trash2, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -158,7 +158,7 @@ export default async function RadarPage({ searchParams }: { searchParams: Promis
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 hover:text-foreground"
                       >
-                        {p.channelHandle === ODUM.handle ? "Ver en Odum" : "Ver en Telegram"} <ExternalLink aria-hidden className="size-3" />
+                        {isOdumHandle(p.channelHandle) ? "Ver en Odum" : "Ver en Telegram"} <ExternalLink aria-hidden className="size-3" />
                       </a>
                     )}
                   </span>

@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { buyLinks, fetchOdum, fetchOdumReplies } from "./radar";
+import { ODUM } from "@rastreador/core";
+import { buyLinks, fetchOdum, fetchOdumReplies, fetchOdumThread } from "./radar";
+
+it("fetchOdumThread: solo respuestas nuevas con oferta, y avanza aunque no haya ninguna", async () => {
+  const html = [[41, "Hoy 30% en Rappi<br />VIEJOENE26"], [42, "Hoy 30% en Rappi<br />CENCOENE27"], [43, "gracias!"]]
+    .map(([i, t]) => `<a data-content="post-${i}"><time datetime="2027-01-02T10:00:00-0300" itemprop="datePublished">x</time><div class="bbWrapper">${t}</div><i class="js-selectToQuoteEnd">`)
+    .join("");
+  const r = await fetchOdumThread(ODUM.threads[0], 41, { waitMs: 0, page: async () => html });
+  expect(r.lastId).toBe(43);
+  expect(r.posts.map((p) => [p.id, p.text])).toEqual([[42, "🎯 Rappi\nCupón: CENCOENE27 Hoy 30% en Rappi"]]);
+});
+
 
 describe("fetchOdumReplies (tema de los 6 dígitos)", () => {
   const html = (page: number, ids: number[]) =>
