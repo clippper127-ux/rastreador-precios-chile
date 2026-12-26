@@ -9,13 +9,16 @@ import {
   parseQuery,
   type ParsedQuery,
   type SearchResult,
+  type StoreDay,
+  storeDays,
 } from "@rastreador/core";
 import { schema } from "@rastreador/db";
-import { channelMentions, seenInChannels, type Mention, type Seen } from "@rastreador/db/seen";
+import { channelMentions, dayPosts, seenInChannels, type Mention, type Seen } from "@rastreador/db/seen";
 import { queryKey, searchServerStores as serverStores, searchSoloTodo as soloTodo, type StoreSearchOutcome } from "@rastreador/db/store-search";
 import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
 import { markAiKey, shoppingProvider } from "@rastreador/db/ai-keys";
 import { unstable_cache } from "next/cache";
+import { cache } from "react";
 import { db } from "./db";
 import { takeRateLimit } from "./track";
 
@@ -83,12 +86,32 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
 /** Lo que publicaron los canales y grupos de la persona sobre esta búsqueda (se guarda 15 min para no gastar tráfico). */
 const cachedMentions = unstable_cache((channels: string[], words: string[]) => channelMentions(db(), channels, words), ["menciones-canales-v1"], { revalidate: 900 });
 
-export async function mentionsFor(userId: string, q: ParsedQuery): Promise<Mention[]> {
+/** Canales y grupos activos de la persona (una sola consulta por página). */
+const channelsOf = cache(async (userId: string): Promise<string[]> => {
   const s = schema.dealSubscriptions;
   const subs = await db().select({ id: s.channelId }).from(s).where(and(eq(s.userId, userId), eq(s.enabled, true)));
-  const rows = await cachedMentions(subs.map((x) => x.id).sort(), mentionWords(q));
+  return subs.map((x) => x.id).sort();
+});
+
+export async function mentionsFor(userId: string, q: ParsedQuery): Promise<Mention[]> {
+  const rows = await cachedMentions(await channelsOf(userId), mentionWords(q));
   // La caché guarda texto: las fechas vuelven como string.
   return rows.map((m) => ({ ...m, postedAt: new Date(m.postedAt) }));
+}
+
+/** Los descuentos por día cambian poco: se guardan 3 h para no gastar tráfico de la base. */
+const cachedDayPosts = unstable_cache((channels: string[]) => dayPosts(db(), channels), ["descuentos-dia-v1"], { revalidate: 3 * 3_600 });
+
+/** Tiendas con descuento según el día, publicadas en los canales y grupos de la persona. Es un extra: si falla, no aparece. */
+export async function storeDaysFor(userId: string): Promise<StoreDay[]> {
+  try {
+    const posts = await cachedDayPosts(await channelsOf(userId));
+    // La caché guarda texto: las fechas vuelven como string.
+    return storeDays(posts.map((p) => ({ ...p, postedAt: new Date(p.postedAt) })));
+  } catch (err) {
+    console.warn("Descuentos por día:", (err as Error).message.slice(0, 160));
+    return [];
+  }
 }
 
 /** Historial de cada producto encontrado. Es un extra: si falla, la búsqueda sigue igual. */

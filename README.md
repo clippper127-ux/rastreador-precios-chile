@@ -84,7 +84,9 @@ Escribe lo que buscas en el inicio. La app:
 - muestra botones **Buscar en Falabella / Paris / Ripley / Lider / La Polar / Abcdin**: con la extensión,
   los resultados que ves en esas tiendas se suman solos a la comparación (la página se actualiza sola);
 - agrupa el mismo producto entre tiendas (por EAN o marca + modelo + título, sin IA) y ordena por precio;
-- con **Seguir** eliges qué tiendas vigilar: queda un solo producto con todas ellas.
+- con **Seguir** eliges qué tiendas vigilar: queda un solo producto con todas ellas;
+- muestra **qué tiendas tienen descuento y qué días**, leído sin IA de tus canales de Telegram
+  (`packages/core/src/radar/store-days.ts`; las campañas que no nombran la tienda están en `CAMPAIGNS`).
 
 Si abres la búsqueda de una tienda por tu cuenta, el panel de la extensión ofrece **Enviar resultados a Rastreador**.
 Prueba de la API: `pnpm --filter @rastreador/db exec tsx src/smoke-search.ts`.

@@ -2,7 +2,7 @@ import { priceCard, sameOffer, type OwnHistory } from "@rastreador/core";
 import { sql } from "drizzle-orm";
 import type { Database } from "./client";
 import { ownHistory } from "./prices";
-import { buyLinks } from "./radar";
+import { buyLinks, originalMessageUrl } from "./radar";
 
 /*
  * Historial de los canales para el buscador: qué precio tuvo cada resultado en los canales y grupos de la persona.
@@ -43,6 +43,29 @@ export async function channelMentions(db: Database, channels: string[], words: s
     const c = priceCard({ text: r.text, previewTitle: r.preview_title, links, storeLinks, postedAt });
     if (!c.title || !c.keys.length) return [];
     return [{ id: Number(r.id), title: c.title, price: r.gone ? null : (c.now ?? null), store: c.store ?? null, url: r.store_url ?? buyLinks(links, [])[0] ?? null, postedAt, keys: c.keys }];
+  });
+}
+
+export interface DayPost {
+  text: string;
+  links: string[];
+  postedAt: Date;
+  url?: string;
+}
+
+/** Mensajes cortos del último mes que nombran un día y un porcentaje (la base filtra: son unos 60 de 40.000). */
+export async function dayPosts(db: Database, channels: string[]): Promise<DayPost[]> {
+  if (!channels.length) return [];
+  const rows = (await db.execute(sql`
+    select left(p.text, 600) as text, array_to_string(p.links[1:3], ' ') as links, extract(epoch from p.posted_at)::float8 as at,
+      p.external_id as ext, c.handle, c.chat_id::text as chat
+    from deal_posts p join deal_channels c on c.id = p.channel_id
+    where p.channel_id in (${sql.join(channels.map((c) => sql`${c}`), sql`, `)}) and p.posted_at > now() - interval '28 days'
+      and length(p.text) <= 600 and p.text ~ '[0-9] ?%' and p.text ~* ${"\\m(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)\\M"}
+    order by p.posted_at desc limit 120`)) as unknown as { text: string; links: string; at: number; ext: number; handle: string | null; chat: string | null }[];
+  return rows.map((r) => {
+    const url = originalMessageUrl({ handle: r.handle, chatId: r.chat ? Number(r.chat) : null }, Number(r.ext));
+    return { text: r.text, links: r.links ? r.links.split(" ") : [], postedAt: new Date(r.at * 1000), ...(url && { url }) };
   });
 }
 

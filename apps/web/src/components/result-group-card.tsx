@@ -1,8 +1,8 @@
 "use client";
 
 import type { Seen } from "@rastreador/db/seen";
-import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon } from "@rastreador/core";
-import { CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
+import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText } from "@rastreador/core";
+import { CalendarDays, CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-export function ResultGroupCard({ group, storeNames, query, seen, coupons }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon> }) {
+export function ResultGroupCard({ group, storeNames, query, seen, coupons, days }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay> }) {
   const [selected, setSelected] = useState<Set<string>>(
     () =>
       new Set(
@@ -195,6 +195,14 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons }: { g
                     </span>
                   )}
                 </div>
+                {days?.[i.storeId] && !out && (
+                  <p className="mt-1 text-xs text-deal [overflow-wrap:anywhere]">
+                    <CalendarDays aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />
+                    {days[i.storeId]!.upTo ? "Hasta " : ""}
+                    {days[i.storeId]!.percent}% {days[i.storeId]!.who && `con ${days[i.storeId]!.who}`}
+                    <span className="text-muted-foreground"> · {dayText(days[i.storeId]!)}</span>
+                  </p>
+                )}
                 {coupons?.[i.storeId] && !out && (
                   <p className="mt-1 text-xs text-deal [overflow-wrap:anywhere]">
                     <Ticket aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />

@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, couponFor } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, couponFor, dayFits, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, SearchX } from "lucide-react";
@@ -9,10 +9,11 @@ import { Suspense } from "react";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
+import { StoreDays } from "@/components/store-days";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, seenFor } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, seenFor, storeDaysFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Resultados" };
@@ -46,6 +47,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
   mentions.catch(() => {}); // seenFor lo maneja.
   const coupons = user ? activeCoupons(db(), user.id).catch(() => []) : Promise.resolve([]);
+  const days = user ? storeDaysFor(user.id) : Promise.resolve([]);
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -62,7 +64,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
 
-  const common = { q, loose, live, mentions, coupons, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
+  const common = { q, loose, live, mentions, coupons, days, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
 
   return (
     <div className="flex flex-col gap-6">
@@ -107,6 +109,7 @@ async function Results({
   waiting = false,
   mentions,
   coupons: couponList,
+  days: dayList,
 }: {
   q: ReturnType<typeof parseQuery>;
   loose: boolean;
@@ -119,6 +122,7 @@ async function Results({
   waiting?: boolean;
   mentions: ReturnType<typeof mentionsFor>;
   coupons: Promise<StoreCoupon[]>;
+  days: Promise<StoreDay[]>;
 }) {
   const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
@@ -142,7 +146,13 @@ async function Results({
   const groups = mixStores(exact);
   const inStores = storeCounts(groups);
   const shown = groups.slice(0, 40);
-  const [history, coupons] = await Promise.all([seenFor(mentions, shown), couponList]);
+  const [history, coupons, days] = await Promise.all([seenFor(mentions, shown), couponList, dayList]);
+  // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
+  const titles = shown.map((g) => g.title);
+  const useful = (d: StoreDay) =>
+    dayFits(d, q.raw, titles) && (!!d.on || inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || q.raw.split(" ").some((w) => sameStore(w, d.store)));
+  const fits = days.filter(useful);
+  const dayPanel = !waiting && <StoreDays fits={fits} others={days.filter((d) => !fits.includes(d))} />;
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;
@@ -238,14 +248,26 @@ async function Results({
               .
             </p>
           )}
+          {fits.length > 0 && dayPanel}
           <div className="grid gap-4 lg:grid-cols-2">
             {shown.map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} />
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} />
             ))}
           </div>
         </>
       )}
+      {(!groups.length || !fits.length) && dayPanel}
     </section>
+  );
+}
+
+/** El mejor descuento por día de cada tienda del producto, si le sirve. */
+function daysOf(g: ResultGroup, names: Record<string, string>, days: StoreDay[]): Record<string, StoreDay> {
+  return Object.fromEntries(
+    g.items.flatMap((i) => {
+      const d = days.find((x) => sameStore(names[i.storeId] ?? i.storeId, x.store) && dayFits(x, g.title));
+      return d ? [[i.storeId, d]] : [];
+    }),
   );
 }
 
