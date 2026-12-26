@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, type ResultGroup, type SearchResult, type StoreCoupon, couponFor } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, couponFor } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, SearchX } from "lucide-react";
@@ -204,6 +204,15 @@ async function Results({
                 : "Prueba con menos palabras (marca + modelo funciona mejor) o abre la búsqueda en una tienda, más abajo."
             }
           />
+          {withoutOneWord(q, all).map((s) => (
+            <Link
+              key={s.query}
+              href={`/buscar?q=${encodeURIComponent(s.query)}`}
+              className="inline-flex min-h-11 items-center justify-center self-center rounded-full bg-foreground px-5 py-2 text-center text-sm font-medium text-background hover:opacity-90"
+            >
+              Buscar “{s.query}” ({s.count})
+            </Link>
+          ))}
           {hidden > 0 && (
             <Link
               href={`${base}&todo=1`}

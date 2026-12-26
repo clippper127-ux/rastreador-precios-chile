@@ -24,6 +24,9 @@ export function tokenize(s: string): string[] {
   const folded = foldText(s)
     // sinónimos de consolas: "PlayStation 5", "Play Station 5" → "ps5"
     .replace(/\bplay\s?station\s?(\d)\b/g, "ps$1")
+    // "L'Oréal", "L´Occitane", "L Oreal" → "loreal", "loccitane".
+    .replace(/(?<![a-z0-9])([ld])\s?['’‘´`]\s?(?=[a-z])/g, "$1")
+    .replace(/(?<![a-z0-9])l oreal\b/g, "loreal")
     .replace(/\bt-?\s?shirts?\b/g, "polera")
     // "Galaxy S24+" es el Plus.
     .replace(/(\d)\+(?=\s|$)/g, "$1 plus")
@@ -263,6 +266,24 @@ export function missingWords(query: ParsedQuery, results: Pick<SearchResult, "ti
     .filter((q) => !OPTIONAL.has(q) && !titles.some((w) => hasWord(query, q, w) >= 0))
     // Tal como la escribiste ("froens"), no en singular.
     .map((q) => written.find((w) => tokenize(w).includes(q)) ?? q);
+}
+
+/**
+ * Sin coincidencias exactas: qué búsqueda sí las tendría al quitar una sola palabra ("cera loreal art deco" → "cera
+ * loreal art"). Nunca quita el modelo ni una medida, y deja al menos dos palabras.
+ */
+export function withoutOneWord(query: ParsedQuery, results: SearchResult[]): { query: string; dropped: string; count: number }[] {
+  const written = query.raw.split(" ");
+  return written
+    .flatMap((dropped, i) => {
+      if (/\d/.test(dropped) || !tokenize(dropped).length) return [];
+      const rest = parseQuery(written.filter((_, k) => k !== i).join(" "));
+      if (rest.tokens.length < 2 || rest.tokens.length >= query.tokens.length) return [];
+      const count = groupResults(results, rest).length;
+      return count ? [{ query: rest.raw, dropped, count }] : [];
+    })
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 2);
 }
 
 export const isRefurbished = (title: string) => /reacondicionad|refurbished|open box|\busad[oa]\b|seminuev/i.test(title);

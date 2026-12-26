@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseSfccSearch } from "./adapters/sfcc";
-import { groupResults, isValidEan, matchesQuery, measureLabel, missingWords, mixStores, parseQuery, relevance, sameProduct, tokenize, variantChoices, variantOf } from "./search";
+import { groupResults, isValidEan, matchesQuery, measureLabel, missingWords, mixStores, parseQuery, relevance, sameProduct, tokenize, variantChoices, variantOf, withoutOneWord } from "./search";
 import type { SearchResult } from "./types";
 
 const r = (storeId: string, title: string, price: number, extra: Partial<SearchResult> = {}): SearchResult => ({
@@ -255,5 +255,15 @@ describe("búsqueda exacta: solo lo que escribiste (títulos reales, 2026-12-22)
     expect(missingWords(parseQuery("polera froens oversize"), [r("a", "Polera Oversize", 1)])).toEqual(["froens"]);
     const g = mixStores(groupResults([r("a", "iPhone 15 Reacondicionado", 1), r("a", "iPhone 15 Negro", 9)], parseQuery("iphone 15")));
     expect(g.map((x) => x.title)).toEqual(["iPhone 15 Negro", "iPhone 15 Reacondicionado"]);
+  });
+  it.each(["L'Oréal", "L’Oreal", "L´oreal", "L Oréal", "LOREAL"])("«%s» es loreal", (brand) => {
+    expect(tokenize(`${brand} Tecni Art`)).toEqual(["loreal", "tecni", "art"]);
+    expect(ok("loreal tecni art cera", `Kit ${brand} Tecni.Art Ceras Web 150 ml`)).toBe(true);
+  });
+  it("sin coincidencias, propone la búsqueda sin la palabra que sobra", () => {
+    const all = [r("a", "L'Oréal Tecni Art Cera Web", 19990), r("b", "Cera Deco Metalizada", 4190)];
+    expect(withoutOneWord(parseQuery("cera loreal art deco"), all)).toEqual([{ query: "cera loreal art", dropped: "deco", count: 1 }]);
+    // El modelo no se quita: sería otro producto.
+    expect(withoutOneWord(parseQuery("iphone apple 15"), [r("a", "Apple iPhone 14", 1)])).toEqual([]);
   });
 });
