@@ -134,11 +134,14 @@ export function findBins(text: string, before: string[] = []): FoundBin[] {
   return found.map((bin) => complete({ bin }, text, asked));
 }
 
+/** "¿Alguien comparte sus 6 números de BCI para descuento?" pide, no dice qué descuento es: solo vale si trae la cifra. */
+const HAS_AMOUNT = /\d{1,2}\s?%|\$\s?\d|\d+\s?cuotas|cuotas? sin inter/i;
+
 function complete(b: FoundBin, text: string, asked: string | undefined): FoundBin {
   const mine = cardCategory(text);
   const theirs = asked ? cardCategory(asked) : {};
   const clean = text.replace(BIN_RE, "").replace(/\s+/g, " ").trim();
-  const benefit = b.benefit ?? (/\d{1,2}\s?%|\$\s?\d/.test(clean) ? clean.slice(0, 140) : asked ? benefitLine(asked.split(/\n+/), "") : undefined);
+  const benefit = b.benefit ?? (/\d{1,2}\s?%|\$\s?\d/.test(clean) ? clean.slice(0, 140) : asked && HAS_AMOUNT.test(asked) ? benefitLine(asked.split(/\n+/), "") : undefined);
   const out: FoundBin = {
     bin: b.bin,
     bank: b.bank ?? detectBank(text) ?? (asked ? detectBank(asked) : undefined),

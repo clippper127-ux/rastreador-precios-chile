@@ -492,12 +492,43 @@ export interface HuntPromoCandidate {
   validFrom?: string;
   validUntil?: string;
   source: HuntSource;
+  /** Solo los dígitos de una tarjeta que alguien compartió: nadie dijo que den descuento en la tienda buscada. */
+  loose?: boolean;
+  /** Tienda para la que los compartieron, cuando es otra. */
+  sharedFor?: string;
 }
 
 /** Lo que se guarda de una búsqueda: códigos y campañas. */
 export type HuntItem = HuntCandidate | HuntPromoCandidate;
 
 export const isPromo = (x: HuntItem): x is HuntPromoCandidate => (x as HuntPromoCandidate).type === "campana";
+
+/** Dígitos sueltos, no una campaña. Un beneficio sin %, monto ni cuotas ("¿alguien comparte sus 6 números?") tampoco lo es. */
+export const isLooseBin = (p: HuntPromoCandidate) => !!p.loose || (!!p.bins?.length && !/\d\s?%|\$\s?\d|\d+\s?cuotas|sin inter/i.test(p.benefit));
+
+export interface LooseBin {
+  bin: string;
+  date?: string;
+  url?: string;
+  sharedFor?: string;
+}
+
+/** Números de tarjeta sueltos, por banco (los bancos con más primero, los sin banco al final). */
+export function looseBins(items: HuntItem[]): { bank?: string; bins: LooseBin[] }[] {
+  const all = items.filter(isPromo);
+  const seen = new Set(all.filter((p) => !isLooseBin(p)).flatMap((p) => p.bins ?? []));
+  const byBank = new Map<string, LooseBin[]>();
+  for (const p of all.filter(isLooseBin))
+    for (const bin of p.bins ?? []) {
+      if (seen.has(bin)) continue;
+      seen.add(bin);
+      const bank = p.bank === NO_BANK ? "" : p.bank;
+      byBank.set(bank, [...(byBank.get(bank) ?? []), { bin, date: p.source.date, url: p.source.url, sharedFor: p.sharedFor }]);
+    }
+  return [...byBank].sort(([a, x], [b, y]) => Number(!a) - Number(!b) || y.length - x.length || a.localeCompare(b)).map(([bank, bins]) => ({ ...(bank && { bank }), bins }));
+}
+/** "Banco" de los BIN publicados sin decir de cuál son. */
+export const NO_BANK = "Tarjetas por BIN";
 
 export type PromoStatus = "vigente" | "proxima" | "vencida" | "dudosa";
 
@@ -628,7 +659,7 @@ const benefitKey = (b: string) =>
 /** Junta campañas repetidas (mismo banco, tienda y números del beneficio) y calcula su estado al día. */
 export function mergePromos(items: HuntItem[], today: string): HuntPromo[] {
   const groups = new Map<string, HuntPromoCandidate[]>();
-  for (const p of items.filter(isPromo)) {
+  for (const p of items.filter(isPromo).filter((x) => !isLooseBin(x))) {
     const key = `${foldText(p.bank)}|${storeKey(p.store)}|${benefitKey(p.benefit) || foldText(p.benefit).slice(0, 30)}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }

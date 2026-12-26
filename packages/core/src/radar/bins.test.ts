@@ -44,6 +44,10 @@ describe("findBins: BIN en una conversación de grupo", () => {
     expect(findBins("456789 ❤️", ["quien tiene los 6 primeros digitos de su tarjeta itau black credito 🙏"])[0]).toMatchObject({ bin: "456789", bank: "Itaú", type: "credito", tier: "black" });
     expect(findBins("523456 cmr")[0]).toMatchObject({ bin: "523456", bank: "Banco Falabella / CMR" });
   });
+  it("la pregunta da el banco, pero no se guarda como si fuera el descuento", () => {
+    expect(findBins("456789 ❤️", ["Alguien comparte sus 6 número s de bci para descuento :("])).toEqual([{ bin: "456789", bank: "BCI" }]);
+    expect(findBins("456789", ["alguien tiene los digitos bci del 30% para descuento?"])[0]!.benefit).toContain("30%");
+  });
   it("«solo con los dígitos funciona 456789»", () => {
     const r = findBins("No es un cupon, solo con los digitos funciona 456789🤗", ["gracias!!", "alguien tiene un cupon para varsovienne?"]);
     expect(r).toHaveLength(1);

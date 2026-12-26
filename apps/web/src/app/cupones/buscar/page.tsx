@@ -1,4 +1,4 @@
-import { chileToday, formatCLP, HUNT_KIND_LABEL, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
+import { chileToday, formatCLP, HUNT_KIND_LABEL, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
 import { CalendarRange, CheckCircle2, CircleDashed, CreditCard, ExternalLink, History, Loader2, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, XCircle } from "lucide-react";
 import type { Metadata } from "next";
@@ -91,6 +91,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const items = hunt.candidates as HuntItem[];
   const coupons = mergeHunt(items, chileToday());
   const promos = mergePromos(items, chileToday());
+  const numbers = looseBins(items);
   const livePromos = promos.filter((p) => p.status !== "vencida");
   const deadPromos = promos.filter((p) => p.status === "vencida");
   const log = (hunt.log as HuntLogLine[]) ?? [];
@@ -134,7 +135,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
         )}
       </div>
 
-      {!coupons.length && !promos.length ? (
+      {!coupons.length && !promos.length && !numbers.length ? (
         <p className="text-sm text-muted-foreground">
           {active ? "Buscando… los códigos y campañas van apareciendo aquí." : "No se encontraron códigos ni campañas. Prueba con otro nombre de tienda o sin la categoría."}
         </p>
@@ -166,6 +167,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
             </div>
           )}
           {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
+          {numbers.length > 0 && <LooseBins groups={numbers} store={hunt.store ?? ""} />}
           {dead.length + deadPromos.length > 0 && (
             <details className="rounded-xl border bg-muted/40 p-3">
               <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length + deadPromos.length})</summary>
@@ -181,6 +183,51 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
           )}
         </>
       )}
+    </section>
+  );
+}
+
+/** Una línea por banco, sin prometer que sirvan en la tienda buscada. */
+function LooseBins({ groups, store }: { groups: ReturnType<typeof looseBins>; store: string }) {
+  const total = groups.reduce((n, g) => n + g.bins.length, 0);
+  return (
+    <section aria-labelledby="numbers-title" className="flex flex-col gap-3">
+      <div>
+        <h3 id="numbers-title" className="font-medium">
+          Números de tarjetas para probar <span className="text-muted-foreground">({total})</span>
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          Los compartieron en tus grupos, pero nadie dijo que sirvan {store ? `en ${store}` : "en una tienda en particular"}. Pruébalos si al pagar te piden los 6 primeros dígitos.
+        </p>
+      </div>
+      <ul className="divide-y rounded-xl border bg-card shadow-soft">
+        {groups.map((g) => (
+          <li key={g.bank ?? ""} className="flex flex-col gap-1 px-4 py-2 sm:flex-row sm:items-start sm:gap-4">
+            <span className="shrink-0 text-sm font-medium sm:w-48 sm:py-2">{g.bank ?? "Banco sin identificar"}</span>
+            <ul className="flex min-w-0 flex-1 flex-col">
+              {g.bins.map((b) => (
+                <li key={b.bin} className="flex min-h-10 items-center gap-3 text-xs text-muted-foreground">
+                  <span className="shrink-0 font-mono text-sm font-semibold tracking-wider text-foreground">
+                    {b.bin.slice(0, 4)} {b.bin.slice(4)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    {[b.sharedFor && `compartido para ${b.sharedFor}`, b.date && fmtDay(b.date)].filter(Boolean).join(" · ")}
+                    {b.url && (
+                      <>
+                        {" "}
+                        <a href={b.url} target="_blank" rel="noopener noreferrer nofollow" aria-label={`Ver el mensaje de ${b.bin}`} className="underline underline-offset-4 hover:text-foreground">
+                          Ver mensaje
+                        </a>
+                      </>
+                    )}
+                  </span>
+                  <CopyCodeButton code={b.bin} compact />
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

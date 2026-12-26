@@ -187,6 +187,29 @@ describe("campañas con tarjetas y bancos", () => {
     expect(r[0]!.sources).toHaveLength(2);
   });
 
+  it("los dígitos sueltos no se muestran como campaña de la tienda buscada", async () => {
+    const { looseBins, mergePromos } = await import("./coupon-hunt");
+    const bin = (bins: string[], over: object = {}) => ({
+      type: "campana" as const,
+      bank: "BCI",
+      bins,
+      benefit: "Descuento bancario",
+      source: { kind: "telegram" as const, title: "grupo", date: "2026-12-18", works: null },
+      ...over,
+    });
+    const items = [
+      // Guardado antes del arreglo: decía "en palumbo" y usaba la pregunta como descuento.
+      bin(["456780"], { store: "palumbo", benefit: "Alguien comparte sus 6 número s de bci para descuento :(" }),
+      bin(["456781"], { loose: true, benefit: "40%", sharedFor: "Varsovienne" }),
+      bin(["456782"], { bank: "Tarjetas por BIN" }),
+      bin(["456783"], { store: "palumbo", benefit: "30% de descuento" }),
+      bin(["456783"]),
+    ];
+    expect(mergePromos(items, TODAY).map((p) => p.bins)).toEqual([["456783"]]);
+    expect(looseBins(items).map((g) => [g.bank, g.bins.map((b) => b.bin)])).toEqual([["BCI", ["456780", "456781"]], [undefined, ["456782"]]]);
+    expect(looseBins(items)[0]!.bins[1]!.sharedFor).toBe("Varsovienne");
+  });
+
   it("detecta campañas en mensajes del Radar sin IA", async () => {
     const { extractBankPromos } = await import("./coupon-hunt");
     expect(extractBankPromos("🔥 Paris: 25% dcto pagando con tarjeta CMR\nEnvío gratis")).toEqual([{ bank: "Banco Falabella / CMR", benefit: "🔥 Paris: 25% dcto pagando con tarjeta CMR" }]);

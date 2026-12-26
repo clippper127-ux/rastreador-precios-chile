@@ -14,13 +14,16 @@ import {
   extractJson,
   extractPrompt,
   foldText,
+  isLooseBin,
   isPromo,
+  looseBins,
   huntPrompt,
   huntQueries,
   huntTarget,
   llmProviders,
   mergeHunt,
   mergePromos,
+  NO_BANK,
   parseHuntAnswer,
   pagesText,
   parsePromoAnswer,
@@ -224,11 +227,13 @@ export async function searchRadar(db: Database, store: string, extra?: string, d
     .limit(100);
   for (const { b, ch, post } of bins) {
     const benefit = b.benefit ?? "Descuento bancario";
+    // El BIN es del banco. Solo es una campaña de esta tienda si lo compartieron para ella.
+    const here = store ? b.stores.find((s) => sameStore(s, store)) : b.stores[0];
     out.push({
       type: "campana",
-      bank: b.bank ?? "Tarjetas por BIN",
+      bank: b.bank ?? NO_BANK,
       bins: [b.bin],
-      store: store || b.stores[0],
+      ...(here ? { store: here } : { loose: true, sharedFor: b.stores[0] }),
       benefit,
       source: { kind: "telegram", title: (ch.title ?? ch.handle ?? "Telegram").slice(0, 60), url: linkOf(ch.handle, post?.externalId), date: dateOf(b.lastSeenAt), quote: benefit, works: null },
     });
@@ -258,7 +263,7 @@ function promosFrom(text: string, title: string, url: string | undefined, date: 
   // BIN publicados sin una línea de campaña reconocible: igual se guardan como campaña de ese banco.
   const loose = bins.filter((x) => !promos.some((p) => p.bins?.includes(x.bin)));
   const byBank = new Map<string, typeof loose>();
-  for (const x of loose) byBank.set(x.bank ?? "Tarjetas por BIN", [...(byBank.get(x.bank ?? "Tarjetas por BIN") ?? []), x]);
+  for (const x of loose) byBank.set(x.bank ?? NO_BANK, [...(byBank.get(x.bank ?? NO_BANK) ?? []), x]);
   for (const [bank, list] of byBank) {
     const benefit = list.find((x) => x.benefit)?.benefit ?? "Descuento bancario";
     promos.push({ type: "campana", bank, bins: list.map((x) => x.bin), store: where, benefit: anonymize(benefit), source: source(benefit) });
@@ -268,12 +273,18 @@ function promosFrom(text: string, title: string, url: string | undefined, date: 
 
 function radarSummary(items: HuntItem[]): string {
   const codes = new Set(items.filter((x): x is HuntCandidate => !isPromo(x)).map((c) => c.code)).size;
-  const promos = items.filter(isPromo).length;
-  if (!codes && !promos) return "nada en los últimos 30 días";
-  return `${[codes && `${codes} códigos`, promos && `${promos} campañas`].filter(Boolean).join(" y ")} en tus canales y grupos`;
+  const promos = items.filter(isPromo).filter((p) => !isLooseBin(p)).length;
+  const numbers = looseBins(items).reduce((n, b) => n + b.bins.length, 0);
+  if (!codes && !promos && !numbers) return "nada en los últimos 30 días";
+  return `${[codes && `${codes} códigos`, promos && `${promos} campañas`, numbers && `${numbers} números de tarjetas`].filter(Boolean).join(", ")} en tus canales y grupos`;
 }
 
 /** Si se buscó una tienda, descarta los cupones que dicen ser de otra. */
+function sameStore(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((s) => foldText(s).replace(/[^a-z0-9]/g, "")) as [string, string];
+  return !!x && !!y && (x.includes(y) || y.includes(x));
+}
+
 function keepStore<T extends HuntItem>(list: T[], store: string): T[] {
   const want = foldText(store).replace(/[^a-z0-9]/g, "");
   if (!want) return list;
