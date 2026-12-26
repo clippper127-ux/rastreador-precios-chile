@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, SearchX } from "lucide-react";
@@ -19,6 +19,12 @@ import { getUser } from "@/lib/supabase/server";
 export const metadata: Metadata = { title: "Resultados" };
 /** Pregunta a muchas tiendas a la vez; algunas tardan. */
 export const maxDuration = 60;
+
+/**
+ * Tiendas que la extensión busca sola al abrir los resultados: su robots.txt permite el buscador (revisado el 2026-12-26)
+ * y al servidor no le responden, o solo a veces (Sodimac). PC Factory lo prohíbe, el de Lider es ambiguo y Paris y Ripley no lo dejan leer: van con el botón.
+ */
+const AUTO_STORES = new Set(["belsport", "sodimac", "tottus", "mercadolibre"]);
 
 export default async function BuscarPage({ searchParams }: { searchParams: Promise<{ q?: string; ean?: string; todo?: string }> }) {
   const { q: raw = "", ean: fromEan, todo } = await searchParams;
@@ -60,6 +66,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       // #rq= le dice a la extensión qué buscaste (las tiendas a veces redirigen y pierden la consulta).
       url: `${s.searchUrlTemplate!.replace("{query}", encodeURIComponent(q.raw))}#rq=${encodeURIComponent(q.raw)}`,
       viaExtension: extIds.has(s.id),
+      auto: AUTO_STORES.has(s.id),
       captured: capturedIds.has(s.id),
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
@@ -92,7 +99,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       <section aria-labelledby="otras" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
         <h2 id="otras" className="font-medium">Seguir buscando en la tienda</h2>
         <p className="mt-1 mb-3 text-sm text-muted-foreground">Abre la búsqueda ya hecha en cada tienda.</p>
-        <StoreSearchLinks links={links} query={q.raw} />
+        <StoreSearchLinks key={q.raw} links={links} query={q.raw} />
       </section>
     </div>
   );
@@ -127,7 +134,7 @@ async function Results({
   const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
   const small = new Set(["vans", ...OPEN_SHOPS.map((s) => s.id)]);
-  const server = [...stores.filter((s) => !small.has(s.storeId)), solotodo, ...(google ? [google] : [])];
+  const server = [...stores.filter((s) => !small.has(s.storeId) && !isSiteStore(s.storeId)), solotodo, ...(google ? [google] : [])];
   // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
   // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
   const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results];

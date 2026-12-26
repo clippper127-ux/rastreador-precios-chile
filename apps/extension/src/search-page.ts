@@ -1,6 +1,7 @@
 import {
   classifyPriceCandidates,
   falabellaFromSearchItem,
+  isInternationalItem,
   normalizeListingUrl,
   pharmacyPrices,
   queryFromSearchUrl,
@@ -51,7 +52,7 @@ function falabellaResults(store: ExtensionStore): CapturedProduct[] {
   try {
     const nd = JSON.parse(document.getElementById("__NEXT_DATA__")?.textContent ?? "null");
     const results = nd?.props?.pageProps?.results;
-    return Array.isArray(results) ? results.filter((r) => r?.url && r?.displayName).map((r: Parameters<typeof falabellaFromSearchItem>[0]) => falabellaFromSearchItem(r, store)) : [];
+    return Array.isArray(results) ? results.filter((r) => r?.url && r?.displayName && !isInternationalItem(r)).map((r: Parameters<typeof falabellaFromSearchItem>[0]) => falabellaFromSearchItem(r, store)) : [];
   } catch {
     return [];
   }

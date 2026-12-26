@@ -20,6 +20,7 @@ export * from "./coupon-hunt";
 export * from "./shop-search";
 export * from "./basket";
 export * from "./pharmacy";
+export * from "./site-search";
 export * from "./pharmacy-catalog";
 export * from "./pharmacy-benefits";
 export * from "./pharmacy-finds";

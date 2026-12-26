@@ -61,4 +61,6 @@ export interface SearchResult extends PriceFields {
   similar?: number;
   /** Google Shopping: ficha para pedir los links directos de las tiendas (solo en el servidor). */
   googleToken?: string;
+  /** La tienda lo marca como compra internacional (llega desde otro país): el buscador no lo muestra. */
+  international?: boolean;
 }

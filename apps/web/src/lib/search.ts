@@ -1,7 +1,9 @@
 import "server-only";
 import {
+  GOOGLE_PREFIX,
   googleShopping,
   googleStores,
+  isForeignShop,
   type GoogleStoreOffer,
   LlmError,
   mentionWords,
@@ -77,7 +79,8 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
     const p = await shoppingProvider(db(), userId);
     if (!p) return undefined;
     // La ficha (googleToken) se queda en el servidor: es larga y el navegador no la necesita.
-    const results = (await cachedGoogle(userId, queryKey(q), q.raw)).map((r) => ({ ...r, googleToken: undefined }));
+    // Las búsquedas guardadas antes de este filtro aún pueden traer tiendas de otro país.
+    const results = (await cachedGoogle(userId, queryKey(q), q.raw)).filter((r) => !isForeignShop(r.storeId.slice(GOOGLE_PREFIX.length))).map((r) => ({ ...r, googleToken: undefined }));
     return { ...base, status: "ok", results };
   } catch (err) {
     console.warn("Google Shopping falló:", (err as Error).message);

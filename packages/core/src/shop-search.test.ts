@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { providerFromKey, type LlmProvider } from "./llm";
 import { parseListingUrl } from "./adapters";
 import { groupResults, matchesQuery, mixStores, parseQuery, storeCounts } from "./search";
-import { dropKnownFromGoogle, googleShopping, parseFalabellaSearch, parseGoogleShopping, parseGoogleStores, parseWooSearch, shoppingPrice } from "./shop-search";
+import { dropKnownFromGoogle, googleShopping, isForeignShop, parseFalabellaSearch, parseGoogleShopping, parseGoogleStores, parseWooSearch, shoppingPrice } from "./shop-search";
 
 const item = JSON.parse(readFileSync(new URL("./capture/__fixtures__/falabella-cmr-search-item.json", import.meta.url), "utf8")) as Record<string, unknown>;
 const page = (results: unknown) => `<html><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { results } } })}</script></html>`;
@@ -81,6 +81,20 @@ it("Google Shopping: junta la misma tienda y descarta importadoras extranjeras",
   const it = (source: string) => ({ title: "Audífonos Sony", source, price: "$59.990", product_link: "https://www.google.cl/x" });
   const got = parseGoogleShopping({ shopping_results: ["mercadolibre.cl", "Mercadolibre.cl", "ubuy.cl", "Desertcart.ae", "코스코", "Falabella.com", "Sony Chile"].map(it) });
   expect(got.map((r) => r.storeId.slice(7))).toEqual(["Mercado Libre", "Falabella", "Sony Chile"]);
+});
+
+it("nada internacional: tiendas de otro país fuera, chilenas con nombre parecido dentro", () => {
+  for (const s of ["EBay - item_title_google_cloud", "eBay", "Runnerinn", "Dressinn.com", "Care to Beauty", "SweetCare", "GoSupps Beauty", "AliExpress", "Amazon.com", "Farfetch", "Ubuy Chile"]) expect(isForeignShop(s), s).toBe(true);
+  for (const s of ["Falabella.com", "Mercado Libre", "PlusSport", "Winpy", "Sallybeauty", "Beauty.plus", "Kitchencenter", "Outlet Chile", "Paris.cl"]) expect(isForeignShop(s), s).toBe(false);
+});
+
+it("Falabella: marca la compra internacional; Sodimac usa el mismo lector", () => {
+  const far = { ...item, url: "https://www.falabella.com/falabella-cl/product/9/x", availability: { internationalShipping: "Compra internacional" } };
+  expect(parseFalabellaSearch(page([{ ...item, availability: { internationalShipping: "" } }, far])).map((r) => !!r.international)).toEqual([false, true]);
+  const s = parseFalabellaSearch(page([{ ...item, url: "https://www.sodimac.cl/sodimac-cl/articulo/117733586/taladro?exp=so_com" }]), "sodimac");
+  expect(s[0]!.storeId).toBe("sodimac");
+  expect(s[0]!.url).toMatch(/sodimac\.cl\/sodimac-cl\/articulo\/117733586\/taladro$/);
+  expect(parseListingUrl(s[0]!.url)).toMatchObject({ ok: true, storeId: "sodimac" });
 });
 
 it("la tienda propia de la marca cuenta como marca; una multitienda no", () => {

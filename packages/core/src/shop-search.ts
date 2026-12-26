@@ -1,7 +1,7 @@
 import { createShopifyAdapter } from "./adapters/shopify";
 import { siteStoreId } from "./adapters/generic";
 import { AdapterError, looksBlocked, type AdapterContext } from "./adapter";
-import { EXTENSION_STORES, falabellaFromSearchItem } from "./capture";
+import { EXTENSION_STORES, falabellaFromSearchItem, isInternationalItem } from "./capture";
 import { failure, type LlmProvider } from "./llm";
 import { toCLP } from "./price";
 import { sameProduct, tokenize, variantConflict } from "./search";
@@ -29,9 +29,9 @@ async function textOf(res: Response, id: string): Promise<string> {
   return body;
 }
 
-/** Resultados de la búsqueda de Falabella (JSON __NEXT_DATA__ de la página). Incluye vendedores del marketplace. */
-export function parseFalabellaSearch(html: string): SearchResult[] {
-  const store = EXTENSION_STORES.find((s) => s.id === "falabella")!;
+/** Resultados de la búsqueda de Falabella o Sodimac (JSON __NEXT_DATA__ de la página). Incluye vendedores del marketplace. */
+export function parseFalabellaSearch(html: string, storeId: "falabella" | "sodimac" = "falabella"): SearchResult[] {
+  const store = EXTENSION_STORES.find((s) => s.id === storeId)!;
   const raw = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
   if (!raw) return [];
   let results: unknown;
@@ -46,7 +46,7 @@ export function parseFalabellaSearch(html: string): SearchResult[] {
     if (!r?.url || !r.displayName || !URL.canParse(r.url)) continue;
     const c = falabellaFromSearchItem(r, store);
     if (c.priceNormal == null && c.priceOffer == null && c.priceCard == null) continue;
-    out.push({ ...c, url: normalizeListingUrl(c.url), storeId: "falabella" });
+    out.push({ ...c, url: normalizeListingUrl(c.url.split("?")[0]!), storeId, ...(isInternationalItem(r) && { international: true }) });
   }
   return out;
 }
@@ -57,6 +57,19 @@ export const falabellaSearch: SearchSource = {
   name: "Falabella",
   searchUrl: falabellaUrl,
   search: async (q, ctx) => parseFalabellaSearch(await textOf(await ctx.fetch(falabellaUrl(q)), "falabella")),
+};
+
+/**
+ * Sodimac usa la misma plataforma y deja buscar desde el servidor (robots.txt permite /search; probado el 2026-12-26).
+ * Solo sirve cuando la búsqueda lleva a una categoría ("taladro"). En las demás responde con `searchProps`, que trae
+ * códigos antiguos cuyo link no abre la ficha: esas no se leen a propósito y las busca la extensión.
+ */
+const sodimacUrl = (q: string) => `https://www.sodimac.cl/sodimac-cl/search?Ntt=${encodeURIComponent(q)}`;
+export const sodimacSearch: SearchSource = {
+  id: "sodimac",
+  name: "Sodimac",
+  searchUrl: sodimacUrl,
+  search: async (q, ctx) => parseFalabellaSearch(await textOf(await ctx.fetch(sodimacUrl(q)), "sodimac"), "sodimac"),
 };
 
 interface WooProduct {
@@ -230,9 +243,13 @@ export function shoppingPrice(s: string | undefined): number | undefined {
   return n != null && n >= 100 ? n : undefined;
 }
 
-/** Importadoras que publican casi todo a precio inflado, y tiendas de otro país: no son un precio de Chile. */
-function isForeignShop(source: string): boolean {
-  return /\b(ubuy|desertcart|fruugo|whizz|microless)\b/i.test(source) || /\.(?!cl\b)[a-z]{2}$/i.test(source.trim()) || !/[a-z0-9]/i.test(source);
+/** Tiendas que envían desde otro país (se comparan sin espacios ni signos: "EBay - vendedor", "Care to Beauty"). */
+const FOREIGN =
+  /^(ubuy|desertcart|fruugo|whizz|microless|ebay|aliexpress|alibaba|amazon|temu|shein|etsy|iherb|walmart|bestbuy|newegg|dhgate|banggood|joom|wish|gosupps|sweetcare|caretobeauty|yesstyle|stylevana|stylekorean|farfetch|asos|zalando|ssense|mytheresa|cettire|stockx|goatcom|lookfantastic|cultbeauty|strawberrynet|fragrancex|deporvillage|misterworker|tradeinn|buydirectsave)|^(runner|dress|tech|trekk|bike|swimm?|dive|smash|goal|motard|kid|wave|xtreme|snow|out|volley|hand)inn$/;
+
+/** Tiendas de otro país e importadoras a precio inflado: por decisión de la persona no se muestra nada internacional. */
+export function isForeignShop(source: string): boolean {
+  return FOREIGN.test(source.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/com$/, "")) || /\.(?!cl\b)[a-z]{2}$/i.test(source.trim()) || !/[a-z0-9]/i.test(source);
 }
 
 /** "mercadolibre.cl" y "Mercadolibre.cl" son la misma tienda. */

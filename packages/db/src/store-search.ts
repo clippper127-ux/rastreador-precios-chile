@@ -13,10 +13,15 @@ import {
   type RobotsRules,
   type SearchResult,
   type SearchSource,
+  type AdapterContext,
+  isSiteStore,
+  siteSearch,
+  sodimacSearch,
 } from "@rastreador/core";
 import type { Database } from "./client";
 import { takeRateLimit } from "./rate-limit";
 import * as schema from "./schema";
+import { safeFetch } from "./sites";
 
 /*
  * Búsqueda en servidor (funciona desde el celular, sin extensión): tiendas con búsqueda permitida por robots.txt
@@ -26,6 +31,8 @@ import * as schema from "./schema";
 
 const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 const CACHE_MS = 30 * 60_000;
+/** Tope de tiendas agregadas por búsqueda, para que siga siendo rápida. */
+const MAX_ADDED = 20;
 /** Pedido a una tienda: nuestro nombre, español y 10 s como máximo. */
 export const storeFetch = (u: string, init?: RequestInit) =>
   fetch(u, { ...init, headers: { "user-agent": UA, "accept-language": "es-CL,es;q=0.9", ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(10_000) });
@@ -36,12 +43,12 @@ export function queryKey(q: ParsedQuery): string {
   return [...q.tokens].sort().join(" ");
 }
 
-async function robotsFor(origin: string): Promise<RobotsRules> {
+async function robotsFor(origin: string, get: AdapterContext["fetch"]): Promise<RobotsRules> {
   const hit = robotsCache.get(origin);
   if (hit && Date.now() - hit.at < 6 * 3_600_000) return hit.rules;
   let rules: RobotsRules = { allow: [], disallow: [] };
   try {
-    const res = await fetch(`${origin}/robots.txt`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(6_000) });
+    const res = await get(`${origin}/robots.txt`);
     if (res.ok) rules = parseRobots(await res.text(), UA);
   } catch {
     /* sin robots: se asume permitido */
@@ -60,34 +67,44 @@ export interface StoreSearchOutcome {
 }
 
 export async function searchServerStores(d: Database, q: ParsedQuery): Promise<StoreSearchOutcome[]> {
-  const all = await d.select({ id: schema.stores.id, enabled: schema.stores.enabled, searchMode: schema.stores.searchMode }).from(schema.stores);
+  const s = schema.stores;
+  const all = await d.select({ id: s.id, name: s.name, domain: s.domain, enabled: s.enabled, searchMode: s.searchMode, template: s.searchUrlTemplate }).from(s);
   const enabled = new Set(all.filter((s) => s.enabled && s.searchMode === "server").map((s) => s.id));
   const searchable: SearchSource[] = [
     ...adapters.filter((a) => a.searchMode === "server" && a.search && enabled.has(a.id)).map(asSource),
     // Estas se buscan aunque su ficha no se pueda leer desde el servidor; se respetan si alguien las desactivó.
-    ...[falabellaSearch, ...OPEN_SHOPS].filter((s) => all.find((x) => x.id === s.id)?.enabled !== false),
+    ...[falabellaSearch, sodimacSearch, ...OPEN_SHOPS].filter((s) => all.find((x) => x.id === s.id)?.enabled !== false),
   ];
+  // Tiendas que alguien agregó pegando un link, si su buscador se puede leer (se comprobó al agregarlas).
+  const added = all
+    .filter((x) => enabled.has(x.id) && isSiteStore(x.id) && !searchable.some((s) => s.id === x.id))
+    .slice(0, MAX_ADDED)
+    .flatMap((x) => siteSearch(x) ?? []);
 
   // Shopify corta (429) a la cuarta búsqueda seguida entre todas sus tiendas: un solo turno por búsqueda, 3 por minuto.
   let shopify: Promise<boolean> | undefined;
   const poolTurn = () => (shopify ??= takeRateLimit(d, "search:pool:shopify", 3, 60));
 
-  return Promise.all(
-    searchable.map((a) => querySource(d, a, q, a.pool || a.id === "vans" ? poolTurn : () => takeRateLimit(d, `search:${a.id}`, 6, 60))),
-  );
+  const turnOf = (a: SearchSource) => (a.pool || a.id === "vans" ? poolTurn : () => takeRateLimit(d, `search:${a.id}`, 6, 60));
+
+  return Promise.all([
+    ...searchable.map((a) => querySource(d, a, q, turnOf(a))),
+    // El dominio lo escribió una persona: se visita con el lector que revisa que no apunte a una red interna.
+    ...added.map((a) => querySource(d, a, q, turnOf(a), safeFetch)),
+  ]);
 }
 
 /** Una consulta a una tienda: caché, turno, robots.txt y errores en un solo lugar. */
-async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: () => Promise<boolean>): Promise<StoreSearchOutcome> {
+async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: () => Promise<boolean>, get: AdapterContext["fetch"] = storeFetch): Promise<StoreSearchOutcome> {
   const base = { storeId: a.id, storeName: a.name };
   const key = `${a.id}|${queryKey(q)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return { ...base, status: "cached", results: hit.results };
   if (!(await turn())) return { ...base, status: "limited", results: [] };
   const url = new URL(a.searchUrl(q.raw));
-  if (!isAllowed(await robotsFor(url.origin), url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
+  if (!isAllowed(await robotsFor(url.origin, get),url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
   try {
-    const results = (await a.search(q.raw, { fetch: storeFetch })).filter((r) => r.title);
+    const results = (await a.search(q.raw, { fetch: get })).filter((r) => r.title && !r.international);
     cache.set(key, { at: Date.now(), results });
     return { ...base, status: "ok", results };
   } catch (err) {

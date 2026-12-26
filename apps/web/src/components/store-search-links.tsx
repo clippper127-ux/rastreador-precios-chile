@@ -11,6 +11,8 @@ export interface StoreLink {
   url: string;
   /** La extensión trae los resultados de esta tienda a la comparación. */
   viaExtension: boolean;
+  /** La extensión la busca sola al abrir los resultados. */
+  auto: boolean;
   captured: boolean;
 }
 
@@ -21,6 +23,7 @@ type Progress =
   | { type: "error"; message: string }
   | { type: "finished" };
 
+const AUTO_KEY = "rastreador:busqueda-automatica";
 const NO_REPLY =
   "La extensión no respondió. Recarga esta página (F5) y vuelve a intentar; si sigue igual, recarga la extensión en chrome://extensions y después esta página.";
 
@@ -39,6 +42,20 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const watchdog = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retail = links.filter((l) => l.viaExtension);
+  const autoNames = new Intl.ListFormat("es").format(retail.filter((l) => l.auto).map((l) => l.name));
+  // `null` hasta leer la preferencia guardada: así no parte una búsqueda que la persona ya había apagado.
+  const [autoPref, setAuto] = useState<boolean | null>(null);
+  const auto = autoPref === true;
+  useEffect(() => {
+    let on = true;
+    try {
+      on = localStorage.getItem(AUTO_KEY) !== "0";
+    } catch {
+      /* almacenamiento bloqueado */
+    }
+    // Se lee después de montar: el servidor no la conoce.
+    setAuto(on);
+  }, []);
 
   useEffect(() => () => {
     if (timer.current) clearInterval(timer.current);
@@ -89,7 +106,31 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
     }, 4000);
   }
 
-  function searchAll() {
+  // Al abrir los resultados, la extensión busca sola en las tiendas que lo permiten. Una vez por búsqueda en esta pestaña.
+  useEffect(() => {
+    if (!ext || !auto) return;
+    const key = `rastreador:auto:${query}`;
+    const todo = retail.filter((l) => l.auto && !l.captured);
+    if (!todo.length || sessionStorage.getItem(key)) return;
+    // Una espera corta: si cambias la búsqueda de inmediato, no se abren pestañas de más.
+    const t = setTimeout(() => {
+      sessionStorage.setItem(key, "1");
+      search(todo);
+    }, 1200);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `retail` cambia en cada actualización de la página
+  }, [ext, auto, query]);
+
+  function toggleAuto(on: boolean) {
+    setAuto(on);
+    try {
+      localStorage.setItem(AUTO_KEY, on ? "1" : "0");
+    } catch {
+      /* almacenamiento bloqueado: vale solo para esta página */
+    }
+  }
+
+  function search(stores: StoreLink[]) {
     setRunning(true);
     setProblem(null);
     if (watchdog.current) clearTimeout(watchdog.current);
@@ -98,9 +139,9 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
       setRunning(false);
       setProblem(NO_REPLY);
     }, 5000);
-    setStatus(Object.fromEntries(retail.map((l) => [l.id, { s: "pending" as Status }])));
+    setStatus(Object.fromEntries(stores.map((l) => [l.id, { s: "pending" as Status }])));
     window.postMessage(
-      { source: "rastreador-app", type: "searchAll", query, stores: retail.map((l) => ({ id: l.id, name: l.name, url: l.url })) },
+      { source: "rastreador-app", type: "searchAll", query, stores: stores.map((l) => ({ id: l.id, name: l.name, url: l.url })) },
       location.origin,
     );
   }
@@ -120,7 +161,7 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
       {ext && retail.length > 0 && (
         <div className="flex flex-col gap-2 rounded-xl bg-muted/60 p-3">
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="sm" onClick={searchAll} disabled={running}>
+            <Button size="sm" onClick={() => search(retail)} disabled={running}>
               {running ? <Loader2 aria-hidden className="animate-spin" /> : <Store aria-hidden />}
               {running ? "Buscando en el retail…" : `Buscar en todo el retail (${retail.length})`}
             </Button>
@@ -128,6 +169,12 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
               La extensión abre cada búsqueda en una pestaña de fondo, lee los resultados y la cierra (máx. 3 a la vez).
             </p>
           </div>
+          {autoNames && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+              <input type="checkbox" checked={auto} onChange={(e) => toggleAuto(e.target.checked)} className="size-4 shrink-0 accent-brand" />
+              Buscar automáticamente en {autoNames}
+            </label>
+          )}
           {problem && (
             <p role="alert" className="text-sm text-danger">
               {problem}
@@ -135,7 +182,7 @@ export function StoreSearchLinks({ links, query }: { links: StoreLink[]; query: 
           )}
           {ran && !problem && (
             <ul aria-live="polite" className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-              {retail.map((l) => {
+              {retail.filter((l) => status[l.id]).map((l) => {
                 const st = status[l.id]?.s ?? "pending";
                 return (
                   <li key={l.id} className="flex items-center gap-1.5">

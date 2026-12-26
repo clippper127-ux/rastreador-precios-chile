@@ -2,8 +2,12 @@ import {
   createSiteAdapter,
   isAllowed,
   normalizeListingUrl,
+  parseQuery,
   parseRobots,
+  platformOf,
   siteName,
+  siteSearch,
+  siteSearchTemplate,
   siteStoreId,
   type ProductSnapshot,
 } from "@rastreador/core";
@@ -76,7 +80,25 @@ export async function robotsAllow(url: URL): Promise<boolean> {
   }
 }
 
-export type SiteProbe = { ok: true; snapshot: ProductSnapshot; name: string; host: string } | { ok: false; error: string; kind?: "blocked" | "not_found" | "robots" };
+/**
+ * ¿Se puede buscar en esta tienda sin abrirla? Prueba una vez el buscador público de su plataforma con el nombre del
+ * producto recién leído: solo se acepta si robots.txt lo permite y devuelve productos. Entrega la dirección para guardarla.
+ */
+async function findSiteSearch(probe: Extract<SiteProbe, { ok: true }>): Promise<string | undefined> {
+  if (!probe.platform) return undefined;
+  const template = siteSearchTemplate(probe.platform, new URL(probe.snapshot.url).origin);
+  const source = siteSearch({ id: siteStoreId(probe.host), name: probe.name, domain: probe.host, template });
+  const query = parseQuery(probe.snapshot.title).tokens.slice(0, 2).join(" ");
+  if (!source || !query) return undefined;
+  try {
+    if (!(await robotsAllow(new URL(source.searchUrl(query))))) return undefined;
+    return (await source.search(query, { fetch: safeFetch })).length ? template : undefined;
+  } catch {
+    return undefined; // Sin buscador legible: la tienda se sigue igual y queda el link para buscar a mano.
+  }
+}
+
+export type SiteProbe = { ok: true; snapshot: ProductSnapshot; name: string; host: string; platform?: ReturnType<typeof platformOf> } | { ok: false; error: string; kind?: "blocked" | "not_found" | "robots" };
 
 /** Prueba un link de una tienda desconocida: ¿permite leerlo y publica nombre y precio? (1 o 2 requests). */
 export async function probeSite(rawUrl: string): Promise<SiteProbe> {
@@ -97,7 +119,7 @@ export async function probeSite(rawUrl: string): Promise<SiteProbe> {
     const snapshot = await adapter.getProduct(url.toString(), {
       fetch: async (u) => (u === url.toString() ? page : (await robotsAllow(new URL(u))) ? safeFetch(u) : new Response("", { status: 403 })),
     });
-    return { ok: true, snapshot, name: siteName(html, url.hostname), host };
+    return { ok: true, snapshot, name: siteName(html, url.hostname), host, platform: platformOf(html) };
   } catch (err) {
     const kind = (err as { kind?: string }).kind;
     return {
@@ -126,6 +148,7 @@ export async function addSiteAndTrack(
   const storeId = siteStoreId(probe.host);
   const existing = await db.query.stores.findFirst({ where: eq(schema.stores.id, storeId) });
   if (!existing) {
+    const search = await findSiteSearch(probe);
     await db
       .insert(schema.stores)
       .values({
@@ -133,8 +156,8 @@ export async function addSiteAndTrack(
         name: probe.name,
         domain: probe.host,
         sourceChain: ["server", "manual"],
-        searchMode: "link",
-        searchUrlTemplate: `https://${probe.host}/search?q={query}`,
+        searchMode: search ? "server" : "link",
+        searchUrlTemplate: search ?? `https://${probe.host}/search?q={query}`,
         minCheckIntervalMin: 360,
         maxRequestsPerMin: 4,
         enabled: true,

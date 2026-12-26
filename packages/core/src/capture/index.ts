@@ -256,6 +256,9 @@ export function falabellaFromNextData(nextData: unknown, url: string, store: Ext
   };
 }
 
+/** Falabella marca así lo que un vendedor envía desde otro país ("Compra internacional"). */
+export const isInternationalItem = (item: { availability?: { internationalShipping?: string } }) => !!item.availability?.internationalShipping?.trim();
+
 /** Item de resultados de búsqueda (plataforma Falabella: mismo formato de precios). */
 export function falabellaFromSearchItem(
   item: {
@@ -267,6 +270,7 @@ export function falabellaFromSearchItem(
     prices?: FalabellaPrice[];
     /** Fotos del producto en los resultados de búsqueda (Falabella, Sodimac, Tottus). */
     mediaUrls?: string[];
+    availability?: { internationalShipping?: string };
   },
   store: ExtensionStore = EXTENSION_STORES[0]!,
 ): CapturedProduct {

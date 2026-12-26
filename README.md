@@ -81,6 +81,10 @@ Escribe lo que buscas en el inicio. La app:
 - busca en el servidor donde se permite (**Hites, Jumbo, Santa Isabel**; caché de 30 min, máx. 6 búsquedas/min por tienda);
 - busca desde el servidor (sirve en el celular, sin extensión) en Falabella, Hites, La Polar, Abcdin, supermercados, tiendas Shopify
   con buscador abierto (`packages/core/src/shop-search.ts`) y, si pegas tu clave de SerpApi en Ajustes → IA, en **Google Shopping**;
+- busca también en las **tiendas que agregaste pegando un link**, si son Shopify, WooCommerce o VTEX y su robots.txt lo permite
+  (`packages/core/src/site-search.ts`; se comprueba al agregarlas);
+- con la extensión, busca sola en Belsport, Sodimac, Tottus y Mercado Libre (`AUTO_STORES` en `/buscar`; se apaga ahí mismo);
+- **no muestra nada internacional**: tiendas de otro país en Google (`isForeignShop`) ni "Compra internacional" de Falabella;
 - muestra botones **Buscar en Falabella / Paris / Ripley / Lider / La Polar / Abcdin**: con la extensión,
   los resultados que ves en esas tiendas se suman solos a la comparación (la página se actualiza sola);
 - agrupa el mismo producto entre tiendas (por EAN o marca + modelo + título, sin IA) y ordena por precio;
