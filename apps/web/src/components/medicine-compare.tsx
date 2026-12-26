@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { MedicineFinds } from "@/components/medicine-finds";
 import { DidYouMean, MedicineInput } from "@/components/medicine-input";
 import { PharmacyBenefits, useMyBenefits } from "@/components/pharmacy-benefits";
+import { PharmacyLogo } from "@/components/pharmacy-logo";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -254,11 +255,14 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
   return (
     <li>
       <a href={r.offer.url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 py-2.5 text-sm hover:text-brand">
-        {place && (
-          <span aria-hidden className={cn("tabular grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold", best ? "bg-deal-soft text-deal" : "bg-muted text-muted-foreground")}>
-            {place}
-          </span>
-        )}
+        <span className="flex shrink-0 flex-col items-center gap-1.5 sm:flex-row sm:gap-3">
+          {place && (
+            <span aria-hidden className={cn("tabular grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold", best ? "bg-deal-soft text-deal" : "bg-muted text-muted-foreground")}>
+              {place}
+            </span>
+          )}
+          <PharmacyLogo store={r.store} />
+        </span>
         <span className="min-w-0 flex-1">
           <span className="font-medium">{r.store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">{r.offer.title}</span>
