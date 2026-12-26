@@ -6,6 +6,7 @@ const LOGO: [RegExp, string][] = [
   [/farmex/i, "farmex"],
   [/novasalud/i, "novasalud"],
   [/qu[ií]mico/i, "elquimico"],
+  [/\bsimi\b/i, "drsimi"],
 ];
 
 const BOX = "size-9 shrink-0 rounded-[8px] border";
