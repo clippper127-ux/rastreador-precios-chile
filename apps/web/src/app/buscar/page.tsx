@@ -149,8 +149,10 @@ async function Results({
   const [history, coupons, days] = await Promise.all([seenFor(mentions, shown), couponList, dayList]);
   // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
   const titles = shown.map((g) => g.title);
-  const useful = (d: StoreDay) =>
-    dayFits(d, q.raw, titles) && (!!d.on || inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || namesStore(q.raw, d.store));
+  const useful = (d: StoreDay) => {
+    const here = inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || namesStore(q.raw, d.store);
+    return dayFits(d, q.raw, titles) ? !!d.on || here : !!d.wholeStore && here;
+  };
   const fits = days.filter(useful);
   const dayPanel = !waiting && <StoreDays fits={fits} others={days.filter((d) => !fits.includes(d))} />;
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
@@ -265,7 +267,7 @@ async function Results({
 function daysOf(g: ResultGroup, names: Record<string, string>, days: StoreDay[]): Record<string, StoreDay> {
   return Object.fromEntries(
     g.items.flatMap((i) => {
-      const d = bestDay(days.filter((x) => sameStore(names[i.storeId] ?? i.storeId, x.store) && dayFits(x, g.title)));
+      const d = bestDay(days.filter((x) => sameStore(names[i.storeId] ?? i.storeId, x.store) && (x.wholeStore || dayFits(x, g.title))));
       return d ? [[i.storeId, d]] : [];
     }),
   );

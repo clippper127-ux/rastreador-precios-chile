@@ -35,6 +35,10 @@ export interface StoreDay {
   where?: "online" | "local" | "ambos";
   /** Condiciones: tope, compra mínima, exclusiones. */
   detail?: string;
+  /** La página oficial dice que en la web se activa poniendo como cupón los 6 primeros dígitos de la tarjeta. */
+  sixDigits?: boolean;
+  /** La tienda vende solo lo que dice `on`: en sus propios productos vale siempre, aunque el título no nombre la categoría. */
+  wholeStore?: boolean;
   /** Expresión regular, sin tildes ni mayúsculas, que debe calzar con lo buscado o el producto. Manda sobre la categoría de `on`. */
   match?: string;
 }

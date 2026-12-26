@@ -25,11 +25,15 @@ const SOURCES = {
 
 type Benefit = Omit<StoreDay, "seen" | "official" | "weeks">;
 
+/** Tiendas de un solo rubro con descuento en todo lo que venden. */
+const ONE_KIND = ["Superzoo", "Dr. Pet", "Beauty Plus", "Contrapunto", "Imanix"];
+
 const YEAR_END = "2026-12-31";
 const [DOM, LUN, MAR, MIE, JUE, VIE, SAB] = [0, 1, 2, 3, 4, 5, 6];
 const CMR = "CMR o débito Banco Falabella";
 const CUPON = "Con el código que entrega el banco.";
-const SEIS = "En la web, los primeros 6 dígitos de la tarjeta van como cupón.";
+/** Va junto con `sixDigits`. */
+const SEIS = "En la web, ingresa los dígitos como cupón y paga con esa tarjeta.";
 
 const chile = (store: string, percent: number, days: number[], more: Partial<Benefit> = {}): Benefit => ({ store, percent, days, who: "Banco de Chile", url: SOURCES.chile, ...more });
 const cmr = (page: string, b: Omit<Benefit, "who" | "url"> & { who?: string }): Benefit => ({ who: CMR, ...b, url: SOURCES.cmr + page });
@@ -57,20 +61,22 @@ export const STORE_BENEFITS: Benefit[] = [
   chile("Fabrics", 40, [MAR, SAB], { upTo: true, on: "ropa de cama y baño", match: "\\b(?:sabanas?|plumon(?:es)?|cubrecamas?|toallas?|ropa de cama|fundas? de almohada)\\b" }),
 
   // Mascotas
-  cmr("superzoo", { store: "Superzoo", percent: 20, days: [VIE], on: "Mascotas", where: "online", detail: `Compra mínima $25.000, hasta 500 cupones por día. ${SEIS}`, until: YEAR_END }),
+  cmr("superzoo", { store: "Superzoo", percent: 20, days: [VIE], on: "Mascotas", where: "online", detail: `Compra mínima $25.000, hasta 500 cupones por día. ${SEIS}`, sixDigits: true, until: YEAR_END }),
   copec("Superzoo", 20, [SAB], { on: "Mascotas", where: "online", detail: "Compra mínima $50.000." }),
   ripley("Superzoo", 20, [SAB], { on: "Mascotas", where: "online", detail: "Solo en tu primera compra." }),
-  cmr("dr-pet", { store: "Dr. Pet", percent: 20, days: [JUE], on: "Mascotas", where: "ambos", detail: `Excluye Brit Care y farmacia. ${SEIS}`, until: YEAR_END }),
+  cmr("dr-pet", { store: "Dr. Pet", percent: 20, days: [JUE], on: "Mascotas", where: "ambos", detail: `Excluye Brit Care y farmacia. ${SEIS}`, sixDigits: true, until: YEAR_END }),
   chile("Dr. Pet", 25, [MAR], { on: "Mascotas", where: "local" }),
 
   // Belleza, salud y libros
-  cmr("beauty-plus", { store: "Beauty Plus", percent: 40, days: [MIE], on: "Belleza", where: "ambos", detail: `Compra mínima $9.990. ${SEIS}`, until: YEAR_END }),
+  cmr("beauty-plus", { store: "Beauty Plus", percent: 40, days: [MIE], on: "Belleza", where: "ambos", detail: `Compra mínima $9.990. ${SEIS}`, sixDigits: true, until: YEAR_END }),
   copec("Pichara", 20, [JUE], { on: "Belleza", where: "online", detail: "Excluye muebles y electrónicos." }),
   ripley("All Nutrition", 20, [JUE], { on: "Suplementos", detail: "En la categoría de salud." }),
   copec("Contrapunto", 20, [LUN, MAR, MIE, JUE, VIE], { on: "libros", match: "\\blibros?\\b", where: "ambos" }),
   copec("Imanix", 20, [], { on: "Juguetes", where: "online", detail: "No se suma a otras promociones." }),
 
   // Ropa y zapatillas
+  copec("Flores", 25, [], { on: "lencería", match: "\\b(?:lenceria|sosten(?:es)?|calzon(?:es)?|pijamas?|ropa interior)\\b", where: "ambos", detail: SEIS, sixDigits: true }),
+  copec("Everlast", 10, [], { where: "online", detail: `En la categoría Novedades. ${SEIS}`, sixDigits: true }),
   chile("Adidas", 30, [MIE, JUE, VIE], { where: "online", detail: `En adidas.cl/alianza. ${CUPON}`, until: YEAR_END }),
   chile("Puma", 30, [LUN, MAR, MIE], { upTo: true, where: "online", until: YEAR_END }),
   chile("Zapatos.cl", 20, [MIE, JUE, VIE], { where: "online", detail: `Tope $50.000. Excluye Vans. ${CUPON}`, until: YEAR_END }),
@@ -110,7 +116,7 @@ export const STORE_BENEFITS: Benefit[] = [
 export function officialStoreDays(today = chileDate()): StoreDay[] {
   const seen = `${STORE_BENEFITS_CHECKED_ON}T15:00:00.000Z`;
   const fresh = (Date.parse(today) - Date.parse(STORE_BENEFITS_CHECKED_ON)) / 86_400_000 <= FRESH_DAYS;
-  return STORE_BENEFITS.filter((b) => (b.until || fresh) && nextValid(b, today)).map((b) => ({ ...b, seen, official: true }));
+  return STORE_BENEFITS.filter((b) => (b.until || fresh) && nextValid(b, today)).map((b) => ({ ...b, ...(ONE_KIND.includes(b.store) && { wholeStore: true }), seen, official: true }));
 }
 
 /** Suma los oficiales a los de Telegram. Si los dos cuentan el mismo descuento queda el oficial, que trae las condiciones. */

@@ -5,6 +5,7 @@ import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, 
 import { CalendarDays, CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
+import { SixDigitsTag } from "@/components/six-digits-tag";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -206,6 +207,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                       {days[i.storeId]!.where === "local" && ", solo en tienda"}
                       {days[i.storeId]!.unconfirmed && " (por confirmar)"}
                     </span>
+                    {days[i.storeId]!.sixDigits && <SixDigitsTag />}
                   </p>
                 )}
                 {coupons?.[i.storeId] && !out && (

@@ -1,5 +1,6 @@
 import { chileDate, dayText, nextValid, type StoreDay } from "@rastreador/core";
 import { CalendarDays, ExternalLink } from "lucide-react";
+import { SixDigitsTag } from "@/components/six-digits-tag";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -52,6 +53,7 @@ function List({ deals }: { deals: StoreDay[] }) {
                 {dayText(d)}
                 {d.where && d.where !== "ambos" && ` · ${d.where === "local" ? "Solo en tienda" : "Solo online"}`}
               </span>
+              {d.sixDigits && <SixDigitsTag />}
               {d.detail && <span className="block text-xs text-muted-foreground">{d.detail}</span>}
               {d.code && (
                 <span className="block text-xs text-muted-foreground">

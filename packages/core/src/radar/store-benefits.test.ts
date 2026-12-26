@@ -10,6 +10,8 @@ describe("descuentos por día de páginas oficiales", () => {
       expect(b.percent, b.store).toBeGreaterThan(0);
       expect(b.days.every((d) => d >= 0 && d <= 6), b.store).toBe(true);
       expect(b.url, b.store).toMatch(/^https:\/\//);
+      // La etiqueta de los 6 dígitos y su explicación van siempre juntas.
+      expect(/dígitos/.test(b.detail ?? ""), b.store).toBe(!!b.sixDigits);
       if (b.until) expect(b.until, b.store).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       if (b.match) expect(() => new RegExp(b.match!), b.store).not.toThrow();
     }
@@ -25,6 +27,13 @@ describe("descuentos por día de páginas oficiales", () => {
     expect(adidas("2027-01-02")).toBe(false);
     expect(bata("2027-01-02")).toBe(true);
     expect(bata("2027-03-01")).toBe(false);
+  });
+
+  it("las tiendas de un solo rubro valen para todo lo que venden", () => {
+    const whole = (store: string) => officialStoreDays("2026-12-25").filter((d) => d.store === store).map((d) => d.wholeStore);
+    expect(whole("Beauty Plus")).toEqual([true]);
+    expect(whole("Superzoo")).toEqual([true, true, true]);
+    expect(whole("Falabella")).toEqual([undefined]);
   });
 
   it("si Telegram cuenta el mismo descuento, queda el oficial", () => {
