@@ -208,3 +208,4 @@ export * from "./requests";
 export * from "./seen";
 export * from "./judge";
 export * from "./store-days";
+export * from "./store-benefits";

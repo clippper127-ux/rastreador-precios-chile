@@ -200,7 +200,12 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                     <CalendarDays aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />
                     {days[i.storeId]!.upTo ? "Hasta " : ""}
                     {days[i.storeId]!.percent}% {days[i.storeId]!.who && `con ${days[i.storeId]!.who}`}
-                    <span className="text-muted-foreground"> · {dayText(days[i.storeId]!)}</span>
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      {dayText(days[i.storeId]!)}
+                      {days[i.storeId]!.where === "local" && ", solo en tienda"}
+                      {days[i.storeId]!.unconfirmed && " (por confirmar)"}
+                    </span>
                   </p>
                 )}
                 {coupons?.[i.storeId] && !out && (

@@ -5,6 +5,8 @@ import {
   type GoogleStoreOffer,
   LlmError,
   mentionWords,
+  mergeStoreDays,
+  officialStoreDays,
   type ResultGroup,
   parseQuery,
   type ParsedQuery,
@@ -102,16 +104,17 @@ export async function mentionsFor(userId: string, q: ParsedQuery): Promise<Menti
 /** Los descuentos por día cambian poco: se guardan 3 h para no gastar tráfico de la base. */
 const cachedDayPosts = unstable_cache((channels: string[]) => dayPosts(db(), channels), ["descuentos-dia-v1"], { revalidate: 3 * 3_600 });
 
-/** Tiendas con descuento según el día, publicadas en los canales y grupos de la persona. Es un extra: si falla, no aparece. */
-export async function storeDaysFor(userId: string): Promise<StoreDay[]> {
+/** Tiendas con descuento según el día: los de páginas oficiales más los publicados en los canales de la persona. Si Telegram falla, quedan los oficiales. */
+export async function storeDaysFor(userId?: string): Promise<StoreDay[]> {
+  let posted: StoreDay[] = [];
   try {
-    const posts = await cachedDayPosts(await channelsOf(userId));
+    const posts = userId ? await cachedDayPosts(await channelsOf(userId)) : [];
     // La caché guarda texto: las fechas vuelven como string.
-    return storeDays(posts.map((p) => ({ ...p, postedAt: new Date(p.postedAt) })));
+    posted = storeDays(posts.map((p) => ({ ...p, postedAt: new Date(p.postedAt) })));
   } catch (err) {
     console.warn("Descuentos por día:", (err as Error).message.slice(0, 160));
-    return [];
   }
+  return mergeStoreDays(officialStoreDays(), posted);
 }
 
 /** Historial de cada producto encontrado. Es un extra: si falla, la búsqueda sigue igual. */

@@ -3,7 +3,10 @@ import { CalendarDays, ExternalLink } from "lucide-react";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-/** Tiendas con descuento según el día, publicadas en los canales de la persona. Primero las que sirven para lo buscado. */
+/** Las categorías van en minúscula; lo anotado a mano ya viene escrito como corresponde. */
+const topicText = (d: StoreDay) => (d.match ? d.on : d.on?.toLowerCase());
+
+/** Tiendas con descuento según el día, de páginas oficiales y de los canales de la persona. Primero las que sirven para lo buscado. */
 export function StoreDays({ fits, others }: { fits: StoreDay[]; others: StoreDay[] }) {
   if (!fits.length && !others.length) return null;
   return (
@@ -13,13 +16,13 @@ export function StoreDays({ fits, others }: { fits: StoreDay[]; others: StoreDay
         Tiendas con descuento por día
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        {fits.length ? "Publicados en tus canales de Telegram. Confirma las condiciones antes de pagar." : "Tus canales de Telegram no publican descuentos por día para lo que buscas."}
+        {fits.length ? "De las páginas de los bancos y de tus canales de Telegram. Confirma las condiciones antes de pagar." : "No encontramos descuentos por día para lo que buscas."}
       </p>
       {fits.length > 0 && <List deals={fits} />}
       {others.length > 0 && (
         <details className="mt-2">
           <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-brand hover:underline">
-            Ver descuentos en otras categorías ({others.length})
+            Ver descuentos de otras tiendas ({others.length})
           </summary>
           <List deals={others} />
         </details>
@@ -42,20 +45,28 @@ function List({ deals }: { deals: StoreDay[] }) {
             </span>
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <span className="font-medium">{d.store}</span>
-              {d.on && ` en ${d.on.toLowerCase()}`}
+              {d.on && ` en ${topicText(d)}`}
               {d.who && ` con ${d.who}`}
               <span className={cn("block", now ? "font-medium text-deal" : "text-muted-foreground")}>
                 {now && "Hoy · "}
                 {dayText(d)}
+                {d.where && d.where !== "ambos" && ` · ${d.where === "local" ? "Solo en tienda" : "Solo online"}`}
               </span>
+              {d.detail && <span className="block text-xs text-muted-foreground">{d.detail}</span>}
               {d.code && (
                 <span className="block text-xs text-muted-foreground">
                   Código <span className="font-mono font-semibold select-all">{d.code}</span>
                 </span>
               )}
               <span suppressHydrationWarning className="block text-xs text-muted-foreground">
-                {d.weeks ? `Se publicó ${d.weeks} semanas ese día; la última, ` : "Publicado "}
-                {timeAgo(new Date(d.seen))}
+                {d.official ? (
+                  d.unconfirmed ? "Por confirmar: revísalo antes de comprar" : `Página oficial, revisada el ${Number(d.seen.slice(8, 10))}/${Number(d.seen.slice(5, 7))}`
+                ) : (
+                  <>
+                    {d.weeks ? `Telegram: se publicó ${d.weeks} semanas ese día; la última, ` : "Telegram: publicado "}
+                    {timeAgo(new Date(d.seen))}
+                  </>
+                )}
               </span>
             </span>
             {d.url && (
@@ -63,7 +74,7 @@ function List({ deals }: { deals: StoreDay[] }) {
                 href={d.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                aria-label={`Ver el mensaje sobre ${d.store}${d.on ? ` en ${d.on.toLowerCase()}` : ""}`}
+                aria-label={`${d.official ? "Ver la página del descuento de" : "Ver el mensaje sobre"} ${d.store}${d.on ? ` en ${topicText(d)}` : ""}${d.who ? ` con ${d.who}` : ""}`}
                 className="grid size-11 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 <ExternalLink aria-hidden className="size-4" />

@@ -204,6 +204,9 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Descuentos de farmacias** (`packages/core/src/pharmacy-benefits.ts`): por día y banco, anotados a mano desde las páginas
   oficiales. Cada uno tiene fecha de término (`until`): vencido, deja de contarse y pasa a "revisa si los renovaron". Casi todos
   vencen a fin de mes o de año: para renovarlos, abrir cada `source`, actualizar `until` y `BENEFITS_CHECKED_ON`.
+- **Descuentos por día en Buscar**: los de `packages/core/src/radar/store-benefits.ts` (anotados a mano desde las páginas de Banco de
+  Chile, Banco Falabella, Banco Ripley y Copec Pay) más los que publican tus canales. Los vencidos desaparecen solos; los que no
+  dicen fecha, a los 45 días de `STORE_BENEFITS_CHECKED_ON`. Los marcados `unconfirmed` salen "por confirmar".
 - **Descuentos al buscar un remedio** (`/api/remedios/descuentos`, `packages/core/src/pharmacy-finds.ts`): precio Fonasa de Ahumada
   (lunes y jueves; la lista se guarda 12 h), lo anunciado en las portadas de Ahumada, Cruz Verde y Salcobrand, y lo publicado en
   los canales de Telegram que sigues. Se carga aparte para no demorar los precios. Lo buscado no se guarda. Las portadas las lee

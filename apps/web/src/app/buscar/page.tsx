@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, couponFor, dayFits, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, SearchX } from "lucide-react";
@@ -47,7 +47,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
   mentions.catch(() => {}); // seenFor lo maneja.
   const coupons = user ? activeCoupons(db(), user.id).catch(() => []) : Promise.resolve([]);
-  const days = user ? storeDaysFor(user.id) : Promise.resolve([]);
+  const days = storeDaysFor(user?.id);
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
   const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
@@ -150,7 +150,7 @@ async function Results({
   // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
   const titles = shown.map((g) => g.title);
   const useful = (d: StoreDay) =>
-    dayFits(d, q.raw, titles) && (!!d.on || inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || q.raw.split(" ").some((w) => sameStore(w, d.store)));
+    dayFits(d, q.raw, titles) && (!!d.on || inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || namesStore(q.raw, d.store));
   const fits = days.filter(useful);
   const dayPanel = !waiting && <StoreDays fits={fits} others={days.filter((d) => !fits.includes(d))} />;
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
@@ -265,7 +265,7 @@ async function Results({
 function daysOf(g: ResultGroup, names: Record<string, string>, days: StoreDay[]): Record<string, StoreDay> {
   return Object.fromEntries(
     g.items.flatMap((i) => {
-      const d = days.find((x) => sameStore(names[i.storeId] ?? i.storeId, x.store) && dayFits(x, g.title));
+      const d = bestDay(days.filter((x) => sameStore(names[i.storeId] ?? i.storeId, x.store) && dayFits(x, g.title)));
       return d ? [[i.storeId, d]] : [];
     }),
   );

@@ -62,6 +62,9 @@ describe("descuentos de tiendas por día", () => {
     expect(dayFits({ on: "Mascotas" }, "cera loreal")).toBe(false);
     expect(dayFits({}, "cera loreal")).toBe(true);
     expect(dayText({ days: [2] })).toBe("Todos los martes");
+    expect(dayText({ days: [3, 6] })).toBe("Todos los miércoles y sábados");
+    expect(dayText({ days: [3, 4, 5] })).toBe("De miércoles a viernes");
+    expect(dayText({ days: [3, 4, 5], until: "2026-12-31" })).toBe("De miércoles a viernes, hasta el 31/12");
     expect(dayText({ days: [1, 3, 5], until: "2026-12-23" })).toBe("Lunes, miércoles y viernes, hasta el 23/12");
     expect(dayText({ days: [], until: "2026-12-27" })).toBe("Todos los días hasta el 27/12");
     expect(sameStore("Falabella", "falabella.com")).toBe(true);

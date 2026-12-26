@@ -28,6 +28,15 @@ export interface StoreDay {
   /** Último mensaje que lo nombra. */
   seen: string;
   url?: string;
+  /** Anotado desde la página del banco o la tienda (`store-benefits.ts`), no desde Telegram: `seen` es la fecha de revisión. */
+  official?: boolean;
+  /** No se pudo comprobar en la página oficial. */
+  unconfirmed?: boolean;
+  where?: "online" | "local" | "ambos";
+  /** Condiciones: tope, compra mínima, exclusiones. */
+  detail?: string;
+  /** Expresión regular, sin tildes ni mayúsculas, que debe calzar con lo buscado o el producto. Manda sobre la categoría de `on`. */
+  match?: string;
 }
 
 const DAY = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
@@ -176,8 +185,12 @@ export function storeDays(posts: { text: string; links: string[]; postedAt: Date
     }
     return nextValid(deal, today) ? [deal] : [];
   });
-  return out.sort((a, b) => nextValid(a, today)!.localeCompare(nextValid(b, today)!) || b.percent - a.percent);
+  return out.sort(byNextDay(today));
 }
+
+/** Primero los que valen antes; entre esos, el mayor. */
+export const byNextDay = (today: string) => (a: StoreDay, b: StoreDay) =>
+  (nextValid(a, today) ?? "9").localeCompare(nextValid(b, today) ?? "9") || b.percent - a.percent;
 
 /** Próxima fecha en que vale (hoy inclusive), dentro de una semana. */
 export function nextValid(d: Pick<StoreDay, "days" | "until">, today = chileDate()): string | undefined {
@@ -190,7 +203,11 @@ export function nextValid(d: Pick<StoreDay, "days" | "until">, today = chileDate
 }
 
 /** ¿Podría servir para lo buscado? Los que nombran una categoría, solo si lo buscado es de esa categoría. */
-export function dayFits(d: Pick<StoreDay, "on">, query: string, titles: string[] = []): boolean {
+export function dayFits(d: Pick<StoreDay, "on" | "match">, query: string, titles: string[] = []): boolean {
+  if (d.match) {
+    const re = new RegExp(d.match);
+    return [query, ...titles.slice(0, 5)].some((x) => re.test(foldText(x)));
+  }
   const topic = TOPICS.find((x) => x.label === d.on);
   if (!topic) return true;
   if (topic.re.test(foldText(query))) return true;
@@ -202,13 +219,28 @@ export function dayFits(d: Pick<StoreDay, "on">, query: string, titles: string[]
 const PRETTY = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
 const shortDate = (d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`;
 
-/** "Todos los martes", "Lunes, miércoles y viernes, hasta el 23/12", "Todos los días hasta el 27/12". */
+/** "Todos los martes", "De miércoles a viernes", "Lunes, miércoles y viernes, hasta el 23/12","Todos los días hasta el 27/12". */
 export function dayText(d: Pick<StoreDay, "days" | "until">): string {
-  const names = d.days.map((x) => PRETTY[x]!);
+  // "Todos los sábados": en plural solo cambian sábado y domingo.
+  const names = d.days.map((x) => PRETTY[x]! + (!d.until && (x === 0 || x === 6) ? "s" : ""));
   const list = names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} y ${names.at(-1)}`;
-  const text = !names.length ? "todos los días" : d.until ? list : `todos los ${list}`;
+  // Tres o más seguidos: "De miércoles a viernes".
+  const run = d.days.length > 2 && d.days.every((x, i) => i === 0 || x === (d.days[i - 1]! + 1) % 7);
+  const text = !names.length ? "todos los días" : run ? `de ${PRETTY[d.days[0]!]} a ${PRETTY[d.days.at(-1)!]}` : d.until ? list : `todos los ${list}`;
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}${d.until ? `${names.length ? "," : ""} hasta el ${shortDate(d.until)}` : ""}`;
 }
 
 const storeKey = (s: string) => foldText(s).replace(/\.(cl|com)$/, "").replace(/[^a-z0-9]/g, "");
 export const sameStore = (a: string, b: string) => storeKey(a) === storeKey(b);
+
+/** ¿Lo buscado nombra la tienda o marca? "polera under armour" → Under Armour. */
+export function namesStore(query: string, store: string): boolean {
+  const words = foldText(query).split(/[^a-z0-9]+/).filter(Boolean);
+  return words.some((_, i) => [1, 2, 3].some((n) => words.slice(i, i + n).join("") === storeKey(store)));
+}
+
+/** El mejor para un producto: el mayor de los que valen hoy; si hoy no hay, el mayor de la semana. */
+export function bestDay(days: StoreDay[], today = chileDate()): StoreDay | undefined {
+  const top = (list: StoreDay[]) => [...list].sort((a, b) => b.percent - a.percent)[0];
+  return top(days.filter((d) => nextValid(d, today) === today)) ?? top(days);
+}
