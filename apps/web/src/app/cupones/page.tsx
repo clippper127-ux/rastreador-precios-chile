@@ -145,7 +145,7 @@ function CouponCard({ c }: { c: CouponRow }) {
         {dead && (
           <Badge variant="danger">
             <Ban aria-hidden />
-            No disponible · {c.expiredReason === "grupo" ? "lo dijeron en el grupo" : "marcado a mano"}
+            No disponible · {c.expiredReason === "grupo" ? "lo dijeron en el grupo" : c.expiredReason === "odum" ? "terminó según Odum" : "marcado a mano"}
           </Badge>
         )}
         {c.minPurchase != null && (

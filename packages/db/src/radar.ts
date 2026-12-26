@@ -58,7 +58,7 @@ import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, or, sql }
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
-import { checkDealStock, SOLD_OUT, stockLine, type DealStock } from "./stock-check";
+import { checkDealStock, ENDED, SOLD_OUT, stockLine, type DealStock } from "./stock-check";
 import { cardColumns, ownHistory, savePrices } from "./prices";
 import { requestText } from "./requests";
 import { resolveLink } from "./telegram";
@@ -99,13 +99,15 @@ async function odumPage(url: string): Promise<string> {
  * responde vuelven al canal RSS con su número de siempre, así que no se repiten.
  * `newest`: los más recientes (al agregarlo); si no, los más antiguos primero, para no saltarse ninguno.
  */
-export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number; bins?: ForumTopic }> {
+export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; page?: (url: string) => Promise<string>; waitMs?: number } = {}): Promise<{ posts: RawPost[]; lastId: number; live: number[]; bins?: ForumTopic }> {
   const page = opts.page ?? odumPage;
   const wait = () => new Promise((r) => setTimeout(r, opts.waitMs ?? 1_000));
   const topics = new Map<number, ForumTopic>();
+  const live: number[] = [];
   let bins: ForumTopic | undefined;
   for (const feed of ODUM.feeds)
     for (const t of parseForumFeed(await page(feed))) {
+      live.push(t.id);
       if (t.id === ODUM.binsTopic) bins = t;
       else if (t.id > lastPostId) topics.set(t.id, t);
     }
@@ -118,7 +120,50 @@ export async function fetchOdum(lastPostId: number, opts: { newest?: boolean; pa
     // Si el tema no se puede abrir, queda al menos el título (suele traer el precio) y no se reintenta.
     posts.push(post ?? { id: t.id, postedAt: new Date(), text: t.title, links: [] });
   }
-  return { posts, lastId: Math.max(lastPostId, ...list.map((t) => t.id)), ...(bins && { bins }) };
+  return { posts, lastId: Math.max(lastPostId, ...list.map((t) => t.id)), live, ...(bins && { bins }) };
+}
+
+/** Temas que Odum movió a sus secciones de vencidos (los 40 de cada una con actividad más reciente: varias semanas). */
+export async function fetchOdumEnded(page: (url: string) => Promise<string> = odumPage): Promise<number[]> {
+  const ids = new Set<number>();
+  for (const feed of ODUM.endedFeeds) for (const t of parseForumFeed(await page(feed))) ids.add(t.id);
+  return [...ids];
+}
+
+/**
+ * Marca como terminados los temas guardados que Odum movió a vencidos, y los cupones que vinieron de ellos. Si un tema
+ * vuelve a las secciones de ofertas (hay descuentos que se repiten), se quita la marca. No baja nada si no hay cambios.
+ */
+export async function markOdumEnded(db: Database, ended: number[], live: number[] = []): Promise<{ ended: number; back: number }> {
+  const d = schema.dealPosts;
+  const k = schema.dealCoupons;
+  const back = live.filter((id) => !ended.includes(id));
+  const gone = ended.length
+    ? await db
+        .update(d)
+        .set({ flags: sql`array_remove(${d.flags}, ${SOLD_OUT}) || array[${SOLD_OUT}, ${ENDED}]::text[]` })
+        .where(and(eq(d.channelId, ODUM.id), inArray(d.externalId, ended), sql`not (${ENDED} = any(${d.flags}))`))
+        .returning({ id: d.id })
+    : [];
+  // Si el mismo código se publicó después en otro mensaje, el cupón apunta a ese y no se toca.
+  if (gone.length)
+    await db
+      .update(k)
+      .set({ expiredAt: new Date(), expiredReason: "odum" })
+      .where(and(inArray(k.postId, gone.map((r) => r.id)), isNull(k.expiredAt)));
+  const again = back.length
+    ? await db
+        .update(d)
+        .set({ flags: sql`array_remove(array_remove(${d.flags}, ${SOLD_OUT}), ${ENDED})` })
+        .where(and(eq(d.channelId, ODUM.id), inArray(d.externalId, back), sql`${ENDED} = any(${d.flags})`))
+        .returning({ id: d.id })
+    : [];
+  if (again.length)
+    await db
+      .update(k)
+      .set({ expiredAt: null, expiredReason: null })
+      .where(and(inArray(k.postId, again.map((r) => r.id)), eq(k.expiredReason, "odum")));
+  return { ended: gone.length, back: again.length };
 }
 
 /** Respuestas del tema de los 6 dígitos posteriores a `last`: la última página y, si hace falta, hasta 2 anteriores. */
@@ -372,7 +417,7 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
     if (i > 0) await new Promise((r) => setTimeout(r, 1500));
     try {
       const thread = ODUM.threads.find((t) => t.id === channel.id);
-      const page: { title?: string; posts: RawPost[]; bins?: ForumTopic; lastId?: number } = thread
+      const page: { title?: string; posts: RawPost[]; bins?: ForumTopic; lastId?: number; live?: number[] } = thread
         ? await fetchOdumThread(thread, channel.lastPostId)
         : channel.id === ODUM.id
           ? await fetchOdum(channel.lastPostId)
@@ -386,6 +431,8 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
       if (!thread || channel.lastPostId > 0) await matchPosts(db, ids);
       // Si falla, no se anota como leído y se reintenta en la próxima vuelta; las ofertas ya quedaron guardadas.
       if (page.bins) await readOdumBins(db, page.bins).catch((err: Error) => console.warn("Dígitos de Odum:", err.message.slice(0, 160)));
+      // Un extra: si las secciones de vencidos no responden, se vuelve a mirar en 10 minutos.
+      if (page.live) await fetchOdumEnded().then((ended) => markOdumEnded(db, ended, page.live)).catch((err: Error) => console.warn("Vencidos de Odum:", err.message.slice(0, 160)));
       await db
         .update(schema.dealChannels)
         .set({
@@ -664,6 +711,8 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       .where(and(eq(schema.dealMatches.userId, match.userId), eq(schema.dealMatches.postId, match.postId), isNull(schema.dealMatches.notifiedAt)))
       .returning({ postId: schema.dealMatches.postId });
     if (!claimed.length) continue;
+    // La fuente ya la dio por terminada.
+    if (post.flags.includes(ENDED)) continue;
     // Alertas o radar en pausa: queda marcado como avisado, sin enviar.
     if (profile?.pauseAlerts || profile?.pauseRadar) continue;
     // Repetida (otro canal u otro texto), o "error de precio" dudoso o que no le interesa: queda sin enviar.

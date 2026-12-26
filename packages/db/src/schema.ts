@@ -508,7 +508,7 @@ export const dealCoupons = pgTable(
       .references(() => dealChannels.id, { onDelete: "cascade" }),
     firstSeenAt: ts("first_seen_at").notNull().defaultNow(),
     lastSeenAt: ts("last_seen_at").notNull().defaultNow(),
-    /** Ya no funciona: marcado por un usuario ("usuario") o porque en el grupo lo dijeron ("grupo"). */
+    /** Ya no funciona: marcado por un usuario ("usuario"), porque en el grupo lo dijeron ("grupo") o porque Odum movió el tema a vencidos ("odum"). */
     expiredAt: ts("expired_at"),
     expiredReason: text("expired_reason"),
   },

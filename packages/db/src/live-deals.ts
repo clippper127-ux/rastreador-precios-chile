@@ -15,7 +15,7 @@ import { eq, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { robotsAllow } from "./sites";
-import { checkDealStock, SOLD_OUT } from "./stock-check";
+import { checkDealStock, ENDED, SOLD_OUT } from "./stock-check";
 
 /*
  * Radar → Enviadas: ¿la oferta que se mandó sigue viva? Para lo enviado en los últimos 7 días, en este orden:
@@ -59,7 +59,7 @@ export async function refreshSentDeals(db: Database, ctx: AdapterContext, opts: 
         and (${p.liveTriedAt} is null or ${p.liveTriedAt} < now() - case
           when ${p.liveState} is null and ${p.postedAt} < now() - interval '2 days' then interval '1 day'
           else interval '6 hours' end)
-        and ${p.liveState} is distinct from 'out'`,
+        and ${p.liveState} is distinct from 'out' and not (${ENDED} = any(${p.flags}))`,
     )
     .orderBy(sql`${p.liveTriedAt} asc nulls first, ${p.postedAt} desc`)
     .limit(opts.limit ?? 40);

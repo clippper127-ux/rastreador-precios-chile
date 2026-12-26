@@ -25,6 +25,7 @@ const FLAG_LABEL: Record<string, string> = {
   envio_gratis: "Envío gratis",
   descuento: "Descuento",
   agotada: "Agotada",
+  terminada: "Terminó",
 };
 
 export default async function RadarPage({ searchParams }: { searchParams: Promise<{ fuente?: string | string[] }> }) {
@@ -175,8 +176,9 @@ export default async function RadarPage({ searchParams }: { searchParams: Promis
                 <p className="mt-2 line-clamp-6 text-sm whitespace-pre-line [overflow-wrap:anywhere]">{p.text || "(sin texto)"}</p>
                 {(p.prices.length > 0 || p.flags.length > 0 || p.discountPct || p.categories.length > 0) && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {p.flags.map((f) => (
-                      <Badge key={f} variant={f === "error_precio" ? "caution" : "outline"}>
+                    {/* "Terminó" ya lo dice todo: no se repite "Agotada". */}
+                    {p.flags.filter((f) => f !== "agotada" || !p.flags.includes("terminada")).map((f) => (
+                      <Badge key={f} variant={f === "error_precio" ? "caution" : f === "terminada" ? "danger" : "outline"}>
                         {f === "error_precio" && <AlertTriangle aria-hidden />}
                         {FLAG_LABEL[f] ?? f}
                       </Badge>

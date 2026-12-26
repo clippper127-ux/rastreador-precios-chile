@@ -17,6 +17,11 @@ export const ODUM = {
     "https://odum.cl/comunidad/ofertas-bolsas-de-compras.243/index.rss",
     "https://odum.cl/comunidad/cupones-y-descuentosboletos-de-entrada.376/index.rss",
   ],
+  /** Donde los moderadores mueven los temas que ya terminaron. El tema conserva su número. */
+  endedFeeds: [
+    "https://odum.cl/comunidad/ofertas-anteriores-y-reviewestrella.249/index.rss",
+    "https://odum.cl/comunidad/cupones-y-descuentos-vencidos-boletos-de-entrada.397/index.rss",
+  ],
   /** Tema donde la comunidad junta los 6 primeros dígitos de cada banco. */
   binsTopic: 40599,
   /** Temas de años con miles de respuestas: ahí se publican ofertas que no llegan a tener tema propio. Cada uno es una fuente aparte. */

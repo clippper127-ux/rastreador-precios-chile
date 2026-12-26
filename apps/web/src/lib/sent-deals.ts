@@ -2,7 +2,7 @@ import "server-only";
 import { dealCard, detectStore, extractCoupons, pickToTeach } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { buyLinks, originalMessageUrl, tasteOf } from "@rastreador/db/radar";
-import { SOLD_OUT } from "@rastreador/db/stock-check";
+import { ENDED, SOLD_OUT } from "@rastreador/db/stock-check";
 import { and, desc, eq, ilike, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "./db";
 
@@ -27,6 +27,8 @@ export interface SentDeal {
   followed: boolean;
   why: string[];
   soldOut: boolean;
+  /** La fuente la dio por terminada (también cuenta como `soldOut`). */
+  ended: boolean;
   /** Lo último que se supo del precio de hoy (packages/db/src/live-deals.ts). `undefined`: no se pudo confirmar. */
   live?: { state: "in" | "up" | "out"; price: number | null; via: "canal" | "grupo" | "tienda" | "solotodo"; at: Date };
   vote: 1 | -1 | null;
@@ -43,7 +45,7 @@ export async function getSentDeals(userId: string, opts: { view?: SentView; q?: 
   const mine = and(eq(m.userId, userId), isNotNull(m.sentAt));
   const followed = sql`cardinality(${m.productIds}) > 0`;
   // Confirmada hace poco: más viejo que esto ya no dice si sigue viva.
-  const alive = sql`${p.liveState} = 'in' and ${p.liveAt} > now() - interval '3 days'`;
+  const alive = sql`${p.liveState} = 'in' and ${p.liveAt} > now() - interval '3 days' and not (${ENDED} = any(${p.flags}))`;
   // % y _ son comodines de SQL: se buscan tal cual.
   const like = opts.q ? `%${opts.q.replace(/[\\%_]/g, "\\$&")}%` : undefined;
 
@@ -103,6 +105,7 @@ export async function getSentDeals(userId: string, opts: { view?: SentView; q?: 
       // El descuento ya se ve junto al precio.
       why: [...new Set(reasons)].filter((r) => r && !/^(−\d+%|baja de precio)/.test(r)),
       soldOut: p.liveState === "out" || p.flags.includes(SOLD_OUT),
+      ended: p.flags.includes(ENDED),
       live: p.liveState && p.liveVia && p.liveAt ? { state: p.liveState, price: p.livePrice, via: p.liveVia, at: p.liveAt } : undefined,
       vote: m.vote === 1 || m.vote === -1 ? m.vote : null,
       sentAt: m.sentAt!,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ODUM } from "@rastreador/core";
-import { buyLinks, fetchOdum, fetchOdumReplies, fetchOdumThread } from "./radar";
+import { buyLinks, fetchOdum, fetchOdumEnded, fetchOdumReplies, fetchOdumThread } from "./radar";
 
 it("fetchOdumThread: solo respuestas nuevas con oferta, y avanza aunque no haya ninguna", async () => {
   const html = [[41, "Hoy 30% en Rappi<br />VIEJOENE26"], [42, "Hoy 30% en Rappi<br />CENCOENE27"], [43, "gracias!"]]
@@ -59,8 +59,22 @@ describe("fetchOdum (temas nuevos del foro)", () => {
   it("al agregarlo trae los más recientes, y sin novedades no abre nada", async () => {
     expect((await fetchOdum(0, { newest: true, page: page([]), waitMs: 0 })).posts.map((p) => p.id)).toEqual([104, 105, 106, 107, 108]);
     const opened: string[] = [];
-    expect(await fetchOdum(108, { page: page(opened), waitMs: 0 })).toEqual({ posts: [], lastId: 108 });
+    expect(await fetchOdum(108, { page: page(opened), waitMs: 0 })).toMatchObject({ posts: [], lastId: 108 });
     expect(opened).toEqual([]);
+  });
+
+  it("dice qué temas siguen en las secciones de ofertas, también los ya leídos", async () => {
+    expect(new Set((await fetchOdum(108, { page: page([]), waitMs: 0 })).live)).toEqual(new Set([50, 101, 102, 103, 104, 105, 106, 107, 108]));
+  });
+
+  it("fetchOdumEnded: junta las dos secciones de vencidos; si una falla no da una lista a medias", async () => {
+    expect(await fetchOdumEnded(async (url) => feed(url.includes(".249/") ? [90, 91] : [91, 92]))).toEqual([90, 91, 92]);
+    await expect(
+      fetchOdumEnded(async (url) => {
+        if (url.includes(".397/")) throw new Error("HTTP 500");
+        return feed([90]);
+      }),
+    ).rejects.toThrow("HTTP 500");
   });
 });
 

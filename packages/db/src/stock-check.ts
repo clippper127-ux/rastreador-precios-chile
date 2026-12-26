@@ -32,6 +32,8 @@ import { politeSoloTodo } from "./solotodo";
 
 /** Marca en deal_posts.flags: la oferta estaba agotada al revisarla. */
 export const SOLD_OUT = "agotada";
+/** La fuente la dio por terminada (Odum la movió a "vencidos"). Va siempre junto a SOLD_OUT, que es la que se filtra. */
+export const ENDED = "terminada";
 const BLOCKED_MS = 12 * 3_600_000;
 
 export interface DealStock {

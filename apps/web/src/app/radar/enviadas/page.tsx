@@ -168,7 +168,7 @@ const searchHref = (title: string) => {
 function LiveLine({ d }: { d: SentDeal }) {
   const l = d.live;
   if (!l || (d.soldOut && l.state !== "out")) {
-    if (d.soldOut) return null; // La insignia "Agotada" ya lo dice.
+    if (d.soldOut) return null; // La insignia "Agotada" o "Terminó" ya lo dice.
     return (
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
@@ -242,7 +242,7 @@ function DealItem({ d }: { d: SentDeal }) {
 
       {(d.soldOut || d.followed || d.coupons.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {d.soldOut && <Badge variant="danger">Agotada</Badge>}
+          {d.soldOut && <Badge variant="danger">{d.ended ? "Terminó" : "Agotada"}</Badge>}
           {d.followed && <Badge variant="brand">Lo sigues</Badge>}
           {d.coupons.map((c) => (
             <span key={c} className="flex items-center gap-1.5">
