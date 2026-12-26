@@ -24,8 +24,6 @@ export default async function TarjetasPage() {
         <h2 id="bins" className="text-lg font-semibold tracking-tight">
           BIN de tarjetas <span className="font-normal text-muted-foreground">({bins.length})</span>
         </h2>
-        <BinAlerts banks={alertBanks} telegram={telegram} />
-        <AddBinForm />
         {bins.length ? (
           <BinList
             items={bins.map((b) => ({
@@ -49,6 +47,8 @@ export default async function TarjetasPage() {
         ) : (
           <EmptyState icon={CreditCard} title="Sin BIN en los últimos 30 días" description="Aparecen solos cuando alguien comparte los primeros 6 dígitos de una tarjeta en tus grupos." />
         )}
+        <AddBinForm />
+        <BinAlerts banks={alertBanks} telegram={telegram} />
       </section>
 
       <section aria-labelledby="promos" className="flex flex-col gap-3">
@@ -83,7 +83,7 @@ export default async function TarjetasPage() {
       </section>
 
       <p className="text-xs text-muted-foreground">
-        El banco se deduce de la conversación del grupo y puede estar equivocado: corrígelo en la misma tarjeta. Si pruebas uno, marca si funcionó.
+        Los números los comparte la gente en tus grupos y en Odum: mira la fecha, porque los antiguos pueden fallar. Si el banco está equivocado, corrígelo en la misma tarjeta. Si pruebas uno, marca si funcionó.
       </p>
     </div>
   );

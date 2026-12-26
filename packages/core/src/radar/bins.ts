@@ -25,7 +25,7 @@ export interface FoundBin {
 }
 
 export const CARD_TYPES = { credito: "Crédito", debito: "Débito", prepago: "Prepago" } as const;
-export const CARD_TIERS = { black: "Black", signature: "Signature", infinite: "Infinite", platinum: "Platinum", gold: "Gold", clasica: "Clásica" } as const;
+export const CARD_TIERS = { black: "Black", signature: "Signature", infinite: "Infinite", platinum: "Platinum", gold: "Gold", elite: "Elite", legend: "Legend", worldmember: "WorldMember", clasica: "Clásica" } as const;
 export type CardType = keyof typeof CARD_TYPES;
 export type CardTier = keyof typeof CARD_TIERS;
 
@@ -40,6 +40,9 @@ export function cardCategory(text: string): { type?: CardType; tier?: CardTier }
       ["black", /\bblack\b(?! (friday|week|days?))/],
       ["platinum", /\bplatin(um|o)\b/],
       ["gold", /\bgold\b/],
+      ["elite", /\belite\b/],
+      ["legend", /\blegends?\b/],
+      ["worldmember", /\bworl?d ?member\b/],
       ["clasica", /\b(clasica|classic)\b/],
     ] as const
   ).find(([, re]) => re.test(f))?.[0];
@@ -186,6 +189,16 @@ export function binVerdict(text: string): boolean | undefined {
 /** Red de la tarjeta según el primer dígito. */
 export function cardNetwork(bin: string): string | undefined {
   return bin[0] === "4" ? "Visa" : bin[0] === "5" || bin[0] === "2" ? "Mastercard" : /^3[47]/.test(bin) ? "American Express" : undefined;
+}
+
+/** Busca por banco, tipo, categoría o red ("bci gold", "cmr elite", "debito"). Entiende otros nombres: "falabella" y "cmr" son el mismo banco. */
+export function binSearch(b: { bank: string | null; bin: string; type: CardType | null; tier: CardTier | null }, query: string): boolean {
+  const text = foldText([b.bank, b.type && CARD_TYPES[b.type], b.tier && CARD_TIERS[b.tier], cardNetwork(b.bin)].filter(Boolean).join(" "));
+  const words = foldText(query).split(/\s+/).filter(Boolean);
+  if (words.every((w) => text.includes(w) || (b.bank !== null && w.length >= 3 && bankName(w) === b.bank))) return true;
+  // Nombres de varias palabras ("cuenta rut"), si no pidió además un tipo o categoría que este no tiene.
+  const asked = cardCategory(query);
+  return b.bank !== null && bankName(query) === b.bank && (!asked.type || asked.type === b.type) && (!asked.tier || asked.tier === b.tier);
 }
 
 /** BIN escrito a mano: exactamente 6 dígitos (si hay más, se rechaza: podría ser la tarjeta completa). */

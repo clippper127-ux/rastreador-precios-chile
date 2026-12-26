@@ -4,14 +4,14 @@ import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
-/** Copia un código de cupón al portapapeles y confirma (también para lectores de pantalla). */
-export function CopyCodeButton({ code }: { code: string }) {
+/** Copia un código de cupón al portapapeles y confirma (también para lectores de pantalla). `compact`: solo el ícono. */
+export function CopyCodeButton({ code, compact = false }: { code: string; compact?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <Button
       type="button"
-      size="sm"
-      variant="outline"
+      size={compact ? "icon" : "sm"}
+      variant={compact ? "ghost" : "outline"}
       onClick={async () => {
         try {
           await navigator.clipboard.writeText(code);
@@ -24,7 +24,7 @@ export function CopyCodeButton({ code }: { code: string }) {
       aria-label={copied ? `Código ${code} copiado` : `Copiar código ${code}`}
     >
       {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      {copied ? "Copiado" : "Copiar"}
+      {!compact && (copied ? "Copiado" : "Copiar")}
     </Button>
   );
 }

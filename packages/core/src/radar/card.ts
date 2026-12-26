@@ -51,6 +51,8 @@ export function historyStart(text: string): number {
 }
 
 const URL_RE = /https?:\/\/\S+/gi;
+/** Montos de un cupón, no del producto: "$2.500 OFF", "compras sobre $20.000", "pago mínimo $20.000", "tope $15.000". */
+const COUPON_AMOUNT = /\$\s?\d[\d.]*\s*(?:off\b|de (?:descuento|dcto|dscto)\b)|\b(?:(?:compras?|pagos?|pedidos?)\s+(?:sobre|desde|m[ií]nim[oa]s?)|tope(?:\s+de)?)\s*:?\s*\$\s?\d[\d.]*/gi;
 // Líneas que no son el nombre del producto (formato de los bots de ofertas).
 const JUNK = /^(le[ií]do de la imagen|vendedor|producto|precio|historial|ver producto|vis[ií]tanos|oferta|link|comprar|cup[oó]n|c[oó]digo|env[ií]o|stock|disponible|aprovecha|corre|r[aá]pido)\b/i;
 
@@ -130,7 +132,7 @@ export function dealCard(input: { text: string; previewTitle?: string | null; li
   // Precio: "$16.490 -> $6.440" (antes → ahora); si no, un solo precio es el actual; dos, antes y ahora.
   // El bloque del historial no cuenta como precios del producto.
   const histStart = historyStart(input.text);
-  const body = histStart > 0 ? input.text.slice(0, histStart) : input.text;
+  const body = (histStart > 0 ? input.text.slice(0, histStart) : input.text).replace(COUPON_AMOUNT, " ");
   const lines = body.replace(URL_RE, " ").split("\n");
   const chain = lines.find((l) => /(->|→|➡)/.test(l) && analyzeDealText(l).prices.length >= 2);
   if (chain) {

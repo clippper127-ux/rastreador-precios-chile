@@ -32,7 +32,8 @@ export interface RadarPost {
   categories: string[];
 }
 
-export async function getRadar(userId: string) {
+/** `source`: muestra solo los mensajes de esa fuente (si la persona la sigue). */
+export async function getRadar(userId: string, source?: string) {
   const d = db();
   const week = new Date(Date.now() - 7 * 86_400_000);
   // Todo lo que no depende de tus canales se pide a la vez.
@@ -71,7 +72,8 @@ export async function getRadar(userId: string) {
     lastError: channel.lastError,
   }));
 
-  const ids = sources.filter((s) => s.enabled).map((s) => s.id);
+  const only = sources.find((s) => s.id === source);
+  const ids = only ? [only.id] : sources.filter((s) => s.enabled).map((s) => s.id);
   const rows = ids.length
     ? await d
         // Solo lo que se muestra: el plan gratis de Supabase cobra por lo que se baja.
@@ -120,6 +122,7 @@ export async function getRadar(userId: string) {
   const savedAi = aiKeys.map((k) => k.name);
   return {
     sources,
+    only,
     posts,
     requests: requests.map((r) => ({ id: r.id, text: requestText(r) })),
     keywords: profile?.radarKeywords ?? [],

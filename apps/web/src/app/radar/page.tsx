@@ -27,9 +27,10 @@ const FLAG_LABEL: Record<string, string> = {
   agotada: "Agotada",
 };
 
-export default async function RadarPage() {
+export default async function RadarPage({ searchParams }: { searchParams: Promise<{ fuente?: string | string[] }> }) {
   const user = await requireUser("/radar");
-  const r = await getRadar(user.id);
+  const { fuente } = await searchParams;
+  const r = await getRadar(user.id, typeof fuente === "string" ? fuente : undefined);
   const matched = r.posts.filter((p) => p.reasons);
 
   return (
@@ -117,6 +118,16 @@ export default async function RadarPage() {
           <h2 id="mensajes" className="mt-4 text-sm font-semibold tracking-wide text-muted-foreground uppercase">
             Últimos 7 días {matched.length > 0 && `· ${matched.length} para ti`}
           </h2>
+          {r.only && (
+            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-muted/60 px-4 py-2 text-sm">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Solo mensajes de <span className="font-medium">{r.only.title}</span>
+              </span>
+              <Link href="/radar#mensajes" className="inline-flex min-h-8 items-center text-brand underline-offset-4 hover:underline">
+                Ver todas las fuentes
+              </Link>
+            </p>
+          )}
           {!r.posts.length ? (
             <EmptyState
               icon={Radio}
@@ -228,7 +239,7 @@ export default async function RadarPage() {
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Fuentes</CardTitle>
-              <CardDescription>Canales públicos, grupos con el bot y el foro Odum.</CardDescription>
+              <CardDescription>Canales públicos, grupos con el bot y el foro Odum. Toca un nombre para ver solo sus mensajes.</CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <AddChannelForm />
@@ -242,7 +253,14 @@ export default async function RadarPage() {
                         <Radio aria-hidden className="size-4 shrink-0 text-muted-foreground" />
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className={cn("truncate text-sm font-medium", !s.enabled && "text-muted-foreground line-through")}>{s.title}</p>
+                        <Link
+                          href={`/radar?fuente=${encodeURIComponent(s.id)}#mensajes`}
+                          title={`Ver solo los mensajes de ${s.title}`}
+                          aria-current={r.only?.id === s.id || undefined}
+                          className={cn("block truncate text-sm font-medium underline-offset-4 hover:underline", !s.enabled && "text-muted-foreground line-through", r.only?.id === s.id && "text-brand")}
+                        >
+                          {s.title}
+                        </Link>
                         <p className="truncate text-xs text-muted-foreground">
                           {s.lastError ? <span className="text-danger">No se pudo leer</span> : `Revisado ${timeAgo(s.lastCheckedAt)}`}
                         </p>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzeDealText, extractCoupons } from "./index";
+import { analyzeDealText, dealCard, extractCoupons } from "./index";
 import { isOdum, parseForumFeed, parseForumTopic, postUrl } from "./forum";
 
 const FEED = `<rss><channel><title>OFERTAS</title><link>https://odum.cl/comunidad/ofertas.243/</link>
@@ -37,6 +37,12 @@ describe("foro Odum", () => {
     expect(p.photo).toBe("https://odum.cl/attachments/p8-jpg.41621/");
     expect(analyzeDealText(p.text).prices).toEqual([68416, 80490]);
     expect(extractCoupons(p.text).map((c) => c.code)).toEqual(["COSMO10"]);
+  });
+
+  it("el monto de un cupón no es el precio de un producto", () => {
+    expect(dealCard({ text: "ALERTA DE CUPÓN $2.500 OFF en compras sobre 20 mil\n$2.500 OFF\nPago mínimo $20.000\nTope $15.000" }).now).toBeUndefined();
+    expect(dealCard({ text: "Mouse inalámbrico Logitech $19.990\n$2.500 OFF con cupón" }).now).toBe(19990);
+    expect(dealCard({ text: "Mouse inalámbrico Logitech\nAntes $29.990 ahora $19.990" })).toMatchObject({ before: 29990, now: 19990 });
   });
 
   it("sin mensaje legible no inventa nada", () => {

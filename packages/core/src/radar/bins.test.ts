@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { binMatches, cardCategory, cardNetwork, extractBins, findBins, parseBin } from "./bins";
+import { binMatches, binSearch, cardCategory, cardNetwork, extractBins, findBins, parseBin } from "./bins";
 
 describe("extractBins", () => {
   it("toma los BIN de un descuento bancario", () => {
@@ -73,6 +73,13 @@ describe("findBins: BIN en una conversación de grupo", () => {
     expect(cardCategory("Santander débito")).toEqual({ type: "debito" });
     expect(cardCategory("crédito y débito")).toEqual({});
     expect(cardCategory("oferta Black Friday")).toEqual({});
+    expect(cardCategory("CMR Visa Elite")).toEqual({ tier: "elite" });
+    expect(cardCategory("Itaú Legend")).toEqual({ tier: "legend" });
+    expect(cardCategory("la wordmember límited")).toEqual({ tier: "worldmember" });
+    const cmr = { bank: "Banco Falabella / CMR", bin: "465375", type: "credito", tier: "elite" } as const;
+    expect(["cmr", "falabella", "cmr elite", "Crédito visa"].every((q) => binSearch(cmr, q))).toBe(true);
+    expect(["bci", "cmr gold", "bci credito"].some((q) => binSearch(cmr, q))).toBe(false);
+    expect(binSearch({ bank: "BancoEstado", bin: "434559", type: "debito", tier: null }, "cuenta rut")).toBe(true);
     expect(cardCategory("Visa Signature crédito")).toEqual({ type: "credito", tier: "signature" });
   });
 });
