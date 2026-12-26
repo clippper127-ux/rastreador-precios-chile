@@ -73,7 +73,8 @@ function tileFor(a: Element): HTMLElement | null {
  * envuelve toda la tarjeta y su texto incluye precios y cuotas): nombre/título → alt de imagen → title → link.
  */
 function titleIn(tile: HTMLElement, a: HTMLAnchorElement): string {
-  const named = [...tile.querySelectorAll("[class*=name i],[class*=title i],h2,h3,h4")]
+  // En las tiendas VTEX "productBrandName" es la marca (o el laboratorio), no el producto.
+  const named = [...tile.querySelectorAll("[class*=name i]:not([class*=productBrandName]),[class*=title i],h2,h3,h4")]
     .map((e) => e.textContent?.trim())
     .find((t) => !!t && t.length > 5 && t.length <= 150 && !t.includes("$"));
   const candidates = [named, tile.querySelector("img")?.getAttribute("alt"), a.getAttribute("title"), a.textContent?.trim()];

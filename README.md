@@ -189,7 +189,8 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
 - **Comparar remedios** (`/remedios`, `packages/core/src/pharmacy.ts`): Ahumada, Farmex, EcoFarmacias, Dr. Simi y El Químico. Solo
   junta la misma dosis, formato y combinación, por precio de cada comprimido. No guarda lo que se busca. Novasalud no permite
   consultas de programas: se abre con un botón y la extensión (0.4+) lee la página abierta y pasa los precios directo a la pestaña
-  de la app, sin servidor. Lo mismo con Cruz Verde y Salcobrand si aún no hay precio guardado de ese remedio.
+  de la app, sin servidor. Lo mismo con Cruz Verde y Salcobrand si aún no hay precio guardado de ese remedio, y con Dr. Simi
+  (extensión 0.5+), que rechaza las consultas desde el servidor.
 - **Catálogo de farmacias** (`pharmacy_items`, `packages/core/src/pharmacy-catalog.ts`, `.github/workflows/farmacias.yml`): Cruz
   Verde, Salcobrand y Meki no tienen un buscador que se pueda consultar, pero publican el mapa de sus productos. Cada 4 horas se
   leen de a una las fichas de remedios que tocan (precio normal, de oferta y con convenio) y la app busca en lo guardado (hasta 4

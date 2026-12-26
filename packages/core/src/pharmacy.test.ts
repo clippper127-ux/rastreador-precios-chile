@@ -119,6 +119,9 @@ describe("farmacias que abre la persona", () => {
   it("dominios exactos y búsqueda marcada para la extensión", () => {
     expect(visitPharmacyForUrl("https://www.cruzverde.cl/search?query=x")?.id).toBe("cruzverde");
     expect(visitPharmacyForUrl("https://cruzverde.cl.evil.com/")).toBeUndefined();
+    const simi = VISIT_PHARMACIES.find((p) => p.id === "drsimi")!;
+    expect(simi.openUrl("losartan 50 mg")).toBe("https://www.drsimi.cl/losartan%2050%20mg?_q=losartan%2050%20mg&map=ft#rq=losartan%2050%20mg");
+    expect(offersFromPage("drsimi", "losartan 50 mg", [{ url: "https://drsimi.cl/losartan-potasico-50-mg-30-comprimidos-recubiertos/p", title: "Losartán potásico 50 mg 30 comprimidos recubiertos", priceNormal: 1560, stockStatus: "in_stock" }])).toMatchObject([{ url: "https://www.drsimi.cl/losartan-potasico-50-mg-30-comprimidos-recubiertos/p", priceNormal: 1560 }]);
     expect(VISIT_PHARMACIES.every((p) => p.openUrl("losartan 50 mg").endsWith("#rq=losartan%2050%20mg"))).toBe(true);
   });
 });

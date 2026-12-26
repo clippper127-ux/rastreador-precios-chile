@@ -138,6 +138,8 @@ export const VISIT_PHARMACIES: (ExtensionStore & { openUrl(query: string): strin
   [
     ["cruzverde", "Cruz Verde", "cruzverde.cl", (q: string) => `https://www.cruzverde.cl/search?query=${encodeURIComponent(q)}`],
     ["salcobrand", "Salcobrand", "salcobrand.cl", (q: string) => `https://salcobrand.cl/search_result?query=${encodeURIComponent(q)}`],
+    // Su buscador rechaza al servidor de la app, pero responde en el navegador de la persona.
+    ["drsimi", "Dr. Simi", "drsimi.cl", (q: string) => `https://www.drsimi.cl/${encodeURIComponent(q)}?_q=${encodeURIComponent(q)}&map=ft`],
     // No se conoce la dirección de su buscador: se abre la portada y la persona busca ahí.
     ["novasalud", "Novasalud", "novasalud.cl", () => "https://www.novasalud.cl/"],
   ] as const
@@ -175,7 +177,10 @@ export function offersFromPage(pharmacyId: string, query: string, results: unkno
   return results.slice(0, 60).flatMap((r): MedicineOffer[] => {
     const c = sanitizeCapture(r);
     if (!c || visitPharmacyForUrl(c.url)?.id !== p.id || !words.some((w) => foldText(c.title).includes(w.length > 5 ? w.slice(0, -1) : w))) return [];
-    return [{ ...c, storeId: p.id }];
+    // La captura quita el "www", y sin él Dr. Simi manda a su portada en vez de la ficha.
+    const url = new URL(c.url);
+    if (url.hostname === p.domain) url.hostname = new URL(p.openUrl("")).hostname;
+    return [{ ...c, url: url.toString(), storeId: p.id }];
   });
 }
 

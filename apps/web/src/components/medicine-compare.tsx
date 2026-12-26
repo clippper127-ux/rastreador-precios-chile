@@ -32,7 +32,7 @@ export function MedicineCompare() {
   const [answer, setAnswer] = useState<PharmacyAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const [ext, setExt] = useState(false);
+  const [version, setVersion] = useState(0);
   /** Lo que la extensión leyó en las páginas que abriste. Vive solo en esta pestaña. */
   const [visited, setVisited] = useState<Record<string, MedicineOffer[]>>({});
   const query = answer?.query;
@@ -42,8 +42,7 @@ export function MedicineCompare() {
       if (e.source !== window || e.origin !== location.origin) return;
       const d = e.data as { source?: string; type?: string; version?: string; pharmacy?: { id?: unknown; query?: unknown; results?: unknown } } | null;
       if (d?.source !== "rastreador-ext") return;
-      // Las versiones anteriores a la 0.4 no leen farmacias.
-      if (d.type === "ready") setExt(Number.parseFloat(d.version ?? "0") >= 0.4);
+      if (d.type === "ready") setVersion(Number.parseFloat(d.version ?? "0") || 0);
       if (d.type === "pharmacy" && d.pharmacy && query && d.pharmacy.query === query) {
         const id = String(d.pharmacy.id);
         const offers = offersFromPage(id, query, d.pharmacy.results);
@@ -84,6 +83,12 @@ export function MedicineCompare() {
   );
   // Las que ya entregaron precios no hace falta abrirlas a mano.
   const toVisit = VISIT_PHARMACIES.filter((p) => visited[p.id] || !answer?.found.some((f) => f.store === p.name && f.offers.length));
+  // Las versiones anteriores a la 0.4 no leen farmacias, y Dr. Simi se lee desde la 0.5.
+  const ext = version >= 0.4;
+  const oldForSimi = ext && version < 0.5 && toVisit.some((p) => p.id === "drsimi");
+  // Lo que ya abriste a mano deja de faltar.
+  const failed = answer?.failed.filter((f) => !VISIT_PHARMACIES.some((p) => p.name === f.store && visited[p.id])) ?? [];
+  const canOpen = toVisit.filter((p) => failed.some((f) => !f.limited && f.store === p.name));
   // "eutirox" → ofrece ver todo lo que trae levotiroxina.
   const active = result?.active && query && !foldText(query).includes(result.active.slice(0, -1)) ? result.active : undefined;
   const dose = query?.match(/\d+(?:[.,]\d+)?\s*(?:mg|mcg|g)\b/i)?.[0];
@@ -139,11 +144,27 @@ export function MedicineCompare() {
 
       {answer && result && (
         <div className={cn("flex flex-col gap-4", pending && "opacity-60")}>
-          {answer.failed.length > 0 && (
-            <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">
-              Faltan precios de {answer.failed.map((f) => f.store).join(", ")}.{" "}
-              {answer.failed.some((f) => f.limited) ? "Hubo muchas búsquedas seguidas: espera un minuto y toca Comparar otra vez." : "No respondió ahora."}
-            </p>
+          {failed.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-caution-soft p-3 text-sm text-caution">
+              <p>
+                Faltan precios de {failed.map((f) => f.store).join(", ")}.{" "}
+                {failed.some((f) => f.limited)
+                  ? "Hubo muchas búsquedas seguidas: espera un minuto y toca Comparar otra vez."
+                  : !canOpen.length
+                    ? "No respondió ahora."
+                    : ext && !oldForSimi
+                      ? "Ábrela y se suman solos."
+                      : "Ábrela para verlos."}
+              </p>
+              {canOpen.map((p) => (
+                <Button key={p.id} asChild variant="outline" size="sm" className="text-foreground">
+                  <a href={p.openUrl(answer.query)} target="_blank" rel="noopener noreferrer">
+                    Abrir {p.name}
+                    <ExternalLink aria-hidden />
+                  </a>
+                </Button>
+              ))}
+            </div>
           )}
           {active && (
             <Button
@@ -197,6 +218,7 @@ export function MedicineCompare() {
                 ? "Ábrelas aquí y la extensión suma sus precios a la comparación. En Novasalud, busca el remedio en su página."
                 : "De estas no tengo precios para tu búsqueda: ábrelas y compara a mano. En el computador, con la extensión actualizada, sus precios se suman solos."}
             </p>
+            {oldForSimi && <p className="text-sm text-caution">Para sumar Dr. Simi, actualiza la extensión: en chrome://extensions toca el ícono de recargar.</p>}
             <div className="flex flex-wrap gap-2">
               {toVisit.map((p) => (
                 <Button key={p.id} asChild variant={visited[p.id] ? "secondary" : "outline"} size="sm">
