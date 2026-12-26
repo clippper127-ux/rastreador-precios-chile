@@ -84,6 +84,13 @@ describe("findBins: BIN en una conversación de grupo", () => {
   });
 });
 
+it("el código de un producto no es un BIN aunque antes se hablara de tarjetas", () => {
+  const asked = ["alguien tiene los digitos de una visa de credito?"];
+  expect(findBins("📷 Leído de la imagen:\nZapatilla Puma Mujer 397462 19\nTienda: Mercado Libre\n$64.990 -> $26.990 (58%)", asked)).toEqual([]);
+  expect(findBins("Zapatilla Puma 397462 $64.990 → $26.990", asked)).toEqual([]);
+  expect(findBins("397462", asked)).toHaveLength(1);
+});
+
 it("BIN a mano: solo 6 dígitos exactos", () => {
   expect(parseBin("4567 89")).toBe("456789");
   expect(parseBin("4567 8912 3456 7890")).toBeUndefined();

@@ -117,6 +117,8 @@ export function findBins(text: string, before: string[] = []): FoundBin[] {
   }
   const f = foldText(text);
   if (text.length > 120 || CARDING.test(f) || VERIFICATION.test(f) || /https?:/.test(f)) return [];
+  // Ficha de un producto ("Zapatilla Puma 397462 $64.990 -> $26.990"): el número es su código.
+  if (/leido de la imagen/.test(f) || /\$\s?[\d.]+\s*(->|→)/.test(text)) return [];
   const found: string[] = [];
   for (const m of text.matchAll(BIN_RE)) {
     const after = text.slice((m.index ?? 0) + m[0].length);
