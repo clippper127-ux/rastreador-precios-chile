@@ -76,10 +76,27 @@ describe("respuestas del bot", () => {
       "2026-12-22",
     );
     expect(html).toContain("<code>PARIS10</code>");
-    expect(html).toContain("&lt;b&gt;10%");
+    expect(html).toContain("10%&lt;/b&gt;");
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("VIEJO10");
     expect(html).toContain("Sigo revisando");
+    expect(html).toContain("<b>Descuentos en Paris</b>");
+  });
+
+  it("dice la tienda, en qué aplica y hasta cuándo; los de servicios no se ofrecen a quien busca un producto", () => {
+    const promo = (bank: string, detail: string, url: string) => ({ type: "campana" as const, bank, store: "Palumbo", benefit: "40% de descuento, los miércoles", detail, validUntil: "2026-12-31", source: { kind: "banco" as const, title: bank, url, works: null, date: "2026-12-26" } });
+    const items = [promo("Itaú", "40% en todos los productos", "https://itaubeneficios.cl/x/"), promo("Banco Ripley", "40% en corte de pelo", "https://otro.cl/a")];
+    const { html } = huntReplyFrom(items, "palumbo", "https://app.test/x", true, "2026-12-26", "cera");
+    expect(html).toBe(
+      [
+        "<b>Descuentos en Palumbo</b> (buscaste “cera”)",
+        "💳 <b>Pagando con tarjeta o convenio</b>",
+        '• <b>Itaú</b>: 40% de descuento, los miércoles\nEn toda la compra · hasta el 31/12 · <a href="https://itaubeneficios.cl/x/">página del banco</a>',
+        "Hay 1 más solo para servicios: no sirve para comprar “cera”.",
+        "<i>Confírmalos antes de pagar.</i>",
+      ].join("\n\n"),
+    );
+    expect(huntReplyFrom([], "palumbo", "", true, "2026-12-26").html).toBe("No encontré descuentos vigentes en <b>Palumbo</b>.");
   });
 });
 

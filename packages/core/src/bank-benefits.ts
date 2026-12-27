@@ -148,7 +148,7 @@ export function parseItau(html: string, store: string, today: string): HuntPromo
 // ─── Banco Security: su página de beneficios tiene buscador ──────────────────────────────────────
 
 export function parseSecurity(html: string, store: string, today: string): HuntPromoCandidate[] {
-  return [...html.matchAll(/<article data-history-node-id="\d+">\s*<a href="(https:\/\/personas\.bancosecurity\.cl\/[^"]+)"[\s\S]*?<\/article>/g)].flatMap(([card, url]) => {
+  return [...html.matchAll(/<article\s+data-history-node-id="\d+">\s*<a href="(https:\/\/personas\.bancosecurity\.cl\/[^"]+)"[\s\S]*?<\/article>/g)].flatMap(([card, url]) => {
     const data = card.slice(card.indexOf("data-container"));
     const name = text(data.match(/>\s*<div>([\s\S]*?)<\/div>/)?.[1]);
     const label = text(card.match(/beneficio-label">([\s\S]*?)<\/span>/)?.[1]);
@@ -204,6 +204,25 @@ export function parseEncuentraTuDescuento(html: string, store: string, today: st
     }
   }
   return out;
+}
+
+// ─── La ficha de cada descuento: en qué aplica ───────────────────────────────
+
+/** Dónde está el texto del beneficio en la ficha de cada sitio. */
+const DETAIL: [RegExp, (html: string) => string | undefined][] = [
+  [/^https:\/\/www\.bancofalabella\.cl\//, (h) => h.match(/class="DetailBanner_wrapper-content[^>]*>([\s\S]*?)<\/div>/)?.[1]],
+  [/^https:\/\/itaubeneficios\.cl\//, (h) => h.match(/texto__block-1[^>]*>([\s\S]*?)<\/div>/)?.[1]],
+  [/^https:\/\/personas\.bancosecurity\.cl\//, (h) => h.match(/<h1[\s\S]*?<\/h1>[\s\S]*?<div>\s*(<p>[\s\S]*?)<\/div>/)?.[1]],
+  [/^https:\/\/www\.encuentratudescuento\.cl\//, (h) => h.match(/Letra chica[^<]*<\/summary>([\s\S]*?)<\/details>/)?.[1]],
+];
+
+/** Texto del beneficio en su ficha, sin formato. */
+export function benefitDetail(html: string, url: string): string | undefined {
+  const raw = DETAIL.find(([at]) => at.test(url))?.[1](html);
+  // Encuentra Tu Descuento copia la letra chica con etiquetas escapadas ("&lt;p&gt;"): se limpia dos veces.
+  const t = text(text(raw?.replace(/<\/(p|li)>/g, " · </$1>"))).replace(/https?:\/\/\S+\s*/g, "").replace(/(\s*·)+\s*/g, " · ").replace(/([.:!?]) ·/g, "$1").replace(/^ · | · $/g, "").trim();
+  if (!t) return undefined;
+  return t.length > 400 ? `${t.slice(0, 400).replace(/\s+\S*$/, "")}…` : t;
 }
 
 /** Primero las páginas de los bancos; al final, la que completa a los que no se pueden leer. */

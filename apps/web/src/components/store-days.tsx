@@ -7,27 +7,17 @@ import { cn } from "@/lib/utils";
 /** Las categorías van en minúscula; lo anotado a mano ya viene escrito como corresponde. */
 const topicText = (d: StoreDay) => (d.match ? d.on : d.on?.toLowerCase());
 
-/** Tiendas con descuento según el día, de páginas oficiales y de los canales de la persona. Primero las que sirven para lo buscado. */
-export function StoreDays({ fits, others }: { fits: StoreDay[]; others: StoreDay[] }) {
-  if (!fits.length && !others.length) return null;
+/** Descuentos por día de las tiendas donde apareció lo buscado, de páginas oficiales y de los canales de la persona. */
+export function StoreDays({ deals }: { deals: StoreDay[] }) {
+  if (!deals.length) return null;
   return (
     <section aria-labelledby="dias" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
       <h2 id="dias" className="flex items-center gap-2 font-medium">
         <CalendarDays aria-hidden className="size-4 shrink-0" />
-        Tiendas con descuento por día
+        Descuentos por día en estas tiendas
       </h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        {fits.length ? "De las páginas de los bancos y de tus canales de Telegram. Confirma las condiciones antes de pagar." : "No encontramos descuentos por día para lo que buscas."}
-      </p>
-      {fits.length > 0 && <List deals={fits} />}
-      {others.length > 0 && (
-        <details className="mt-2">
-          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium text-brand hover:underline">
-            Ver descuentos de otras tiendas ({others.length})
-          </summary>
-          <List deals={others} />
-        </details>
-      )}
+      <p className="mt-1 text-sm text-muted-foreground">De las páginas de los bancos y de tus canales de Telegram. Confirma las condiciones antes de pagar.</p>
+      <List deals={deals} />
     </section>
   );
 }

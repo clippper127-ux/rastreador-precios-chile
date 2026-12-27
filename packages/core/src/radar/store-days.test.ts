@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayFits, dayText, nextValid, parseStoreDay, sameStore, storeDays } from "./store-days";
+import { dayFits, dayText, nextValid, parseStoreDay, sameStore, storeDays, daysForSearch } from "./store-days";
 
 const at = (d: string) => new Date(`${d}T15:00:00Z`);
 const post = (d: string, text: string) => ({ text, links: [], postedAt: at(d) });
@@ -68,5 +68,24 @@ describe("descuentos de tiendas por día", () => {
     expect(dayText({ days: [1, 3, 5], until: "2026-12-23" })).toBe("Lunes, miércoles y viernes, hasta el 23/12");
     expect(dayText({ days: [], until: "2026-12-27" })).toBe("Todos los días hasta el 27/12");
     expect(sameStore("Falabella", "falabella.com")).toBe(true);
+  });
+});
+
+describe("daysForSearch", () => {
+  const seen = "2026-12-25";
+  const days = [
+    { store: "Beauty Plus", percent: 40, days: [3], on: "Belleza", seen },
+    { store: "Falabella", percent: 20, days: [2], on: "Belleza", seen },
+    { store: "Falabella", percent: 20, days: [2], on: "Mascotas", seen },
+    { store: "Pichara", percent: 20, days: [4], on: "Belleza", seen },
+  ];
+  const titles = ["Cera L'Oréal Tecni Art belleza 150 ml"];
+  const names = (query: string, stores: string[]) => daysForSearch(days, query, titles, stores).map((d) => `${d.store} ${d.on}`);
+  it("solo tiendas donde apareció el producto, y solo lo que le sirve", () => {
+    expect(names("cera loreal tecni art belleza", ["Mercado Libre", "Falabella"])).toEqual(["Falabella Belleza"]);
+    expect(names("cera loreal tecni art belleza", ["Mercado Libre"])).toEqual([]);
+  });
+  it("también la tienda que la búsqueda nombra", () => {
+    expect(names("belleza pichara", [])).toEqual(["Pichara Belleza"]);
   });
 });

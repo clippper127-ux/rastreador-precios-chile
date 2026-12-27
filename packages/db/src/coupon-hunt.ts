@@ -1,5 +1,6 @@
 import {
   BENEFIT_SOURCES,
+  benefitDetail,
   HUNT_ANGLES,
   anonymize,
   askLlmJson,
@@ -325,8 +326,28 @@ export async function searchBankBenefits(store: string, read: typeof safeFetch =
     }),
   );
   const complete = pages.filter((p) => p.items && p.source.complete).map((p) => p.source.bank!);
+  const items = officialFirst(pages.flatMap((p) => p.items ?? []), complete);
+  // La ficha de cada uno dice en qué aplica ("40% en Palumbo" es solo para servicios). Si no se puede leer, queda sin decirlo.
+  const urls = [...new Set(items.map((p) => p.source.url).filter((u): u is string => !!u))].slice(0, 10);
+  const details = new Map(
+    await Promise.all(
+      urls.map(async (url): Promise<[string, string | undefined]> => {
+        try {
+          if (!(await robotsAllow(new URL(url)))) return [url, undefined];
+          const res = await read(url);
+          return [url, res.ok ? benefitDetail(await res.text(), url) : undefined];
+        } catch {
+          return [url, undefined];
+        }
+      }),
+    ),
+  );
   return {
-    items: officialFirst(pages.flatMap((p) => p.items ?? []), complete),
+    items: items.map((p) => {
+      const detail = details.get(p.source.url ?? "");
+      // Con la ficha a la vista sobra el "Mira en su página…".
+      return detail ? { ...p, detail, conditions: p.conditions?.replace(/( · )?Mira en su página.*$/, "") || undefined } : p;
+    }),
     log: pages.map((p) => `${p.source.label}: ${p.items ? (p.items.length ? `${p.items.length} ${p.items.length === 1 ? "campaña" : "campañas"}` : "nada") : "no se pudo leer"}`),
   };
 }
@@ -701,10 +722,10 @@ export async function storeExtras(db: Database, userId: string, store: string): 
   const same = <T extends { store?: string }>(x: T) => !!x.store && foldText(x.store) === foldText(store);
   const items = [...hunts.flatMap((h) => h.c as HuntItem[]), ...(await searchRadar(db, store, undefined, 7))].filter(same);
   const coupon = mergeHunt(items, today).find((c) => c.status === "vigente" && c.confidence !== "baja");
-  const promo = mergePromos(items, today).find((p) => p.status === "vigente" && p.confidence !== "baja");
+  const promo = mergePromos(items, today).find((p) => p.status === "vigente" && p.confidence !== "baja" && !p.servicesOnly);
   const clip = (s: string) => (s.length > 90 ? `${s.slice(0, 89)}…` : s);
   return [
     coupon && `🎟️ Prueba el cupón ${coupon.code}${coupon.benefit ? ` (${clip(coupon.benefit)})` : ""}`,
-    promo && `💳 ${promo.bank}: ${clip(promo.benefit)}`,
+    promo && `💳 ${promo.bank}: ${clip(promo.benefit)}${promo.applies ? ` (${promo.applies.toLowerCase()})` : ""}`,
   ].filter((x): x is string => !!x);
 }

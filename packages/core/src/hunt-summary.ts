@@ -1,4 +1,4 @@
-import { looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem } from "./coupon-hunt";
+import { looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, appliesTo } from "./coupon-hunt";
 import { foldText } from "./search";
 
 /* La respuesta corta del buscador de cupones: qué hay, qué no hay y dónde se buscó. */
@@ -25,7 +25,8 @@ export const isConfirmed = (c: HuntCoupon) => c.sources.some((s) => s.works === 
 /** Lo que da el código, si el texto de verdad lo dice (los mensajes dejan restos como ")", "💛" o ", te queda en:"). */
 export function cleanBenefit(text?: string): string | undefined {
   const t = text?.replace(/^[^\p{L}\d$]+/u, "").trim();
-  if (!t || /queda en/i.test(t) || !/\d\s?%|\$\s?\d|gratis|\d\s?x\s?\d|cuotas|descuento|dcto/i.test(t)) return undefined;
+  // "o $53.363 llevando 2 con cupón OTRO10" habla de otro cupón.
+  if (!t || /queda en|^o \$|con cup[oó]n/i.test(t) || !/\d\s?%|\$\s?\d|gratis|\d\s?x\s?\d|cuotas|descuento|dcto/i.test(t)) return undefined;
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
@@ -35,6 +36,12 @@ export function splitCoupons(coupons: HuntCoupon[], max = 5): { best: HuntCoupon
   const usable = coupons.filter((c) => c.status === "vigente").sort((a, b) => value(b) - value(a) || (b.lastSeen ?? "").localeCompare(a.lastSeen ?? ""));
   const doubtful = coupons.filter((c) => c.status === "dudoso");
   return { best: usable.slice(0, max), rest: [...usable.slice(max), ...doubtful] };
+}
+
+/** Quien busca un producto no puede usar los descuentos que son solo para servicios: van aparte. */
+export function splitServices(promos: HuntPromo[], product: string): { usable: HuntPromo[]; services: HuntPromo[] } {
+  const apart = !!product.trim() && !/servicio/i.test(product) && !appliesTo(`en ${product}`)?.servicesOnly;
+  return { usable: promos.filter((p) => !apart || !p.servicesOnly), services: promos.filter((p) => apart && p.servicesOnly) };
 }
 
 export interface HuntSummary {
@@ -47,9 +54,9 @@ export interface HuntSummary {
   numbers: number;
 }
 
-export function huntSummary(items: HuntItem[], store: string, today: string, active = false): HuntSummary {
+export function huntSummary(items: HuntItem[], store: string, today: string, active = false, product = ""): HuntSummary {
   const coupons = mergeHunt(items, today);
-  const promos = mergePromos(items, today);
+  const promos = splitServices(mergePromos(items, today), product).usable;
   const count = <T extends { status: string }>(list: T[], ...st: string[]) => list.filter((x) => st.includes(x.status)).length;
   const codes = { sure: coupons.filter((c) => c.status === "vigente" && isConfirmed(c)).length, ok: count(coupons, "vigente"), maybe: count(coupons, "dudoso"), dead: count(coupons, "vencido") };
   const cards = { sure: 0, ok: count(promos, "vigente", "proxima"), maybe: count(promos, "dudosa"), dead: count(promos, "vencida") };

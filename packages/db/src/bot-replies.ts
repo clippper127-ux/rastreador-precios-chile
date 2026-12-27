@@ -12,6 +12,13 @@ import {
   onlyAsBrand,
   formatCLP,
   isRepeatDeal,
+  cleanBenefit,
+  huntStoreName,
+  type HuntPromo,
+  type HuntSource,
+  isBankPage,
+  isConfirmed,
+  splitServices,
   mergeHunt,
   mergePromos,
   muteWords,
@@ -383,25 +390,57 @@ export async function dropRequestReply(db: Database, userId: string, id: string)
 
 // ─── /buscar (internet) ──────────────────────────────────────────────────────
 
-export function huntReplyFrom(items: HuntItem[], term: string, url: string, done: boolean, today = chileToday()): BotReply {
+const dayMonth = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`;
+
+/** Resultado de una búsqueda para leer en el chat: de qué tienda es, qué da cada descuento, en qué aplica y hasta cuándo. */
+export function huntReplyFrom(items: HuntItem[], term: string, url: string, done: boolean, today = chileToday(), product = ""): BotReply {
   const coupons = mergeHunt(items, today).filter((c) => c.status !== "vencido");
-  const promos = mergePromos(items, today).filter((p) => p.status === "vigente" || p.status === "proxima");
-  const mark = { alta: "🟢", media: "🟡", baja: "⚪" } as const;
-  const src = (sources: { url?: string }[]) => {
-    const u = sources.find((s) => s.url)?.url;
-    return u ? ` · ${link(u, "fuente")}` : "";
+  const { usable, services } = splitServices(mergePromos(items, today), product);
+  const live = (p: HuntPromo) => p.status === "vigente" || p.status === "proxima";
+  const promos = usable.filter(live);
+  const store = escHtml(huntStoreName(term, items));
+  const what = product && product !== term ? ` (buscaste “${escHtml(product)}”)` : "";
+  const source = (sources: HuntSource[]) => {
+    const s = sources.find(isBankPage) ?? sources.find((x) => x.url && /^https?:/i.test(x.url));
+    return s && link(s.url, isBankPage(s) ? "página del banco" : "ver fuente");
   };
+  const line = (head: string, info: (string | undefined | false)[]) => [head, info.filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+  const more = (n: number) => (n > 0 ? [`Y ${n} más en la app.`] : []);
   const blocks = [
-    ...(coupons.length ? [`🎟️ <b>Cupones de "${escHtml(term)}"</b>`] : []),
-    ...coupons.slice(0, 8).map((c) => {
-      const info = [c.benefit && escHtml(short(c.benefit, 90)), c.validUntil && `hasta ${escHtml(c.validUntil)}`].filter(Boolean).join(" · ");
-      return `${mark[c.confidence]} <code>${escHtml(c.code)}</code>${info ? ` · ${info}` : ""}${src(c.sources)}`;
-    }),
-    ...(promos.length ? ["💳 <b>Bancos y tarjetas</b>"] : []),
-    ...promos.slice(0, 6).map((p) => `• <b>${escHtml(p.bank)}</b>: ${escHtml(short(p.benefit, 90))}${p.validUntil ? ` · hasta ${escHtml(p.validUntil)}` : ""}${src(p.sources)}`),
+    ...(coupons.length
+      ? [
+          "🎟️ <b>Códigos</b> (tócalos para copiarlos)",
+          ...coupons.slice(0, 6).map((c) => {
+            const benefit = cleanBenefit(c.benefit);
+            return line(`• <code>${escHtml(c.code)}</code>${benefit ? `: ${escHtml(short(benefit, 90))}` : ""}`, [
+              isConfirmed(c) ? "A alguien le funcionó" : c.status === "dudoso" ? "Dudoso" : "Sin confirmar",
+              c.validUntil && `hasta el ${dayMonth(c.validUntil)}`,
+              source(c.sources),
+            ]);
+          }),
+          ...more(coupons.length - 6),
+        ]
+      : []),
+    ...(promos.length
+      ? [
+          "💳 <b>Pagando con tarjeta o convenio</b>",
+          ...promos.slice(0, 6).map((p) =>
+            line(`• <b>${escHtml(p.bank)}</b>: ${escHtml(short(p.benefit, 90))}`, [
+              p.applies ? escHtml(p.applies) : /%|\$/.test(p.benefit) && "No dice en qué aplica",
+              p.status === "proxima" && p.validFrom && `desde el ${dayMonth(p.validFrom)}`,
+              p.validUntil && `hasta el ${dayMonth(p.validUntil)}`,
+              source(p.sources),
+            ]),
+          ),
+          ...more(promos.length - 6),
+        ]
+      : []),
   ];
-  if (!blocks.length) blocks.push(`No encontré cupones ni campañas vigentes de "${escHtml(term)}".`);
-  else blocks.push("<i>Confianza: 🟢 alta, 🟡 media, ⚪ baja. No los pruebo en la caja de la tienda.</i>");
+  const found = blocks.length > 0;
+  blocks.unshift(found ? `<b>Descuentos en ${store}</b>${what}` : `No encontré descuentos vigentes en <b>${store}</b>${what}.`);
+  const apart = services.filter(live).length;
+  if (apart) blocks.push(`Hay ${apart} más solo para servicios: no ${apart === 1 ? "sirve" : "sirven"} para comprar “${escHtml(product)}”.`);
+  if (found) blocks.push("<i>Confírmalos antes de pagar.</i>");
   if (!done) blocks.push("<i>Sigo revisando Telegram y otras fuentes: te escribo si aparece algo más.</i>");
   return { html: joinBlocks(blocks), buttons: urlButton("Ver detalle en la app", url) };
 }
@@ -437,7 +476,7 @@ export async function finishedHuntReply(db: Database, hunt: typeof schema.coupon
   const today = chileToday();
   const items = hunt.candidates as HuntItem[];
   const term = hunt.store || hunt.extra || "todas las tiendas";
-  if (!hunt.auto && !hunt.sentCodes.length) return huntReplyFrom(items, term, huntUrl(appUrl, hunt.id), true, today);
+  if (!hunt.auto && !hunt.sentCodes.length) return huntReplyFrom(items, term, huntUrl(appUrl, hunt.id), true, today, hunt.extra ?? "");
   const known = hunt.auto ? await knownCodes(db, hunt.userId, hunt.id) : new Set(hunt.sentCodes);
   const fresh = new Set(
     mergeHunt(items, today)

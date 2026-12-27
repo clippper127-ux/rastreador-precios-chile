@@ -17,6 +17,10 @@ export interface HuntRow {
   /** Es un código: se copia. */
   code: boolean;
   text: string;
+  /** En qué aplica: "Solo servicios". */
+  note?: string;
+  /** Lo que dice la ficha del descuento. */
+  detail?: string;
   /** "hace 4 días". */
   seen?: string;
   badge?: { text: string; variant: "deal" | "caution" | "danger" | "brand" | "outline" };
@@ -36,7 +40,7 @@ export function HuntList({ title, hint, best, rest, restTitle, placeholder }: { 
   const [typed, setTyped] = useState("");
   const [limit, setLimit] = useState(STEP);
   const words = foldText(typed).split(/\s+/).filter(Boolean);
-  const found = words.length ? rest.filter((r) => words.every((w) => foldText([r.lead, r.text, r.conditions, r.badge?.text].filter(Boolean).join(" ")).includes(w))) : rest;
+  const found = words.length ? rest.filter((r) => words.every((w) => foldText([r.lead, r.text, r.note, r.conditions, r.badge?.text].filter(Boolean).join(" ")).includes(w))) : rest;
   const shown = found.slice(0, limit);
   return (
     <section aria-labelledby={`${id}-t`} className="flex flex-col gap-3">
@@ -122,7 +126,10 @@ function Row({ r }: { r: HuntRow }) {
               {r.badge && <Badge variant={r.badge.variant}>{r.badge.text}</Badge>}
               {r.seen && <span className="ml-auto text-xs text-muted-foreground sm:hidden">{r.seen}</span>}
             </span>
-            <span className={cn("min-w-0 flex-1 text-sm [overflow-wrap:anywhere]", !open && "line-clamp-1")}>{r.text}</span>
+            <span className="flex min-w-0 flex-1 flex-col text-sm">
+              <span className={cn("[overflow-wrap:anywhere]", !open && "line-clamp-1")}>{r.text}</span>
+              {r.note && <span className="text-xs text-muted-foreground">{r.note}</span>}
+            </span>
             {r.seen && <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{r.seen}</span>}
           </span>
           <ChevronDown aria-hidden className={cn("size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none", open && "rotate-180")} />
@@ -132,7 +139,8 @@ function Row({ r }: { r: HuntRow }) {
       <div id={panel} hidden={!open} className="px-4 pb-4">
         {open && (
           <div className="flex flex-col gap-2 text-sm">
-            {r.conditions && <p>{r.conditions}</p>}
+            {r.detail && <p>{r.detail}</p>}
+            {r.conditions && <p className={cn(r.detail && "text-muted-foreground")}>{r.conditions}</p>}
             {!!r.bins?.length && (
               <p>
                 Tarjetas que empiezan con: <span className="font-mono font-medium">{r.bins.map((b) => `${b.slice(0, 4)} ${b.slice(4)}`).join(" · ")}</span>

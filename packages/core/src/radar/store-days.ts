@@ -243,6 +243,11 @@ export function namesStore(query: string, store: string): boolean {
   return words.some((_, i) => [1, 2, 3].some((n) => words.slice(i, i + n).join("") === storeKey(store)));
 }
 
+/** Los que se pueden usar en esta búsqueda: de una tienda donde apareció el producto (o que la búsqueda nombra) y que sirvan para él. */
+export function daysForSearch(days: StoreDay[], query: string, titles: string[], stores: string[]): StoreDay[] {
+  return days.filter((d) => (stores.some((s) => sameStore(s, d.store)) || namesStore(query, d.store)) && (d.wholeStore || dayFits(d, query, titles)));
+}
+
 /** El mejor para un producto: el mayor de los que valen hoy; si hoy no hay, el mayor de la semana. */
 export function bestDay(days: StoreDay[], today = chileDate()): StoreDay | undefined {
   const top = (list: StoreDay[]) => [...list].sort((a, b) => b.percent - a.percent)[0];

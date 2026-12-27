@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isBankPage, officialFirst, parseEncuentraTuDescuento, parseFalabella, parseItau, parseSecurity } from "./bank-benefits";
+import { appliesTo, mergePromos } from "./coupon-hunt";
+import { splitServices } from "./hunt-summary";
+import { benefitDetail, isBankPage, officialFirst, parseEncuentraTuDescuento, parseFalabella, parseItau, parseSecurity } from "./bank-benefits";
 
 const today = "2026-12-26";
 
@@ -41,7 +43,7 @@ it("Itaú: ignora lo comentado en la página", () => {
 
 it("Security: descarta los cupones agotados", () => {
   const card = (name: string, label: string) =>
-    `<article data-history-node-id="1"> <a href="https://personas.bancosecurity.cl/beneficios/x" class="c"><span class="coh-inline-element beneficio-label"> <div>${label}</div> </span><div class="coh-container data-container z" > <div>${name}</div><div class="coh-container description z" > <div>Con tu Tarjeta One.</div></div><i class="las la-calendar-day"></i> Todos los días</div></a></article>`;
+    `<article  data-history-node-id="1">  <a href="https://personas.bancosecurity.cl/beneficios/x" class="c"><span class="coh-inline-element beneficio-label"> <div>${label}</div> </span><div class="coh-container data-container z" > <div>${name}</div><div class="coh-container description z" > <div>Con tu Tarjeta One.</div></div><i class="las la-calendar-day"></i> Todos los días</div></a></article>`;
   expect(parseSecurity(card("Lipka - Mastercard", "20% dcto."), "lipka", today)[0]).toMatchObject({ store: "Lipka", benefit: "20% de descuento, todos los días", conditions: "Con tu Tarjeta One." });
   expect(parseSecurity(card("AGOTADO Mercado Libre - Mastercard", "CUPONES AGOTADOS"), "Mercado Libre", today)).toEqual([]);
 });
@@ -62,5 +64,36 @@ describe("Encuentra Tu Descuento", () => {
   });
   it("la página del banco manda sobre lo que dice este sitio", () => {
     expect(officialFirst(parseEncuentraTuDescuento(html, "Palumbo", today), ["Banco Falabella"]).map((p) => p.bank)).toEqual(["Banco Ripley"]);
+  });
+});
+
+describe("en qué aplica un descuento", () => {
+  it("lo dice con las palabras de la ficha, y si no lo dice no adivina", () => {
+    const label = (t: string) => appliesTo(t)?.label;
+    expect(label("40% en corte de pelo, brushing, coloración y muchos más servicios. Se puede usar el servicio de lunes a jueves")).toBe("Solo servicios");
+    expect(label("20% en corte · 40% alisado Damara · 20% tratamientos marcas (Nashi, Medavita)")).toBe("Solo servicios");
+    expect(label("20% en servicios de peluquería y en productos Kerastase")).toBe("Servicios y productos");
+    expect(label("25% todos los jueves en medicamentos y vitaminas pagando el total de su boleta")).toBe("Medicamentos y vitaminas");
+    expect(label("En medicamentos genéricos. Servicio de enfermería sólo en algunos centros")).toBe("Solo medicamentos genéricos");
+    expect(label("En medicamentos y artículos de cuidado personal")).toBe("Medicamentos y cuidado personal");
+    expect(label("Obtén un 40% de descuento en tus compras realizadas en Farmacias Ahumada")).toBe("En toda la compra");
+    expect(label("20% los lunes, con tu tarjeta de crédito en tienda física y online")).toBeUndefined();
+    expect(label("20% de descuento. No incluye servicio de despacho")).toBeUndefined();
+  });
+  it("lee la ficha, aunque traiga etiquetas escapadas", () => {
+    const html = `<details><summary class="x">Letra chica (texto de la fuente oficial)</summary><p>Con tus Tarjetas &lt;p&gt;40% en corte de pelo. Obtén en https://simple.ripley.cl/x?a=1&amp;amp;b=2 hoy&lt;/p&gt;</p></details>`;
+    expect(benefitDetail(html, "https://www.encuentratudescuento.cl/detalle.php?ref=a1")).toBe("Con tus Tarjetas 40% en corte de pelo. Obtén en hoy");
+    expect(benefitDetail("<p>otra página</p>", "https://www.encuentratudescuento.cl/detalle.php?ref=a1")).toBeUndefined();
+  });
+  it("quien busca un producto no ve los de servicios como opción", () => {
+    const promo = { type: "campana" as const, bank: "Banco Ripley", store: "Palumbo", benefit: "40% de descuento", detail: "40% en corte de pelo", validUntil: "2026-12-31", source: { kind: "sitio-cupones" as const, title: "x", date: today, works: null } };
+    const promos = mergePromos([promo], today);
+    expect(promos[0]).toMatchObject({ applies: "Solo servicios", servicesOnly: true });
+    expect(splitServices(promos, "cera")).toMatchObject({ usable: [], services: [{ bank: "Banco Ripley" }] });
+    // Un resumen de la misma ficha no se suma como otro descuento.
+    const url = "https://www.bancofalabella.cl/descuentos/detalle/palumbo-mallplaza";
+    expect(mergePromos([{ ...promo, source: { ...promo.source, kind: "banco", url } }, { ...promo, detail: undefined, benefit: "20% de Descuento", source: { ...promo.source, url: "https://www.bancofalabella.cl/descuentos/detalle/jueves-de-belleza" } }], today)).toHaveLength(1);
+    expect(splitServices(promos, "").usable).toHaveLength(1);
+    expect(splitServices(promos, "alisado").usable).toHaveLength(1);
   });
 });

@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, namesStore, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, ExternalLink, SearchX } from "lucide-react";
@@ -169,12 +169,8 @@ async function Results({
   const [history, coupons, days] = await Promise.all([seenFor(mentions, shown), couponList, dayList]);
   // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
   const titles = shown.map((g) => g.title);
-  const useful = (d: StoreDay) => {
-    const here = inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, d.store)) || namesStore(q.raw, d.store);
-    return dayFits(d, q.raw, titles) ? !!d.on || here : !!d.wholeStore && here;
-  };
-  const fits = days.filter(useful);
-  const dayPanel = !waiting && <StoreDays fits={fits} others={days.filter((d) => !fits.includes(d))} />;
+  const fits = daysForSearch(days, q.raw, titles, inStores.map((s) => names[s.storeId] ?? s.storeId));
+  const dayPanel = !waiting && <StoreDays deals={fits} />;
   // Cuántos productos parecidos (accesorios, juegos, otras palabras) quedaron fuera de la búsqueda exacta.
   const hidden = loose ? 0 : groupResults(all, q, { loose: true }).length - groups.length;
   const base = `/buscar?q=${encodeURIComponent(q.raw)}`;

@@ -1,4 +1,4 @@
-import { chileToday, cleanBenefit, couponSite, formatCLP, huntPlaces, huntStoreName, huntSummary, isBankPage, isConfirmed, looseBins, mergeHunt, mergePromos, splitCoupons, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSummary } from "@rastreador/core";
+import { chileToday, cleanBenefit, couponSite, formatCLP, huntPlaces, huntStoreName, huntSummary, isBankPage, isConfirmed, looseBins, mergeHunt, mergePromos, splitCoupons, splitServices, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSummary } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
 import { Check, CircleCheck, CircleHelp, ExternalLink, History, Loader2, SearchX, X } from "lucide-react";
 import type { Metadata } from "next";
@@ -91,7 +91,7 @@ type Hunt = NonNullable<Awaited<ReturnType<typeof getHunt>>>;
 function HuntResults({ hunt }: { hunt: Hunt }) {
   const items = hunt.candidates as HuntItem[];
   const coupons = mergeHunt(items, chileToday());
-  const promos = mergePromos(items, chileToday());
+  const { usable: promos, services } = splitServices(mergePromos(items, chileToday()), hunt.extra ?? "");
   const numbers = looseBins(items);
   const places = huntPlaces((hunt.log as HuntLogLine[]) ?? []);
   const livePromos = promos.filter((p) => p.status !== "vencida");
@@ -105,7 +105,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const dead = coupons.filter((c) => c.status === "vencido");
   const store = huntStoreName(hunt.store ?? "", items);
   const site = couponSite(store);
-  const summary = huntSummary(items, store, chileToday(), active);
+  const summary = huntSummary(items, store, chileToday(), active, hunt.extra ?? "");
   // Sin tienda en la búsqueda, cada línea dice de cuál es.
   const coupon = (c: HuntCoupon) => couponRow(c, !store);
   const promo = (p: HuntPromo) => promoRow(p, !store);
@@ -132,6 +132,16 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
         restTitle="Descuentos con tarjeta dudosos"
         placeholder="Ej: BCI, Mach, 20%"
       />
+      {services.some((p) => p.status !== "vencida") && (
+        <details className="rounded-xl border bg-muted/40 p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            Solo para servicios ({services.filter((p) => p.status !== "vencida").length}) <span className="font-normal text-muted-foreground">· no sirven para comprar “{hunt.extra}”</span>
+          </summary>
+          <div className="mt-3">
+            <HuntRows rows={services.filter((p) => p.status !== "vencida").map(promo)} />
+          </div>
+        </details>
+      )}
       {livePromos.some((p) => p.bins.length) && (
         <BinChecker
           title="Tarjetas que sirven para estos descuentos"
@@ -310,6 +320,8 @@ function promoRow(p: HuntPromo, withStore: boolean): HuntRow {
     lead: p.bank,
     code: false,
     text: [withStore && p.store, p.benefit].filter(Boolean).join(" · "),
+    note: p.applies ?? (/%|\$/.test(p.benefit) ? "No dice en qué aplica" : undefined),
+    detail: p.detail,
     seen: seenOf(p.reasons),
     badge:
       p.status === "vencida"

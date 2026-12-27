@@ -490,6 +490,8 @@ export interface HuntPromoCandidate {
   store?: string;
   benefit: string;
   conditions?: string;
+  /** Lo que dice la ficha del banco sobre en qué aplica. */
+  detail?: string;
   validFrom?: string;
   validUntil?: string;
   source: HuntSource;
@@ -540,6 +542,11 @@ export interface HuntPromo {
   store?: string;
   benefit: string;
   conditions?: string;
+  detail?: string;
+  /** En qué aplica ("Solo servicios"). Sin valor: ninguna fuente lo dice. */
+  applies?: string;
+  /** No sirve para comprar un producto. */
+  servicesOnly: boolean;
   validFrom?: string;
   validUntil?: string;
   sources: HuntSource[];
@@ -660,10 +667,32 @@ const benefitKey = (b: string) =>
     .sort()
     .join("+");
 
+const SERVICE = /\b(servicios? de (?!entrega|despacho|enfermeria)|(en|para) servicios\b|corte de pelo|en cortes?\b|brushing|coloracion|alisado|manicure|pedicure|depilacion|masajes?|limpieza facial)/;
+const PRODUCT = /\b(en|sobre|de) (todos los |todas las |los )?(productos|marcas)\b|productos seleccionados/;
+
+/** En qué aplica un descuento, según el texto de su ficha. Si no lo dice, undefined: no se adivina. */
+export function appliesTo(text?: string): { label: string; servicesOnly: boolean } | undefined {
+  const t = foldText(text ?? "").replace(/\s+/g, " ");
+  const is = (label: string, servicesOnly = false) => ({ label, servicesOnly });
+  const product = PRODUCT.test(t);
+  if (SERVICE.test(t)) return product ? is("Servicios y productos") : is("Solo servicios", true);
+  if (/\bmedicamentos genericos\b/.test(t)) return is("Solo medicamentos genéricos");
+  if (/\bmedicamentos y vitaminas\b/.test(t)) return is(/\bproductos seleccionados\b/.test(t) ? "Medicamentos, vitaminas y algunos productos" : "Medicamentos y vitaminas");
+  if (/\bmedicamentos y (articulos|productos) de cuidado personal\b/.test(t)) return is("Medicamentos y cuidado personal");
+  if (/^en cuidado de la piel\b/.test(t)) return is("Cuidado de la piel");
+  if (/\b(en|sobre) (los |todos los )?medicamentos\b/.test(t)) return is("Medicamentos");
+  if (/\b(productos|categorias|marcas) seleccionad[ao]s\b/.test(t)) return is("Productos seleccionados");
+  if (/\b(toda la tienda|todos los productos|todas? (tu|tus|la|las) compras?|en (tu|tus) compras?|(total|monto) de (la|tu|su) (compra|boleta))\b/.test(t)) return is("En toda la compra");
+  return undefined;
+}
+
 /** Junta campañas repetidas (mismo banco, tienda y números del beneficio) y calcula su estado al día. */
 export function mergePromos(items: HuntItem[], today: string): HuntPromo[] {
   const groups = new Map<string, HuntPromoCandidate[]>();
-  for (const p of items.filter(isPromo).filter((x) => !isLooseBin(x) && !isProductDeal(x.benefit))) {
+  // La ficha ya leída manda: lo que otra parte resumió de la web de ese banco ("20% de descuento", sin decir en qué) la repite peor.
+  const siteOf = (u?: string) => u?.match(/^https:\/\/[^/]+/)?.[0];
+  const read = new Set(items.filter(isPromo).filter((x) => x.detail && x.source.kind === "banco").map((x) => siteOf(x.source.url)));
+  for (const p of items.filter(isPromo).filter((x) => !isLooseBin(x) && !isProductDeal(x.benefit) && (x.detail || !x.source.url || !read.has(siteOf(x.source.url))))) {
     const key = `${foldText(p.bank)}|${storeKey(p.store)}|${benefitKey(p.benefit) || foldText(p.benefit).slice(0, 30)}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
@@ -706,7 +735,12 @@ function scorePromo(list: HuntPromoCandidate[], today: string): HuntPromo {
     status = score >= 5 ? "vigente" : "dudosa";
   }
   const best = list.find((p) => p.source.kind === "oficial" || p.source.kind === "banco") ?? list[0]!;
+  const detail = best.detail ?? list.map((p) => p.detail).find(Boolean);
+  const applies = appliesTo(detail) ?? list.map((p) => appliesTo([p.benefit, p.conditions].filter(Boolean).join(". "))).find(Boolean);
   return {
+    detail,
+    applies: applies?.label,
+    servicesOnly: !!applies?.servicesOnly,
     bank: best.bank,
     bins: [...new Set(list.flatMap((p) => p.bins ?? []).filter((b) => /^\d{6}$/.test(b)))].sort().slice(0, 30),
     card: best.card ?? list.map((p) => p.card).find(Boolean),
