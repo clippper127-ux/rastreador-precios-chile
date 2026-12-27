@@ -61,7 +61,7 @@ export function parsePriceCheck(rows: unknown, q: ParsedQuery, today: string): P
     const minPrice = num(s.minPrice);
     const minDate = day(s.minPriceDate);
     const before = num(r.regularPrice);
-    // El mínimo de siempre no es noticia si ya estaba a ese precio hace semanas.
+    // Mínimo recién alcanzado, o el mismo de hace semanas (por ejemplo, el de Black Friday).
     const fresh = minDate != null && Date.parse(today) - Date.parse(minDate) <= 14 * DAY_MS;
     const verdict: PriceVerdict =
       s.verdict === "historical_low" ? (fresh ? "low" : "repeat") : s.verdict === "near_low" ? "near" : s.verdict === "above_low" ? "above" : "unknown";
@@ -81,18 +81,18 @@ export function parsePriceCheck(rows: unknown, q: ParsedQuery, today: string): P
   return out.sort((a, b) => a.price - b.price);
 }
 
-const shortDate = (iso: string) => {
-  const [, m, d] = iso.split("-").map(Number);
-  return `${d} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][m! - 1]}`;
+const shortDate = (iso: string, today: string) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  return `${d} ${["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"][m! - 1]}${today.startsWith(String(y)) ? "" : ` ${y}`}`;
 };
 
 /** El veredicto en una frase. */
-export function verdictText(i: PriceCheckItem): string {
-  const since = i.since ? ` desde el ${shortDate(i.since)}` : "";
+export function verdictText(i: PriceCheckItem, today = new Date().toISOString()): string {
+  const since = i.since ? ` desde el ${shortDate(i.since, today)}` : "";
   if (i.verdict === "low") return `Buen precio: el más bajo registrado${since}`;
-  if (i.verdict === "repeat") return `Ya estaba a este precio${i.minDate ? ` el ${shortDate(i.minDate)}` : ""}: no es una oferta nueva`;
+  if (i.verdict === "repeat") return `Igual a su precio más bajo registrado${i.minDate ? ` (${shortDate(i.minDate, today)})` : ""}`;
   if (i.minPrice != null && (i.verdict === "near" || i.verdict === "above")) {
-    const min = `${formatCLP(i.minPrice)}${i.minDate ? ` el ${shortDate(i.minDate)}` : ""}`;
+    const min = `${formatCLP(i.minPrice)}${i.minDate ? ` el ${shortDate(i.minDate, today)}` : ""}`;
     return i.verdict === "near" ? `Cerca de su mínimo (${min})` : `Ha estado más barato: ${min}`;
   }
   return "Todavía no hay historial suficiente";

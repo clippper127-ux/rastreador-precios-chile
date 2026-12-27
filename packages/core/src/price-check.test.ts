@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { checkKey, providerFromKey, type LlmProvider } from "./llm";
 import { apifyLeft, parsePriceCheck, priceCheck, verdictText } from "./price-check";
-import { parseQuery } from "./search";
+import { parseQuery, sameProduct } from "./search";
+import type { SearchResult } from "./types";
 
 const p = providerFromKey({ provider: "apify", key: "secreta123" }) as LlmProvider;
 const q = parseQuery("tv samsung 55");
@@ -12,13 +13,25 @@ const limits = (used: number, max = 5) => json({ data: { limits: { maxMonthlyUsa
 describe("parsePriceCheck", () => {
   const verdict = (extra: object, stats: object) => {
     const i = parsePriceCheck([row(extra, stats)], q, "2026-12-26")[0]!;
-    return [i.verdict, verdictText(i).replace(/\s/g, " ")];
+    return [i.verdict, verdictText(i, "2026-12-26").replace(/\s/g, " ")];
   };
   it("distingue una oferta nueva de un precio que ya existía", () => {
     expect(verdict({}, { verdict: "historical_low", minPriceDate: "2026-12-25" })).toEqual(["low", "Buen precio: el más bajo registrado desde el 15 jul"]);
-    expect(verdict({}, { verdict: "historical_low" })).toEqual(["repeat", "Ya estaba a este precio el 23 oct: no es una oferta nueva"]);
+    expect(verdict({}, { verdict: "historical_low" })).toEqual(["repeat", "Igual a su precio más bajo registrado (23 oct)"]);
     expect(verdict({}, { verdict: "above_low" })[1]).toMatch(/Ha estado más barato: \$\s?394\.990 el 23 oct/);
+    expect(verdict({}, { verdict: "above_low", minPriceDate: "2024-10-12" })[1]).toMatch(/el 12 oct 2024$/);
     expect(verdict({}, { verdict: "insufficient_data" })[0]).toBe("unknown");
+  });
+  it("incluye los televisores Mini LED y Ultra HD", () => {
+    const names = ['55" Mini LED M70H 4K Samsung', 'Led 55" Samsung U8000H / Ultra HD 4K Smart TV', '55" MiniLED Samsung Smart TV'];
+    expect(parsePriceCheck(names.map((name) => row({ name }, {})), q, "2026-12-26")).toHaveLength(3);
+    expect(parsePriceCheck([row({ name: "Apple iPhone 13 mini 128GB" }, {})], parseQuery("iphone 13"), "2026-12-26")).toHaveLength(0);
+  });
+  it("no junta una tele Mini LED con una LED, salvo que sea el mismo modelo", () => {
+    const tv = (storeId: string, title: string) => ({ storeId, storeName: storeId, title, brand: "Samsung", url: `https://${storeId}.cl/p`, price: 300000 }) as unknown as SearchResult;
+    const mini = tv("paris", '55" Mini LED M70H 4K Samsung Vision AI Smart TV (2026)');
+    for (const t of ['Smart TV LED 55" Samsung 4K UHD', '55" Crystal UHD U8500H 4K Samsung Vision AI Smart TV (2026)']) expect(sameProduct(mini, tv("ripley", t))).toBe(false);
+    expect(sameProduct(mini, tv("lider", '55" M70H 4K Samsung Vision AI Smart TV (2026)'))).toBe(true);
   });
   it("quita lo que no es lo buscado y marca el precio con tarjeta", () => {
     const got = parsePriceCheck([row({ name: "Soporte de pared universal" }, {}), row({ price: 390990, cardPrice: 390990 }, {}), { name: 3 }], q, "2026-12-26");

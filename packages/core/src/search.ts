@@ -315,7 +315,9 @@ export function matchesQuery(query: ParsedQuery, title: string, brand?: string, 
   const hasModel = query.digits.length > 0 || query.models.some((m) => !isMeasureToken(m));
   // "pro 2" se lee "pro2": se compara sin el número.
   const base = (w: string) => w.replace(/\d.*$/, "");
-  if (hasModel && words.some((w) => EDITIONS.has(base(w)) && !query.tokens.some((t) => base(t) === base(w)))) return false;
+  // "Mini LED" y "Ultra HD" son la pantalla, no una edición como "iPhone 13 mini".
+  const editionWords = tokenize(`${folded.replace(/\bmini[ -]?(?=q?n?led\b)|\bultra[ -]?(?=hd\b|high\b)/g, " ")} ${brand ?? ""}`);
+  if (hasModel && editionWords.some((w) => EDITIONS.has(base(w)) && !query.tokens.some((t) => base(t) === base(w)))) return false;
   // Buscar solo "ps5" es buscar la consola, no los juegos ("God of War PS5").
   if (query.tokens.every((q) => CONSOLES.test(q)) && !words.includes("consola") && (!CONSOLES.test(words[0]!) || words.some((w) => NOT_CONSOLE.has(w)))) return false;
 
@@ -382,6 +384,8 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   const tb = new Set(tokenize(`${b.brand ?? ""} ${b.title}`));
   const ma = modelTokens([...ta]);
   const mb = modelTokens([...tb]);
+  // Una tele Mini LED, OLED o QLED no es la LED común, salvo que compartan el código del modelo ("m70h").
+  if (panel(a.title) !== panel(b.title) && ![...ta].some((t) => tb.has(t) && t.length >= 4 && /[a-z]/.test(t) && /\d/.test(t) && !isMeasureToken(t))) return false;
   const sim = jaccard(ta, tb);
   if (ma.length && mb.length) {
     // Todos los modelos del título más corto deben estar en el otro (evita juntar 128 GB con 256 GB).
@@ -397,6 +401,8 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   }
   return sim >= 0.6;
 }
+
+const panel = (title: string) => foldText(title).match(/\bmini[ -]?q?n?led\b|\b(?:oled|qled|qned)\b/)?.[0].replace(/[ -]/g, "") ?? "";
 
 export interface ResultGroup {
   key: string;

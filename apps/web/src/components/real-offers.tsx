@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 const TONE: Record<PriceVerdict, string> = {
   low: "text-deal",
   near: "text-deal",
-  repeat: "text-muted-foreground",
+  repeat: "text-deal",
   above: "text-caution",
   unknown: "text-muted-foreground",
 };
@@ -47,8 +47,13 @@ export function RealOffers({ query }: { query: string }) {
           </p>
         )}
         {state?.error && <p className="mt-3 text-sm text-danger">{state.error}</p>}
-        {items && !items.length && <p className="mt-3 text-sm text-muted-foreground">No hay historial de este producto en esas tiendas. Prueba con menos palabras (marca y modelo).</p>}
-        {!!items?.length && <Rows items={items} />}
+        {items && !items.length && <p className="mt-3 text-sm text-muted-foreground">No hay historial de este producto en esas tiendas. Prueba con menos palabras (marca y modelo). Sirve sobre todo para tecnología y hogar; en belleza casi no hay datos.</p>}
+        {!!items?.length && (
+          <>
+            <Rows items={items} />
+            <p className="border-t pt-3 text-xs text-muted-foreground">El historial tiene días sin registrar: pudo haber un precio más bajo que no aparece.</p>
+          </>
+        )}
       </div>
     </section>
   );

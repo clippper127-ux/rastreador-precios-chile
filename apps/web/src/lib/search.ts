@@ -132,7 +132,7 @@ const cachedPriceCheck = unstable_cache(
       throw err;
     }
   },
-  ["historial-apify-v1"],
+  ["historial-apify-v2"],
   { revalidate: 12 * 3_600 },
 );
 
