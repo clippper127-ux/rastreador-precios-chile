@@ -211,6 +211,8 @@ export function AiKeysCard({ keys, paused }: { keys: AiKeyView[]; paused: boolea
                   ? 'Tavily no es una IA: es el buscador que usa Cupones → Buscador profundo. "basic" gasta 1 de tus 1.000 búsquedas gratis del mes; "advanced", 2.'
                   : provider === "serpapi"
                     ? "No es una IA: trae precios de Google Shopping al buscador de productos. Cada búsqueda nueva gasta 1 de tu plan gratis del mes. Déjalo vacío."
+                  : provider === "apify"
+                    ? "No es una IA: compara el precio de hoy con el más bajo registrado en 7 tiendas chilenas. Cada revisión gasta hasta US$0,08 de los US$5 gratis del mes; al llegar ahí la app se detiene. Déjalo vacío."
                   : provider === "openrouter"
                     ? 'Solo modelos gratis (terminan en ":free"), así nunca te cobran.'
                     : info.defaultModel

@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
 import { Button } from "@/components/ui/button";
+import { RealOffers } from "@/components/real-offers";
 import { StoreDays } from "@/components/store-days";
 import { RetailSearch, StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
@@ -95,6 +96,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       )}
 
       {user && <RetailSearch key={q.raw} links={links} query={q.raw} />}
+      {user && !ean && <RealOffers key={`ofertas|${q.raw}`} query={q.raw} />}
 
       {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
       <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>

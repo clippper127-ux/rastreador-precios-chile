@@ -7,6 +7,8 @@ import {
   type GoogleStoreOffer,
   eanFromQuery,
   LlmError,
+  priceCheck,
+  type PriceCheckItem,
   tavilyFromEnv,
   mentionWords,
   mergeStoreDays,
@@ -22,7 +24,7 @@ import { schema } from "@rastreador/db";
 import { channelMentions, dayPosts, seenInChannels, type Mention, type Seen } from "@rastreador/db/seen";
 import { queryKey, searchServerStores as serverStores, searchSoloTodo as soloTodo, type StoreSearchOutcome } from "@rastreador/db/store-search";
 import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
-import { markAiKey, shoppingProvider, storedSearchProviders } from "@rastreador/db/ai-keys";
+import { markAiKey, priceCheckProvider, shoppingProvider, storedSearchProviders } from "@rastreador/db/ai-keys";
 import { findWebStores, type WebStoreFind } from "@rastreador/db/web-stores";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
@@ -113,6 +115,30 @@ export async function searchWebStores(q: ParsedQuery, known: string[]): Promise<
     console.warn("Tiendas de internet:", (err as Error).message.slice(0, 160));
     return NO_WEB;
   }
+}
+
+/** ¿Son ofertas reales? Gasta saldo gratis de Apify: se guarda 12 h. */
+const cachedPriceCheck = unstable_cache(
+  async (userId: string, _key: string, raw: string, today: string): Promise<PriceCheckItem[]> => {
+    const p = await priceCheckProvider(db(), userId);
+    if (!p) throw new Error("sin clave");
+    if (!(await takeRateLimit(db(), `price-check:${userId}`, 20, 86_400))) throw new Error("límite diario");
+    try {
+      const items = await priceCheck(p, parseQuery(raw), today);
+      await markAiKey(db(), p.keyId, null);
+      return items;
+    } catch (err) {
+      await markAiKey(db(), p.keyId, (err as Error).message === "sin saldo" ? "Se acabó el saldo gratis de este mes." : (err as Error).message);
+      throw err;
+    }
+  },
+  ["historial-apify-v1"],
+  { revalidate: 12 * 3_600 },
+);
+
+export async function priceCheckFor(userId: string, raw: string): Promise<PriceCheckItem[]> {
+  const q = parseQuery(raw);
+  return q.tokens.length ? cachedPriceCheck(userId, queryKey(q), q.raw, new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" })) : [];
 }
 
 /** Lo que publicaron los canales y grupos de la persona sobre esta búsqueda (se guarda 15 min para no gastar tráfico). */

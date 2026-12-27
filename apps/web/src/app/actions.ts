@@ -1,6 +1,6 @@
 "use server";
 
-import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type GoogleStoreOffer, type StockStatus } from "@rastreador/core";
+import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type GoogleStoreOffer, type PriceCheckItem, type StockStatus } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { addSiteAndTrack, siteStoreFor } from "@rastreador/db/sites";
 import { importSoloTodoHistory, linkSoloTodo } from "@rastreador/db/solotodo";
@@ -11,7 +11,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
 import { issueExtensionToken, revokeExtensionToken } from "@/lib/extension-token";
 import { deliverSoon } from "@/lib/notify";
-import { googleStoresFor } from "@/lib/search";
+import { googleStoresFor, priceCheckFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
 
@@ -165,6 +165,22 @@ export interface FollowItem {
   solotodoEntityId?: number;
   /** Precio que mostró Google (no lo leyó la extensión). */
   viaGoogle?: boolean;
+}
+
+/** Precio de hoy contra el más bajo registrado, para lo que se está buscando (Apify, clave de la persona). */
+export async function checkRealOffers(query: string): Promise<{ items?: PriceCheckItem[]; error?: string; needsKey?: boolean }> {
+  const user = await getUser();
+  if (!user) redirect("/login?next=/buscar");
+  try {
+    return { items: await priceCheckFor(user.id, String(query).slice(0, 120)) };
+  } catch (err) {
+    const m = (err as Error).message;
+    if (m === "sin clave") return { needsKey: true };
+    if (m === "sin saldo") return { error: "Se acabó el saldo gratis de Apify de este mes. Vuelve a estar disponible el próximo." };
+    if (m === "límite diario") return { error: "Llegaste al máximo de 20 revisiones por hoy." };
+    console.warn("Historial de Apify:", m.slice(0, 160));
+    return { error: "El historial de precios no respondió. Prueba de nuevo en un rato." };
+  }
 }
 
 /** Links directos de las tiendas que venden un producto encontrado con Google Shopping. */

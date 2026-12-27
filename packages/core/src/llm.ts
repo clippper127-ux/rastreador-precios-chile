@@ -13,11 +13,13 @@
  * Los nombres de modelo y los límites gratis cambian: los valores por defecto se pueden cambiar en cada variable.
  */
 
+import { apifyLeft } from "./price-check";
+
 export interface LlmProvider {
   id: string;
   name: string;
   /** "tavily" no es una IA: es el buscador de internet (se guarda igual que una clave de IA, en Ajustes). */
-  kind: "gemini" | "openai" | "tavily" | "serpapi";
+  kind: "gemini" | "openai" | "tavily" | "serpapi" | "apify";
   /** Endpoint completo (Gemini: base; OpenAI: .../chat/completions). */
   url: string;
   key?: string;
@@ -37,6 +39,8 @@ export const AI_PROVIDER_INFO = [
   { id: "tavily", name: "Tavily (buscador de internet)", keyUrl: "https://app.tavily.com", defaultModel: "basic" },
   // Tampoco es una IA: resultados de Google Shopping para el buscador de productos (plan gratis mensual).
   { id: "serpapi", name: "SerpApi (Google Shopping)", keyUrl: "https://serpapi.com/manage-api-key", defaultModel: "google_shopping" },
+  // Tampoco: precio mínimo registrado en tiendas chilenas, para saber si una oferta es real (US$5 gratis al mes).
+  { id: "apify", name: "Apify (historial de precios)", keyUrl: "https://console.apify.com/settings/integrations", defaultModel: "chile-retail-data" },
 ] as const;
 export type AiProviderId = (typeof AI_PROVIDER_INFO)[number]["id"];
 
@@ -62,6 +66,7 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
     return { id: "tavily", name: "Tavily", kind: "tavily", url: TAVILY_URL, key: s.key, model };
   }
   if (s.provider === "serpapi") return { id: "serpapi", name: "SerpApi", kind: "serpapi", url: SERPAPI_URL, key: s.key, model: info.defaultModel };
+  if (s.provider === "apify") return { id: "apify", name: "Apify", kind: "apify", url: APIFY_URL, key: s.key, model: info.defaultModel };
   if (s.provider === "openrouter" && !model.endsWith(":free")) return 'En OpenRouter solo se aceptan modelos gratis (terminan en ":free").';
   if (s.provider === "custom") {
     const base = s.baseUrl?.trim() ?? "";
@@ -80,6 +85,7 @@ export function providerFromKey(s: { provider: string; key: string; model?: stri
 }
 
 const TAVILY_URL = "https://api.tavily.com/search";
+const APIFY_URL = "https://api.apify.com/v2/acts/scrape_the_planet~chile-retail-data/run-sync-get-dataset-items";
 const SERPAPI_URL = "https://serpapi.com/search.json";
 
 type Env = Record<string, string | undefined>;
@@ -317,6 +323,14 @@ export async function checkKey(p: LlmProvider, fetchImpl: typeof fetch = fetch):
       return { ok: false, error: res.status === 401 ? "SerpApi dice que la clave no es válida." : `SerpApi respondió ${res.status}.` };
     } catch {
       return { ok: false, error: "No se pudo conectar con SerpApi." };
+    }
+  }
+  if (p.kind === "apify") {
+    try {
+      const left = await apifyLeft(p, fetchImpl);
+      return { ok: true, model: p.model, note: `Te quedan US$${left.toFixed(2).replace(".", ",")} gratis este mes.` };
+    } catch (e) {
+      return { ok: false, error: /HTTP 40[13]/.test((e as Error).message) ? "Apify dice que la clave no es válida." : "No se pudo conectar con Apify." };
     }
   }
   const ping = (model: string) => callOne({ ...p, model }, "Responde solo: ok", "ok", 16, fetchImpl, false);

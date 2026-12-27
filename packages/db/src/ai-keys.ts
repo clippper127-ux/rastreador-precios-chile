@@ -114,7 +114,7 @@ export async function moveAiKey(db: Database, userId: string, id: string, dir: -
  */
 export async function storedAiProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
   // Tavily se guarda aquí, pero no es una IA: no se usa para resumir ni leer imágenes.
-  return (await storedProviders(db)).filter((p) => p.kind !== "tavily" && p.kind !== "serpapi");
+  return (await storedProviders(db)).filter((p) => p.kind !== "tavily" && p.kind !== "serpapi" && p.kind !== "apify");
 }
 
 /** Buscadores de internet guardados en Ajustes (Tavily). */
@@ -123,9 +123,13 @@ export async function storedSearchProviders(db: Database): Promise<(LlmProvider 
 }
 
 /** Google Shopping para el buscador: solo la clave de la propia persona (su plan gratis es suyo). */
-export async function shoppingProvider(db: Database, userId: string): Promise<(LlmProvider & { keyId: string }) | undefined> {
-  const [mine] = await db.select({ id: schema.aiKeys.id }).from(schema.aiKeys).where(and(eq(schema.aiKeys.userId, userId), eq(schema.aiKeys.provider, "serpapi")));
-  return mine && (await storedProviders(db)).find((p) => p.kind === "serpapi" && p.keyId === mine.id);
+export const shoppingProvider = (db: Database, userId: string) => ownProvider(db, userId, "serpapi");
+/** Historial de precios (Apify): también solo la clave propia. */
+export const priceCheckProvider = (db: Database, userId: string) => ownProvider(db, userId, "apify");
+
+async function ownProvider(db: Database, userId: string, kind: "serpapi" | "apify"): Promise<(LlmProvider & { keyId: string }) | undefined> {
+  const [mine] = await db.select({ id: schema.aiKeys.id }).from(schema.aiKeys).where(and(eq(schema.aiKeys.userId, userId), eq(schema.aiKeys.provider, kind)));
+  return mine && (await storedProviders(db)).find((p) => p.kind === kind && p.keyId === mine.id);
 }
 
 async function storedProviders(db: Database): Promise<(LlmProvider & { keyId: string })[]> {
