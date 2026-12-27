@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-export function ResultGroupCard({ group, storeNames, query, seen, coupons, days, newStores }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay>; newStores?: string[] }) {
+export function ResultGroupCard({ group, storeNames, query, seen, coupons, days }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay> }) {
   const [selected, setSelected] = useState<Set<string>>(
     () =>
       new Set(
@@ -184,9 +184,8 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days,
                   {i.sellerType === "third_party" && <Badge variant="outline" className="block max-w-full truncate" title={i.seller}>{i.seller ? `Vende: ${i.seller}` : "Vendedor externo"}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
                   {isGoogleResult(i) && <span className="text-xs text-muted-foreground">vía Google Shopping</span>}
-                  {newStores?.includes(i.storeId) && <span className="text-xs text-caution">Tienda nueva: revisa que sea confiable</span>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}
-                  {(i.similar ?? 0) > 0 && (
+                  {(i.similar ?? 0) > 0 && !i.others?.length && (
                     <span className="text-xs text-muted-foreground">
                       +{i.similar} {i.similar === 1 ? "publicación parecida" : "publicaciones parecidas"}
                     </span>
@@ -197,6 +196,23 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days,
                     </span>
                   )}
                 </div>
+                {!!i.others?.length && (
+                  <details className="mt-1 text-xs">
+                    <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-brand">
+                      Ver {i.others.length === 1 ? "otra publicación" : `otras ${i.others.length} publicaciones`}
+                    </summary>
+                    <ul className="mt-1 divide-y">
+                      {[...i.others].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)).map((o) => (
+                        <li key={o.url}>
+                          <a href={o.url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-2 py-1 hover:text-brand">
+                            <span className="line-clamp-2 min-w-0 flex-1">{o.title}</span>
+                            <span className="tabular font-semibold">{formatCLP(o.price)}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {days?.[i.storeId] && !out && (
                   <p className="mt-1 text-xs text-deal [overflow-wrap:anywhere]">
                     <CalendarDays aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { matchesQuery, parseQuery, variantConflict } from "./search";
-import { hostName, webStorePages } from "./web-stores";
+import { collapseSimilar, matchesQuery, parseQuery, variantConflict } from "./search";
+import { hostName, isWellKnownStore, webStorePages } from "./web-stores";
 
 const q = parseQuery("cera loreal tecni art");
 const page = (url: string, title: string) => ({ url, title });
@@ -33,6 +33,19 @@ describe("webStorePages", () => {
     expect(got[1]!.title).toBe("Loreal Tecni Art Cera Web 150 Ml");
     expect(hostName("simple.ripley.cl")).toBe("Ripley");
   });
+});
+
+it("distingue las tiendas conocidas", () => {
+  for (const s of ["Paris", "Sallybeauty.cl", "Mercado Libre", "La Polar", "Tienda Samsung Chile", "Farmacias Ahumada"]) expect(isWellKnownStore(s), s).toBe(true);
+  for (const s of ["Dileyn", "Mash Store", "Le´Salon", "Abcreativa", "Parisina"]) expect(isWellKnownStore(s), s).toBe(false);
+});
+
+it("las publicaciones juntadas de Mercado Libre se pueden ver todas", () => {
+  const ml = (n: number, priceNormal: number) => ({ storeId: "mercadolibre", url: `https://mercadolibre.cl/p/MLC${n}`, title: "Cera Web Tecni Art 150ml Loreal Professionnel", priceNormal, stockStatus: "in_stock" as const });
+  const [one, ...rest] = collapseSimilar([ml(1, 22990), ml(2, 19490), ml(3, 23690)]);
+  expect(rest).toHaveLength(0);
+  expect([one!.priceNormal, one!.similar]).toEqual([19490, 2]);
+  expect(one!.others!.map((o) => o.price)).toEqual([22990, 23690]);
 });
 
 it("un pack de 2 no se junta con la unidad", () => {

@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, OPEN_SHOPS, eanFromQuery, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, ExternalLink, SearchX } from "lucide-react";
@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
 import { Button } from "@/components/ui/button";
 import { StoreDays } from "@/components/store-days";
-import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
+import { RetailSearch, StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
 import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, searchWebStores, seenFor, storeDaysFor } from "@/lib/search";
@@ -76,7 +76,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
     }))
     .sort((a, b) => Number(b.viaExtension) - Number(a.viaExtension));
 
-  const common = { q, loose, live, mentions, coupons, days, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names };
+  const common = { q, loose, live, mentions, coupons, days, userId: user?.id, captured: [...known, ...captured.flatMap((c) => c.results)], names, mine: new Set(stores.map((s) => s.id)) };
 
   return (
     <div className="flex flex-col gap-6">
@@ -94,6 +94,8 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         </p>
       )}
 
+      {user && <RetailSearch key={q.raw} links={links} query={q.raw} />}
+
       {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
       <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>
         <Suspense fallback={user ? <Results {...common} waiting /> : <ResultsSkeleton />}>
@@ -104,7 +106,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       <section aria-labelledby="otras" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
         <h2 id="otras" className="font-medium">Seguir buscando en la tienda</h2>
         <p className="mt-1 mb-3 text-sm text-muted-foreground">Abre la búsqueda ya hecha en cada tienda.</p>
-        <StoreSearchLinks key={q.raw} links={links} query={q.raw} />
+        <StoreSearchLinks key={q.raw} links={links} />
         <h3 className="mt-5 text-sm font-medium">Comparar en otros sitios</h3>
         <p className="mt-0.5 mb-2 text-sm text-muted-foreground">Abren tu búsqueda en otra pestaña; sus precios no se suman a esta página.</p>
         <div className="flex flex-wrap gap-2">
@@ -128,6 +130,7 @@ async function Results({
   userId,
   captured,
   names: storeNames,
+  mine,
   live: liveSearch,
   google: googleSearch,
   web: webSearch,
@@ -141,6 +144,8 @@ async function Results({
   userId?: string;
   captured: SearchResult[];
   names: Record<string, string>;
+  /** Tiendas de la app (las de siempre y las que agregaste). */
+  mine: Set<string>;
   live: Promise<[Awaited<ReturnType<typeof searchServerStores>>, Awaited<ReturnType<typeof searchSoloTodo>>]>;
   google?: ReturnType<typeof searchGoogle>;
   web?: Promise<WebStoreFind | undefined>;
@@ -162,11 +167,18 @@ async function Results({
   const seen = new Set<string>();
   const fromGoogle = dropKnownFromGoogle(google?.results ?? [], [...live, ...known], { ...web?.names, ...storeNames });
   const names = { ...web?.names, ...storeNames, ...Object.fromEntries(fromGoogle.filter(isGoogleResult).map((r) => [r.storeId, r.storeId.slice(GOOGLE_PREFIX.length)])) };
-  const all = [...live, ...known, ...fromGoogle].filter((r) => {
+  const found = [...live, ...known, ...fromGoogle].filter((r) => {
     const p = parseListingUrl(r.url);
     const key = p.ok ? p.url : r.url;
     return !seen.has(key) && !!seen.add(key);
   });
+  // Las tiendas que casi nadie conoce van aparte, al final: no se mezclan con las grandes ni con las que agregaste.
+  const trusted = (r: SearchResult) => mine.has(r.storeId) || isWellKnownStore(names[r.storeId] ?? r.storeId);
+  const all = found.filter(trusted);
+  const minor = groupResults(found.filter((r) => !trusted(r)), q)
+    .flatMap((g) => g.items)
+    .filter((i) => i.stockStatus !== "out_of_stock")
+    .sort((a, b) => (a.bestNoCard ?? Infinity) - (b.bestNoCard ?? Infinity));
   const exact = groupResults(all, q, { loose: wantLoose });
   const loose = wantLoose;
   const groups = mixStores(exact);
@@ -185,10 +197,13 @@ async function Results({
   const choices = variantChoices(groups, q);
   const issues = server.filter((s) => s.status === "limited" || s.status === "error" || s.status === "blocked");
 
-  // Encontradas en internet y que nadie ha agregado: la app no puede asegurar que sean confiables.
-  const newStores = Object.keys(web?.names ?? {}).filter((id) => !storeNames[id]);
   // Tiendas donde está, pero sin precio legible; no se repiten las que ya salieron con precio.
-  const more = (web?.links ?? []).filter((l) => !inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, l.store)));
+  const links = (web?.links ?? []).filter((l) => !inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, l.store)));
+  const more = links.filter((l) => isWellKnownStore(l.store));
+  const unknown = [
+    ...minor.map((i) => ({ store: names[i.storeId] ?? i.storeId, title: i.title, url: i.url, price: i.bestNoCard })),
+    ...links.filter((l) => !isWellKnownStore(l.store)).map((l) => ({ ...l, price: undefined })),
+  ];
 
   return (
     <section aria-label="Resultados" className="flex flex-col gap-4">
@@ -280,7 +295,7 @@ async function Results({
           {fits.length > 0 && dayPanel}
           <div className="grid gap-4 lg:grid-cols-2">
             {shown.map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} newStores={newStores} />
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} />
             ))}
           </div>
         </>
@@ -291,21 +306,40 @@ async function Results({
           <p className="mt-1 text-sm text-muted-foreground">Estas tiendas no dejan leer el precio desde aquí: ábrelas para verlo.</p>
           <ul className="mt-2 divide-y">
             {more.map((l) => (
-              <li key={l.url}>
-                <a href={l.url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 py-2 text-sm hover:text-brand">
-                  <span className="min-w-0 flex-1">
-                    <span className="font-medium">{l.store}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{l.title}</span>
-                  </span>
-                  <ExternalLink aria-hidden className="size-4 shrink-0" />
-                </a>
-              </li>
+              <StoreRow key={l.url} {...l} />
             ))}
           </ul>
         </section>
       )}
+      {unknown.length > 0 && (
+        <details className="rounded-xl border bg-card px-4 shadow-soft sm:px-5">
+          <summary className="flex min-h-12 cursor-pointer items-center text-sm font-medium">Tiendas poco conocidas ({unknown.length})</summary>
+          <p className="text-sm text-muted-foreground">Las encontramos en internet. Revisa que sean confiables antes de comprar.</p>
+          <ul className="mt-2 divide-y pb-2">
+            {unknown.map((l) => (
+              <StoreRow key={l.url} {...l} />
+            ))}
+          </ul>
+        </details>
+      )}
       {(!groups.length || !fits.length) && dayPanel}
     </section>
+  );
+}
+
+/** Una tienda en una línea: nombre, producto, precio (si se sabe) y link. */
+function StoreRow({ store, title, url, price }: { store: string; title: string; url: string; price?: number }) {
+  return (
+    <li>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 py-2 text-sm hover:text-brand">
+        <span className="min-w-0 flex-1">
+          <span className="font-medium">{store}</span>
+          <span className="block truncate text-xs text-muted-foreground">{title}</span>
+        </span>
+        {price != null && <span className="tabular font-semibold">{formatCLP(price)}</span>}
+        <ExternalLink aria-hidden className="size-4 shrink-0" />
+      </a>
+    </li>
   );
 }
 

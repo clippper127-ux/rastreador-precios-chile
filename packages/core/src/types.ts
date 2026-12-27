@@ -59,6 +59,8 @@ export interface SearchResult extends PriceFields {
   checkedAt?: Date;
   /** Publicaciones casi iguales de la misma tienda que se juntaron en esta (la más barata). */
   similar?: number;
+  /** Las publicaciones que se juntaron en esta, para poder verlas todas. */
+  others?: { url: string; title: string; price?: number; seller?: string }[];
   /** Google Shopping: ficha para pedir los links directos de las tiendas (solo en el servidor). */
   googleToken?: string;
   /** La tienda lo marca como compra internacional (llega desde otro país): el buscador no lo muestra. */

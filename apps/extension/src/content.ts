@@ -85,11 +85,13 @@ async function sendSearch(store: ExtensionStore, results: CapturedProduct[]): Pr
 }
 
 async function runSearch(store: ExtensionStore) {
-  // Los resultados cargan después del HTML: espera hasta encontrar productos (~8 s).
+  // Los resultados cargan después del HTML y de a poco: se lee hasta que la cantidad deja de crecer (~10 s máximo).
   let results: CapturedProduct[] = [];
-  for (let i = 0; i < 8 && results.length < 3; i++) {
+  for (let i = 0, still = 0; i < 10 && still < 2; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    results = captureSearchResults(store);
+    const now = captureSearchResults(store);
+    still = now.length && now.length <= results.length ? still + 1 : 0;
+    if (now.length > results.length) results = now;
   }
   const fromApp = !!queryFromApp();
   if (!results.length) {

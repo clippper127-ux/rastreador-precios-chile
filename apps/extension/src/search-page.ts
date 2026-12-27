@@ -138,7 +138,7 @@ function genericResults(store: ExtensionStore): CapturedProduct[] {
       seller,
       sellerType: seller ? (store.ownSellers.test(seller) ? "store" : "third_party") : undefined,
     });
-    if (out.length >= 48) break;
+    if (out.length >= 60) break;
   }
   return out;
 }

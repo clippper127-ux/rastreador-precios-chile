@@ -1,5 +1,5 @@
 import type { TavilyPage } from "./llm";
-import { matchesQuery, type ParsedQuery } from "./search";
+import { foldText, matchesQuery, type ParsedQuery } from "./search";
 
 /*
  * Tiendas que la app no conoce: el buscador de internet (Tavily) entrega fichas de producto en sitios chilenos y de
@@ -56,6 +56,23 @@ export function webStorePages(pages: Pick<TavilyPage, "url" | "title">[], q: Par
     out.set(host, { url: u.toString(), host, title: cleanTitle(p.title, q), readable: !LINK_ONLY.has(host) });
   }
   return [...out.values()];
+}
+
+/** Cadenas y marcas que la gente reconoce. Las demás se muestran aparte, para no mezclar tiendas desconocidas. */
+const WELL_KNOWN = new Set(
+  (
+    "paris falabella ripley lider walmart hites lapolar abc abcdin easy sodimac jumbo santaisabel tottus unimarc acuenta mercadolibre pcfactory spdigital winpy microplay weplay zmart " +
+    "sallybeauty maicao dbs dbsbeautystore pichara salcobrand cruzverde farmaciasahumada ahumada drsimi loccitane sephora kiehls natura avon " +
+    "vans nike adidas puma converse skechers reebok newbalance underarmour asics belsport bold hushpuppies columbia merrell bata doite lippi thenorthface patagonia crocs levis zara hm mango tricot corona decathlon sparta marathon " +
+    "samsung apple sony lg xiaomi huawei motorola lenovo hp philips oster bosch electrolux mademsa fensa somela thomas ursus entel movistar claro wom maconline " +
+    "casaideas ikea construmart imperial rosen cic antartica buscalibre feriachilena petco superzoo clubdeperrosygatos lego nintendo playstation"
+  ).split(" "),
+);
+
+/** "Sallybeauty.cl", "Tienda Samsung Chile" y "HITES" se reconocen igual. */
+export function isWellKnownStore(name: string): boolean {
+  const words = foldText(name).replace(/\.(cl|com).*$/, "").split(/[^a-z0-9]+/).filter((w) => w && !/^(tienda|online|chile|store|oficial)$/.test(w));
+  return WELL_KNOWN.has(words.join(""));
 }
 
 /** "allisonbelleza.cl" → "Allisonbelleza". */

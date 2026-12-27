@@ -444,7 +444,10 @@ export function collapseSimilar(results: SearchResult[]): SearchResult[] {
         price(r) <= price(k.r) * 1.25 &&
         !variantConflict(k.r.title, r.title),
     );
-    if (twin) twin.r = { ...twin.r, similar: (twin.r.similar ?? 0) + 1 + (r.similar ?? 0) };
+    if (twin) {
+      const other = { url: r.url, title: r.title, price: Number.isFinite(price(r)) ? price(r) : undefined, seller: r.seller };
+      twin.r = { ...twin.r, similar: (twin.r.similar ?? 0) + 1 + (r.similar ?? 0), others: [...(twin.r.others ?? []), other, ...(r.others ?? [])] };
+    }
     else kept.push({ r, tokens, codes, at });
   }
   // Se mantiene el orden original (manda la tienda directa sobre SoloTodo, etc.).
