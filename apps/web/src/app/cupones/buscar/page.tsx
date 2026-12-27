@@ -1,6 +1,6 @@
-import { chileToday, couponSite, formatCLP, HUNT_KIND_LABEL, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource } from "@rastreador/core";
+import { chileToday, couponSite, formatCLP, HUNT_KIND_LABEL, huntPlaces, huntStoreName, huntSummary, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource, type HuntSummary } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
-import { CalendarRange, CheckCircle2, CircleDashed, CreditCard, ExternalLink, History, Loader2, ShieldCheck, ThumbsDown, ThumbsUp, TriangleAlert, XCircle } from "lucide-react";
+import { CalendarRange, Check, CircleCheck, CircleHelp, CreditCard, ExternalLink, History, Loader2, SearchX, ShieldCheck, ThumbsDown, ThumbsUp, X } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
@@ -28,7 +28,7 @@ export default async function BuscarCuponesPage({ searchParams }: { searchParams
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Cupones"
-        description="El buscador profundo revisa internet (sitio de la tienda, redes sociales, foros, bancos, sitios de cupones), lo que ya leyó tu Radar y Telegram con la cuenta dedicada. Encuentra códigos de descuento y campañas con tarjetas y bancos, con sus fuentes y qué tan probable es que funcionen hoy."
+        description="Escribe una tienda y buscamos sus códigos y descuentos con tarjeta en internet, en tu Radar y en Telegram."
       />
       <CouponTabs current="buscar" />
       <CouponHuntForm defaultStore={hunt?.store ?? ""} />
@@ -50,7 +50,7 @@ export default async function BuscarCuponesPage({ searchParams }: { searchParams
                     h.id === hunt?.id ? "border-brand bg-brand/10 text-brand" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {[h.store, h.extra].filter(Boolean).join(" · ") || "Todas"} · {timeAgo(h.createdAt)}
+                  {[huntStoreName(h.store ?? "", []), h.extra].filter(Boolean).join(" · ") || "Todas"} · {timeAgo(h.createdAt)}
                 </Link>
               </li>
             ))}
@@ -93,9 +93,9 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const coupons = mergeHunt(items, chileToday());
   const promos = mergePromos(items, chileToday());
   const numbers = looseBins(items);
+  const places = huntPlaces((hunt.log as HuntLogLine[]) ?? []);
   const livePromos = promos.filter((p) => p.status !== "vencida");
   const deadPromos = promos.filter((p) => p.status === "vencida");
-  const log = (hunt.log as HuntLogLine[]) ?? [];
   const web = hunt.webStatus as HuntPart;
   const tg = hunt.telegramStatus as HuntPart;
   const running = (s: HuntPart) => s === "pending" || s === "running";
@@ -103,116 +103,152 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const good = coupons.filter((c) => c.status === "vigente");
   const doubtful = coupons.filter((c) => c.status === "dudoso");
   const dead = coupons.filter((c) => c.status === "vencido");
-  const site = couponSite(hunt.store ?? "");
-  const title = [hunt.store, hunt.extra].filter(Boolean).join(" · ") || "todas las tiendas";
+  const store = huntStoreName(hunt.store ?? "", items);
+  const site = couponSite(store);
+  const summary = huntSummary(items, store, chileToday(), active);
+  const failed = [web === "error" || web === "skipped" ? "internet" : "", tg === "error" || tg === "skipped" ? "Telegram" : ""].filter(Boolean);
 
   return (
     <section aria-labelledby="hunt-title" className="flex flex-col gap-5">
       <HuntAutoRefresh active={active} />
-      <div className="flex flex-col gap-3 rounded-2xl border bg-muted/40 p-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 id="hunt-title" className="text-lg font-semibold">
-            Cupones para {title}
-          </h2>
-          <span className="text-xs text-muted-foreground">Búsqueda {timeAgo(hunt.createdAt)}</span>
-        </div>
-        <div className="flex flex-wrap gap-2" aria-live="polite">
-          <PartBadge label="Internet" status={web} />
-          <PartBadge label="Telegram" status={tg} />
-        </div>
-        {log.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-muted-foreground">Qué se revisó ({log.length})</summary>
-            <ul className="mt-2 flex flex-col gap-1 text-xs text-muted-foreground">
-              {log.map((l, i) => (
-                <li key={i}>{l.text}</li>
-              ))}
-            </ul>
-          </details>
-        )}
-        {running(tg) && (
-          <p className="text-xs text-muted-foreground">
-            La parte de Telegram la hace el radar (tu PC si está prendido, si no GitHub cada ~5 min). Esta página se actualiza sola.
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
-          <Button asChild variant="outline" size="sm">
-            <a href={site.url} target="_blank" rel="noopener noreferrer">
-              {site.exact ? `Cupones de ${hunt.store} en ${site.name}` : `Ver cupones en ${site.name}`}
-              <ExternalLink aria-hidden />
-            </a>
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            {site.exact || !hunt.store ? "Se abre en otra pestaña." : `No tiene una página para ${hunt.store}: abre su portada, con todas las tiendas.`}
-          </p>
-        </div>
-      </div>
+      <SummaryCard summary={summary} store={store} extra={hunt.extra ?? ""} when={timeAgo(hunt.createdAt)} active={active} waitingTelegram={running(tg)} failed={active ? [] : failed} />
 
-      {!coupons.length && !promos.length && !numbers.length ? (
-        <p className="text-sm text-muted-foreground">
-          {active ? "Buscando… los códigos y campañas van apareciendo aquí." : "No se encontraron códigos ni campañas. Prueba con otro nombre de tienda o sin la categoría."}
-        </p>
-      ) : (
-        <>
-          {good.length > 0 && <CouponGroup title="Códigos que probablemente funcionan" coupons={good} />}
-          {livePromos.length > 0 && (
-            <div className="flex flex-col gap-3">
-              <div>
-                <h3 className="flex items-center gap-1.5 font-medium">
-                  <CreditCard aria-hidden className="size-4" />
-                  Campañas con tarjetas y bancos <span className="text-muted-foreground">({livePromos.length})</span>
-                </h3>
-                <p className="text-xs text-muted-foreground">Sin código: el descuento se aplica al pagar con ese banco o tarjeta. Revisa días, tope y condiciones en la fuente.</p>
-              </div>
-              <ul className="grid gap-3 md:grid-cols-2">
-                {livePromos.map((p, i) => (
-                  <PromoCard key={i} p={p} />
-                ))}
-              </ul>
-              {livePromos.some((p) => p.bins.length) && (
-                <BinChecker
-                  title="BIN publicados para estas campañas"
-                  items={livePromos.flatMap((p) =>
-                    p.bins.map((bin) => ({ bin, bank: p.bank, store: p.store, benefit: p.benefit, seen: p.lastSeen ? fmtDay(p.lastSeen) : undefined, url: p.sources[0]?.url })),
-                  )}
-                />
+      {good.length > 0 && <CouponGroup title="Códigos que probablemente funcionan" coupons={good} />}
+      {livePromos.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <div>
+            <h3 className="flex items-center gap-1.5 font-medium">
+              <CreditCard aria-hidden className="size-4" />
+              Descuentos con tarjeta <span className="text-muted-foreground">({livePromos.length})</span>
+            </h3>
+            <p className="text-xs text-muted-foreground">Sin código: el descuento se aplica al pagar con ese banco o tarjeta. Revisa días, tope y condiciones en la fuente.</p>
+          </div>
+          <ul className="grid gap-3 md:grid-cols-2">
+            {livePromos.map((p, i) => (
+              <PromoCard key={i} p={p} />
+            ))}
+          </ul>
+          {livePromos.some((p) => p.bins.length) && (
+            <BinChecker
+              title="Tarjetas que sirven para estos descuentos"
+              items={livePromos.flatMap((p) =>
+                p.bins.map((bin) => ({ bin, bank: p.bank, store: p.store, benefit: p.benefit, seen: p.lastSeen ? fmtDay(p.lastSeen) : undefined, url: p.sources[0]?.url })),
               )}
-            </div>
+            />
           )}
-          {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
-          {numbers.length > 0 && <LooseBins groups={numbers} store={hunt.store ?? ""} />}
-          {dead.length + deadPromos.length > 0 && (
-            <details className="rounded-xl border bg-muted/40 p-3">
-              <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length + deadPromos.length})</summary>
-              <ul className="mt-3 grid gap-3 md:grid-cols-2">
-                {dead.map((c) => (
-                  <HuntCard key={`${c.code}|${c.store ?? ""}`} c={c} />
-                ))}
-                {deadPromos.map((p, i) => (
-                  <PromoCard key={`p${i}`} p={p} />
-                ))}
-              </ul>
-            </details>
-          )}
-        </>
+        </div>
       )}
+      {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
+      {dead.length + deadPromos.length > 0 && (
+        <details className="rounded-xl border bg-muted/40 p-3">
+          <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length + deadPromos.length})</summary>
+          <ul className="mt-3 grid gap-3 md:grid-cols-2">
+            {dead.map((c) => (
+              <HuntCard key={`${c.code}|${c.store ?? ""}`} c={c} />
+            ))}
+            {deadPromos.map((p, i) => (
+              <PromoCard key={`p${i}`} p={p} />
+            ))}
+          </ul>
+        </details>
+      )}
+      {numbers.length > 0 && <LooseBins groups={numbers} store={store} total={summary.numbers} />}
+      {places.length > 0 && (
+        <details className="rounded-xl border bg-muted/40 p-3">
+          <summary className="cursor-pointer text-sm font-medium">Dónde buscamos ({places.length} lugares)</summary>
+          <ul className="mt-3 flex flex-col gap-1.5 text-sm text-muted-foreground">
+            {places.map((p) => (
+              <li key={p.place} className="flex items-start gap-2">
+                {p.ok ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-deal" /> : <X aria-hidden className="mt-0.5 size-4 shrink-0 text-caution" />}
+                <span>
+                  {p.place}
+                  {!p.ok && " (no se pudo revisar)"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button asChild variant="outline" size="sm">
+          <a href={site.url} target="_blank" rel="noopener noreferrer">
+            {site.exact ? `Cupones de ${store} en ${site.name}` : `Buscar en ${site.name}`}
+            <ExternalLink aria-hidden />
+          </a>
+        </Button>
+        <p className="text-xs text-muted-foreground">Otro sitio de cupones, se abre en otra pestaña.</p>
+      </div>
     </section>
   );
 }
 
-/** Una línea por banco, sin prometer que sirvan en la tienda buscada. */
-function LooseBins({ groups, store }: { groups: ReturnType<typeof looseBins>; store: string }) {
-  const total = groups.reduce((n, g) => n + g.bins.length, 0);
+/** Lo primero que se lee: si hay descuentos o no. */
+function SummaryCard({
+  summary: s,
+  store,
+  extra,
+  when,
+  active,
+  waitingTelegram,
+  failed,
+}: {
+  summary: HuntSummary;
+  store: string;
+  extra: string;
+  when: string;
+  active: boolean;
+  waitingTelegram: boolean;
+  failed: string[];
+}) {
+  const Icon = { found: CircleCheck, maybe: CircleHelp, none: SearchX, searching: Loader2 }[s.tone];
+  const rows = [
+    ["Códigos", s.codes],
+    ["Descuentos con tarjeta", s.cards],
+  ];
   return (
-    <section aria-labelledby="numbers-title" className="flex flex-col gap-3">
-      <div>
-        <h3 id="numbers-title" className="font-medium">
-          Números de tarjetas para probar <span className="text-muted-foreground">({total})</span>
-        </h3>
-        <p className="text-xs text-muted-foreground">
-          Los compartieron en tus grupos, pero nadie dijo que sirvan {store ? `en ${store}` : "en una tienda en particular"}. Pruébalos si al pagar te piden los 6 primeros dígitos.
-        </p>
+    <div className="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
+      <div className="flex items-start gap-3" role="status">
+        <Icon aria-hidden className={cn("mt-0.5 size-6 shrink-0", s.tone === "found" ? "text-deal" : "text-muted-foreground", s.tone === "searching" && "animate-spin motion-reduce:animate-none")} />
+        <div className="min-w-0">
+          <h2 id="hunt-title" className="text-lg leading-snug font-semibold">
+            {s.title}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {extra && `Buscaste “${extra}” · `}Búsqueda {when}
+          </p>
+        </div>
       </div>
+      <dl className="divide-y border-t text-sm">
+        {rows.map(([k, v]) => (
+          <div key={k} className="flex flex-wrap justify-between gap-x-4 gap-y-0.5 py-2">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="font-medium">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {active && (
+        <p className="text-sm text-muted-foreground">
+          {waitingTelegram ? "Seguimos buscando; la parte de Telegram puede tardar unos minutos." : "Seguimos buscando en internet."} Esta página se actualiza sola.
+        </p>
+      )}
+      {failed.length > 0 && <p className="text-sm text-caution">No pudimos revisar {failed.join(" ni ")}, así que puede faltar algo. Prueba buscar de nuevo más tarde.</p>}
+      {!active && !failed.length && s.tone === "none" && (
+        <p className="text-sm text-muted-foreground">{store ? `Si ${store} publica uno nuevo, vuelve a buscar para encontrarlo.` : "Prueba escribiendo una tienda."}</p>
+      )}
+    </div>
+  );
+}
+
+/** Números sueltos: cerrado y al final, porque no son un descuento de la tienda buscada. */
+function LooseBins({ groups, store, total }: { groups: ReturnType<typeof looseBins>; store: string; total: number }) {
+  return (
+    <details className="rounded-xl border bg-muted/40 p-3">
+      <summary className="cursor-pointer text-sm font-medium">
+        Números de tarjetas de tus grupos ({total}){store && <span className="font-normal text-muted-foreground"> · no son de {store}</span>}
+      </summary>
+      <p className="mt-2 mb-3 text-sm text-muted-foreground">
+        Son los 6 primeros dígitos de tarjetas que la gente comparte. Ningún mensaje dice que den descuento {store ? `en ${store}` : "en una tienda en particular"}. Sirven solo si al pagar te piden esos dígitos para aplicar un descuento de banco.
+      </p>
       <ul className="divide-y rounded-xl border bg-card shadow-soft">
         {groups.map((g) => (
           <li key={g.bank ?? ""} className="flex flex-col gap-1 px-4 py-2 sm:flex-row sm:items-start sm:gap-4">
@@ -241,24 +277,7 @@ function LooseBins({ groups, store }: { groups: ReturnType<typeof looseBins>; st
           </li>
         ))}
       </ul>
-    </section>
-  );
-}
-
-function PartBadge({ label, status }: { label: string; status: HuntPart }) {
-  const map: Record<HuntPart, { text: string; variant: "default" | "deal" | "caution" | "danger" | "outline"; icon: typeof Loader2 }> = {
-    pending: { text: "en cola", variant: "outline", icon: CircleDashed },
-    running: { text: "buscando…", variant: "caution", icon: Loader2 },
-    done: { text: "listo", variant: "deal", icon: CheckCircle2 },
-    error: { text: "falló", variant: "danger", icon: XCircle },
-    skipped: { text: "no disponible", variant: "outline", icon: TriangleAlert },
-  };
-  const m = map[status] ?? map.pending;
-  return (
-    <Badge variant={m.variant}>
-      <m.icon aria-hidden className={status === "running" ? "animate-spin" : undefined} />
-      {label}: {m.text}
-    </Badge>
+    </details>
   );
 }
 
