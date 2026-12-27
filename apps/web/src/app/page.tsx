@@ -1,5 +1,6 @@
 import { BellRing, LineChart, ShieldCheck } from "lucide-react";
 import { SearchHero } from "@/components/search-hero";
+import { SearchTabs } from "@/components/search-tabs";
 import { visionEnabled } from "@/lib/vision";
 
 const FEATURES = [
@@ -23,6 +24,7 @@ const FEATURES = [
 export default function HomePage() {
   return (
     <>
+      <SearchTabs current="productos" />
       <SearchHero aiEnabled={visionEnabled()} />
       <section aria-label="Qué hace" className="mx-auto mt-20 grid max-w-4xl gap-4 sm:mt-28 sm:grid-cols-3">
         {FEATURES.map(({ icon: Icon, title, text }) => (

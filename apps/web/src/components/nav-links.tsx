@@ -20,7 +20,7 @@ const NAV = [
  * Cuánto dura lo adelantado: `staleTimes` en next.config.ts.
  */
 function isActive(pathname: string, href: string) {
-  return href === "/" ? pathname === "/" || pathname.startsWith("/buscar") : pathname.startsWith(href);
+  return href === "/" ? pathname === "/" || pathname.startsWith("/buscar") || pathname.startsWith("/remedios") : pathname.startsWith(href);
 }
 
 /** Navegación de escritorio, dentro de la cabecera. */
