@@ -47,6 +47,16 @@ try {
     if (stop && r.vote === 1) n.voto_bueno_frenado++;
     if (stop && r.vote === -1) n.voto_malo_frenado++;
   }
+  // Forma de los mensajes con "genérico": letras → a, números → 9 (no se ve de qué producto ni de qué grupo son).
+  const hide = (t: string) => t.replace(/https?:\/\/\S+/g, "LINK").replace(/gen[eé]ric[oa]s?/gi, "§").replace(/\p{Lu}/gu, "A").replace(/\p{Ll}/gu, "a").replace(/\d/g, "9").replace(/a{2,}/g, "a").replace(/A{2,}/g, "A").replace(/§/g, "GENERICO");
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (!/gen[eé]ric/i.test(`${r.text} ${r.preview_title ?? ""} ${r.links}`)) continue;
+    const shape = `texto=${JSON.stringify(hide(r.text).slice(0, 330))} vista=${/gen[eé]ric/i.test(r.preview_title ?? "")} link=${/gen[eé]ric/i.test(r.links)}`;
+    if (!seen.has(shape) && seen.size < 5) console.log(`# FORMA ${shape}`);
+    seen.add(shape);
+  }
+  console.log(`# CON LA PALABRA ${seen.size}`);
   console.log(`# FILTRO ${JSON.stringify(n)}`);
 } finally {
   await db.$client.end();
