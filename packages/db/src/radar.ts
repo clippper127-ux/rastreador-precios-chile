@@ -32,6 +32,7 @@ import {
   historyCheck,
   hotGate,
   hotScore,
+  isGeneric,
   isRepeatDeal,
   formatCLP,
   isOdum,
@@ -57,6 +58,7 @@ import {
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
 import type { Database } from "./client";
+import { cheaperElsewhere } from "./market";
 import * as schema from "./schema";
 import { checkDealStock, ENDED, SOLD_OUT, stockLine, type DealStock } from "./stock-check";
 import { cardColumns, ownHistory, savePrices } from "./prices";
@@ -681,6 +683,7 @@ export interface NotifyOptions {
   stockBudgetMs?: number;
   /** Para las pruebas. */
   checkStock?: typeof checkDealStock;
+  cheaperElsewhere?: typeof cheaperElsewhere;
 }
 
 /** Avisa las coincidencias pendientes (Telegram si está vinculado; si no, correo si está activo). */
@@ -697,6 +700,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
   let sent = 0;
   const stockUntil = Date.now() + (opts.stockBudgetMs ?? 60_000);
   const stockSeen = new Map<number, DealStock>();
+  const marketSeen = new Map<number, boolean>();
   const ctx = new Map<string, { recent: DealId[]; taste: Taste }>();
   for (const { match, post, channel, profile } of rows) {
     let c = ctx.get(match.userId);
@@ -720,7 +724,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     if (isRepeatDeal(id, c.recent)) continue;
     const onlyError = !match.hot && !match.productIds.length && match.reasons.every((r) => r === PRICE_ERROR);
     if (onlyError) {
-      if (suspiciousDiscount(post.text, post.prices, post.discountPct ?? 0) || (historyCheck(post.text)?.realPct ?? 1) <= 0) continue;
+      if (isGeneric(post.text) || suspiciousDiscount(post.text, post.prices, post.discountPct ?? 0) || (historyCheck(post.text)?.realPct ?? 1) <= 0) continue;
       if (tasteScore(post.text, c.taste, !profile?.radarCatsInclude.length).score <= -3) continue;
       if (!(await takeRateLimit(db, `price-error:${match.userId}`, PRICE_ERRORS_PER_DAY, 86_400))) continue;
     }
@@ -733,6 +737,13 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     if (stock.state === "out") {
       await db.update(schema.dealPosts).set({ flags: sql`array_append(array_remove(${schema.dealPosts.flags}, ${SOLD_OUT}), ${SOLD_OUT})` }).where(eq(schema.dealPosts.id, post.id));
       continue;
+    }
+    // ¿Otra tienda lo vende más barato ahora? Entonces no es oferta. Lo que sigue o pidió llega igual.
+    if (!match.productIds.length && !match.reasons.some((r) => r.startsWith("Pediste")) && id.price && Date.now() < stockUntil) {
+      const title = dealCard({ text: post.text, previewTitle: post.previewTitle, links: post.links }).title;
+      if (title && !marketSeen.has(post.id))
+        marketSeen.set(post.id, !!(await (opts.cheaperElsewhere ?? cheaperElsewhere)(db, { title, price: id.price, url: (post.storeLinks as { url: string }[])[0]?.url }).catch(() => undefined)));
+      if (marketSeen.get(post.id)) continue;
     }
     // Lo que sigue llega siempre; el resto lleva botones para aprender qué le sirve.
     const buttons = match.productIds.length

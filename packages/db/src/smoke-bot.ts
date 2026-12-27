@@ -210,7 +210,7 @@ try {
       await db.execute(sql`delete from deal_matches where user_id = ${userId}`);
       await db.execute(sql`insert into deal_matches (user_id, post_id, reasons, hot) values (${userId}, ${p!.id}, ${sql`array['Prueba']`}, true)`);
       calls = [];
-      await notifyDealMatches(db, cfg.appUrl, httpTransport({ appUrl: cfg.appUrl, telegramToken: token }), { checkStock: async () => ({ state }) });
+      await notifyDealMatches(db, cfg.appUrl, httpTransport({ appUrl: cfg.appUrl, telegramToken: token }), { checkStock: async () => ({ state }), cheaperElsewhere: async () => undefined });
       check(`Stock ${state}: ${llega ? "llega" : "no llega"}`, texts().length === llega, texts());
     }
   }

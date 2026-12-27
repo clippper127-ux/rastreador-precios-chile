@@ -23,6 +23,7 @@
     "./judge": "./src/judge.ts",
     "./usage": "./src/usage.ts",
     "./seen": "./src/seen.ts",
+    "./market": "./src/market.ts",
     "./prices": "./src/prices.ts",
     "./requests": "./src/requests.ts",
     "./falabella": "./src/falabella.ts",

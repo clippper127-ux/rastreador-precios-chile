@@ -160,13 +160,24 @@ export const MIN_HISTORY_DAYS = 21;
 /** Publicidad del propio canal ("Inscripción a VIP Premium… Canal de 40%, 60%, 80%"): no es una oferta. */
 const CHANNEL_AD = /inscrib|suscr[ií]b|vip\s+premium|grupo\s+vip|canal(es)?\s+vip|planes?\s+vip/i;
 
+/**
+ * "Genérico Mousepad Gamer…": producto sin marca de un vendedor externo. Su precio anterior y su historial los pone el
+ * mismo vendedor ($256.990 → $127.990 → $60.990 por un mousepad), así que no prueban nada.
+ */
+export function isGeneric(text: string): boolean {
+  return /^[^\p{L}\n]*(?:marca\s*:?\s*)?gen[eé]ric[oa]s?(?!\p{L})/imu.test(text);
+}
+
 export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
   if (CHANNEL_AD.test(p.text)) return { score: 0, reasons: ["publicidad del canal"] };
   let score = 0;
   const reasons: string[] = [];
 
   // Descuento sobre un "precio anterior" inflado (p. ej. perfume de $1.900.990 "91% OFF" a $165.990): no cuenta.
-  const inflated = suspiciousDiscount(p.text, p.prices, p.discountPct ?? 0);
+  const lowest = p.prices.length ? Math.min(...p.prices) : undefined;
+  // Casi regalado ($700 o menos) sí vale aunque sea genérico: ahí el riesgo es mínimo.
+  const generic = isGeneric(p.text) && !(lowest != null && lowest <= 700);
+  const inflated = generic ? "producto genérico, su precio anterior no prueba nada" : suspiciousDiscount(p.text, p.prices, p.discountPct ?? 0);
   const check = historyCheck(p.text, p.today, p.known);
   let d = inflated ? 0 : (p.discountPct ?? 0);
   if (inflated) reasons.push(`descuento dudoso: ${inflated}`);
@@ -262,7 +273,9 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
     reasons.push(`${p.buzz.count} mensajes hablando de "${p.buzz.word}"`);
   }
 
-  if (check && check.realPct >= 15) {
+  if (generic) {
+    // Ni su mínimo histórico cuenta.
+  } else if (check && check.realPct >= 15) {
     score += 3;
     reasons.push("bajo su precio más bajo del último año");
   } else if (p.historicalMin && p.prices.length) {

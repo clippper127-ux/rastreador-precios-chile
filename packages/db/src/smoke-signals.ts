@@ -24,7 +24,7 @@ const sent: string[] = [];
 /** Solo cuentan los avisos de este usuario (la base puede tener otros con pedidos propios). */
 const tgChat = 900_000_000 + Math.floor(Math.random() * 1e6);
 const fake = { telegram: async () => {}, email: async () => {}, telegramRich: async (c: number, html: string) => void (c === tgChat && sent.push(html)) } as unknown as Transport;
-const unknownStock = { checkStock: async () => ({ state: "unknown" as const }) };
+const unknownStock = { checkStock: async () => ({ state: "unknown" as const }), cheaperElsewhere: async () => undefined };
 const DAY = 86_400_000;
 let ok = true;
 const check = (name: string, cond: boolean, detail?: unknown) => {
@@ -62,6 +62,19 @@ async function run(db: Database) {
   check("Con historial propio, la baja real se destaca", !!m?.hot && m.reasons[0]!.includes("bajo su precio más bajo"), m?.reasons);
   await notifyDealMatches(db, "https://app.test", fake, unknownStock);
   check("El aviso lo explica", sent.some((t) => t.includes("Más barato que nunca en tus canales")), sent);
+
+  // Otra tienda más barata: no se avisa
+  sent.length = 0;
+  const tv = await row((await say("Smart TV Samsung 50 pulgadas UN50U8000 modelo 2026\n$500.000 -> $300.000", { links: ["https://prueba.cl/producto/un50u8000"] })).id);
+  const again = async (cheaper: boolean) => {
+    await db.delete(schema.dealMatches).where(eq(schema.dealMatches.postId, tv.id));
+    await db.insert(schema.dealMatches).values({ userId, postId: tv.id, reasons: ["🔥 Oferta destacada: prueba"], hot: true });
+    await notifyDealMatches(db, "https://app.test", fake, { ...unknownStock, cheaperElsewhere: async () => (cheaper ? { storeId: "x", price: 250_000 } : undefined) });
+  };
+  await again(true);
+  const none = sent.length;
+  await again(false);
+  check("Más barata en otra tienda: no avisa; si no, avisa", none === 0 && sent.length === 1, { none, sent });
 
   // Pedido
   const asked = await requestReply(db, userId, { query: "Freidora", maxPrice: 25000 });

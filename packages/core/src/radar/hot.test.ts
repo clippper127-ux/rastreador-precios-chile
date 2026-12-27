@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { analyzeDealText } from "./index";
-import { chatBuzz, dealFingerprint, hotScore, HOT_LEVELS, isLinkAsk, linkAsksByPost } from "./hot";
+import { chatBuzz, dealFingerprint, hotScore, isGeneric, HOT_LEVELS, isLinkAsk, linkAsksByPost } from "./hot";
 
 const score = (text: string, extra: Partial<Parameters<typeof hotScore>[0]> = {}, words: string[] = []) => {
   const a = analyzeDealText(text);
@@ -208,5 +208,22 @@ describe("conversación sobre medios de pago", () => {
     ];
     const buzz = chatBuzz(texts.map((text, i) => ({ id: i + 1, text, postedAt: at(i) })));
     expect([...buzz.values()].some((b) => b.word.startsWith("tarjeta"))).toBe(false);
+  });
+});
+
+describe("productos genéricos", () => {
+  const text = "#Lider\nGenérico Mousepad Gamer Fantech Mpr800s Rgb Sakura Edition 78x30 Cm\n$256.990 -> $60.990 (76% OFF)\nPrecio histórico 📉\n03/08/2026 $127.990\n01/06/2026 $256.990";
+  const today = new Date("2026-12-27T12:00:00Z");
+  it("su propio historial no lo convierte en oferta (caso real: mousepad a $60.990)", () => {
+    const r = hotScore({ text, prices: [256990, 60990], discountPct: 76, flags: [], hasLink: true, today });
+    expect(r.score).toBeLessThan(4);
+    expect(r.reasons.join()).toContain("genérico");
+    // El mismo mensaje con marca sí destaca.
+    expect(hotScore({ text: text.replace("Genérico ", ""), prices: [256990, 60990], discountPct: 76, flags: [], hasLink: true, today }).score).toBeGreaterThanOrEqual(5);
+  });
+  it("casi regalado sí vale, y nombrar «genérico» en otra parte no basta", () => {
+    expect(hotScore({ text: "Genérico Cable USB C\n$9.990 -> $590", prices: [9990, 590], discountPct: 94, flags: [], hasLink: true }).score).toBeGreaterThanOrEqual(5);
+    expect(isGeneric("Omeprazol 20 mg, es un genérico")).toBe(false);
+    expect(isGeneric("🔥 GENERICO Tetera 1.7 L")).toBe(true);
   });
 });
