@@ -14,8 +14,9 @@ import { StoreDays } from "@/components/store-days";
 import { StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, seenFor, storeDaysFor } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, searchWebStores, seenFor, storeDaysFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
+import type { WebStoreFind } from "@rastreador/db/web-stores";
 
 export const metadata: Metadata = { title: "Resultados" };
 /** Pregunta a muchas tiendas a la vez; algunas tardan. */
@@ -51,6 +52,9 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const [user, stores] = await Promise.all([getUser(), db().select().from(schema.stores)]);
   const names = Object.fromEntries([...OPEN_SHOPS, ...stores].map((s) => [s.id, s.name]));
   const google = user ? searchGoogle(user.id, q) : Promise.resolve(undefined);
+  // Otras tiendas chilenas, por internet. Se saltan las que ya se consultan directo.
+  const direct = [...OPEN_SHOPS.map((s) => s.id.replace(/^web:/, "")), ...stores.filter((s) => s.enabled && s.searchMode === "server").map((s) => s.domain)].map((h) => h.replace(/^www\./, "")).sort();
+  const web = user ? searchWebStores(q, direct) : Promise.resolve(undefined);
   const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
   mentions.catch(() => {}); // seenFor lo maneja.
   const coupons = user ? activeCoupons(db(), user.id).catch(() => []) : Promise.resolve([]);
@@ -93,7 +97,7 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
       <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>
         <Suspense fallback={user ? <Results {...common} waiting /> : <ResultsSkeleton />}>
-          <Results {...common} google={google} />
+          <Results {...common} google={google} web={web} />
         </Suspense>
       </Suspense>
 
@@ -126,6 +130,7 @@ async function Results({
   names: storeNames,
   live: liveSearch,
   google: googleSearch,
+  web: webSearch,
   waiting = false,
   mentions,
   coupons: couponList,
@@ -138,24 +143,25 @@ async function Results({
   names: Record<string, string>;
   live: Promise<[Awaited<ReturnType<typeof searchServerStores>>, Awaited<ReturnType<typeof searchSoloTodo>>]>;
   google?: ReturnType<typeof searchGoogle>;
+  web?: Promise<WebStoreFind | undefined>;
   /** Adelanto mientras Google Shopping responde. */
   waiting?: boolean;
   mentions: ReturnType<typeof mentionsFor>;
   coupons: Promise<StoreCoupon[]>;
   days: Promise<StoreDay[]>;
 }) {
-  const [[stores, solotodo], google] = await Promise.all([liveSearch, googleSearch]);
+  const [[stores, solotodo], google, web] = await Promise.all([liveSearch, googleSearch, webSearch]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
   const small = new Set(["vans", ...OPEN_SHOPS.map((s) => s.id)]);
   const server = [...stores.filter((s) => !small.has(s.storeId) && !isSiteStore(s.storeId)), solotodo, ...(google ? [google] : [])];
   // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
   // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
-  const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results];
+  const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results, ...(web?.results ?? [])];
   const known = await knownListings(q, [...new Set(live.flatMap((r) => styleCodes(r)))]).catch(() => []);
   // Misma ficha desde varias fuentes: manda la tienda directa, luego la extensión, SoloTodo y al final lo ya conocido.
   const seen = new Set<string>();
-  const fromGoogle = dropKnownFromGoogle(google?.results ?? [], [...live, ...known], storeNames);
-  const names = { ...storeNames, ...Object.fromEntries(fromGoogle.filter(isGoogleResult).map((r) => [r.storeId, r.storeId.slice(GOOGLE_PREFIX.length)])) };
+  const fromGoogle = dropKnownFromGoogle(google?.results ?? [], [...live, ...known], { ...web?.names, ...storeNames });
+  const names = { ...web?.names, ...storeNames, ...Object.fromEntries(fromGoogle.filter(isGoogleResult).map((r) => [r.storeId, r.storeId.slice(GOOGLE_PREFIX.length)])) };
   const all = [...live, ...known, ...fromGoogle].filter((r) => {
     const p = parseListingUrl(r.url);
     const key = p.ok ? p.url : r.url;
@@ -178,6 +184,11 @@ async function Results({
   const missing = groups.length ? [] : missingWords(q, all);
   const choices = variantChoices(groups, q);
   const issues = server.filter((s) => s.status === "limited" || s.status === "error" || s.status === "blocked");
+
+  // Encontradas en internet y que nadie ha agregado: la app no puede asegurar que sean confiables.
+  const newStores = Object.keys(web?.names ?? {}).filter((id) => !storeNames[id]);
+  // Tiendas donde está, pero sin precio legible; no se repiten las que ya salieron con precio.
+  const more = (web?.links ?? []).filter((l) => !inStores.some((s) => sameStore(names[s.storeId] ?? s.storeId, l.store)));
 
   return (
     <section aria-label="Resultados" className="flex flex-col gap-4">
@@ -269,10 +280,29 @@ async function Results({
           {fits.length > 0 && dayPanel}
           <div className="grid gap-4 lg:grid-cols-2">
             {shown.map((g) => (
-              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} />
+              <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} newStores={newStores} />
             ))}
           </div>
         </>
+      )}
+      {more.length > 0 && (
+        <section aria-labelledby="sin-precio" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
+          <h2 id="sin-precio" className="font-medium">También está en</h2>
+          <p className="mt-1 text-sm text-muted-foreground">Estas tiendas no dejan leer el precio desde aquí: ábrelas para verlo.</p>
+          <ul className="mt-2 divide-y">
+            {more.map((l) => (
+              <li key={l.url}>
+                <a href={l.url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 py-2 text-sm hover:text-brand">
+                  <span className="min-w-0 flex-1">
+                    <span className="font-medium">{l.store}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{l.title}</span>
+                  </span>
+                  <ExternalLink aria-hidden className="size-4 shrink-0" />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {(!groups.length || !fits.length) && dayPanel}
     </section>

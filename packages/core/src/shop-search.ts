@@ -4,6 +4,7 @@ import { AdapterError, looksBlocked, type AdapterContext } from "./adapter";
 import { EXTENSION_STORES, falabellaFromSearchItem, isInternationalItem } from "./capture";
 import { failure, type LlmProvider } from "./llm";
 import { toCLP } from "./price";
+import type { DealCategory } from "./radar/categories";
 import { sameProduct, tokenize, variantConflict } from "./search";
 import type { SearchResult } from "./types";
 import { normalizeListingUrl } from "./url";
@@ -20,6 +21,10 @@ export interface SearchSource {
   search(query: string, ctx: AdapterContext): Promise<SearchResult[]>;
   /** Fuentes que comparten un mismo límite por minuto (Shopify cuenta todas sus tiendas juntas). */
   pool?: string;
+  /** Rubro único de la tienda: no se le pregunta por otras cosas. */
+  topic?: DealCategory;
+  /** Sin resultados, repetir con las dos últimas palabras. */
+  retryShort?: boolean;
 }
 
 async function textOf(res: Response, id: string): Promise<string> {
@@ -208,6 +213,10 @@ export const OPEN_SHOPS: SearchSource[] = [
   shopify("mashini.cl", "Mashini"),
   shopify("crossmountain.cl", "Cross Mountain"),
   woo("clubdeperrosygatos.cl", "Club de Perros y Gatos"),
+  // Belleza y peluquería (probadas el 2026-12-26). Pichara es Shopify; Sally Beauty usa la búsqueda pública de VTEX.
+  { ...shopify("pichara.cl", "Pichara"), topic: "belleza" },
+  { ...woo("dperfumes.cl", "Dperfumes"), topic: "belleza", retryShort: true },
+  { ...woo("dileyn.cl", "Dileyn"), topic: "belleza", retryShort: true },
   page("acuenta.cl", "Acuenta", (q) => `/search?name=${q}`, parseAcuentaSearch),
   page("farmaciasahumada.cl", "Farmacias Ahumada", (q) => `/search?q=${q}`, parseAhumadaSearch),
 ];

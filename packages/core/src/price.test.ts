@@ -8,6 +8,10 @@ describe("toCLP", () => {
     expect(toCLP("$1.299.990")).toBe(1299990);
     expect(toCLP("1.299.990,50")).toBe(1299990);
     expect(toCLP(49990.4)).toBe(49990);
+    // Jumpseller publica "19900.0": no son $199.000.
+    expect(toCLP("19900.0")).toBe(19900);
+    expect(toCLP("$ 19990.00")).toBe(19990);
+    expect(toCLP("19.990")).toBe(19990);
     expect(toCLP("")).toBeUndefined();
     expect(toCLP(0)).toBeUndefined();
     expect(toCLP(null)).toBeUndefined();

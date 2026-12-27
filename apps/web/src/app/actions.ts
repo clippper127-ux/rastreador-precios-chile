@@ -188,9 +188,14 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
   if (!user) redirect("/login?next=/buscar");
   const d = db();
   let productId: string | undefined;
+  // Tiendas que la app no conoce: se suman al final, al mismo producto.
+  const unknown: string[] = [];
   for (const it of items.slice(0, 10)) {
     const parsed = parseListingUrl(it.url);
-    if (!parsed.ok) continue;
+    if (!parsed.ok) {
+      if (it.sellerType === "store" && URL.canParse(it.url)) unknown.push(it.url);
+      continue;
+    }
     const cap = sanitizeCapture({ ...it, url: parsed.url, stockStatus: it.stockStatus ?? "unknown" });
     const ids = await ensureTracked(d, user.id, parsed, cap ?? { title: it.title }, productId);
     productId ??= ids.productId;
@@ -217,6 +222,10 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
     const added = site && (await addSiteAndTrack(d, user.id, site.url));
     if (added && !added.ok) return { error: added.error };
     productId = added?.productId;
+  }
+  for (const url of unknown.slice(0, 4)) {
+    const added = await addSiteAndTrack(d, user.id, url, productId).catch(() => undefined);
+    if (added?.ok) productId ??= added.productId;
   }
   if (!productId) return { error: "No pudimos seguir esas publicaciones." };
   revalidatePath("/seguimientos");

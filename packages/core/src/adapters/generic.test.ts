@@ -47,3 +47,18 @@ describe("tiendas agregadas desde la web", () => {
     expect(adapterById("web:tienda.cl")?.matchesUrl("https://www.tienda.cl/p/1")).toBe(true);
   });
 });
+
+describe("productos relacionados", () => {
+  const url = "https://www.salon.cl/productos/cera-web";
+  const ld = (name: string, id: string, price: number) =>
+    `<script type="application/ld+json">${JSON.stringify({ "@type": "Product", mainEntityOfPage: { "@id": id }, name, offers: { "@type": "Offer", price, priceCurrency: "CLP" } })}</script>`;
+  const head = '<meta property="og:title" content="Loreal Tecni Art Cera Web 150 Ml"><meta property="tiendanube:price" content="21000">';
+  it("no toma el precio de un producto relacionado", () => {
+    const p = parseGenericProduct(head + ld("Suavecito Kids Pomade", "https://www.salon.cl/productos/suavecito", 16000), url, "web:salon.cl");
+    expect([p.title, p.priceNormal]).toEqual(["Loreal Tecni Art Cera Web 150 Ml", 21000]);
+  });
+  it("usa el de la ficha aunque venga después", () => {
+    const p = parseGenericProduct(head + ld("Suavecito Kids Pomade", "/productos/suavecito", 16000) + ld("Cera Web Loreal", url, 20500), url, "web:salon.cl");
+    expect([p.title, p.priceNormal]).toEqual(["Cera Web Loreal", 20500]);
+  });
+});

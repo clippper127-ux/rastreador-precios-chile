@@ -140,6 +140,8 @@ export async function addSiteAndTrack(
   db: Database,
   userId: string,
   rawUrl: string,
+  /** Sumarla a un producto que ya se sigue. */
+  toProduct?: string,
 ): Promise<{ ok: true; productId: string; storeName: string } | { ok: false; error: string }> {
   if (!(await takeRateLimit(db, `add-site:${userId}`, 5, 3600))) return { ok: false, error: "Llegaste al máximo de 5 sitios nuevos por hora." };
   const probe = await probeSite(rawUrl);
@@ -175,7 +177,7 @@ export async function addSiteAndTrack(
     brand: probe.snapshot.brand,
     imageUrl: probe.snapshot.imageUrl,
     ean: probe.snapshot.ean,
-  });
+  }, toProduct);
   await recordCapture(db, listingId, { ...probe.snapshot, url }, "server", userId);
   return { ok: true, productId, storeName };
 }

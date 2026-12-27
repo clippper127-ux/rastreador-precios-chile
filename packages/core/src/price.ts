@@ -18,6 +18,9 @@ export function toCLP(value: unknown): CLP | undefined {
     return Number.isFinite(value) && value > 0 ? Math.round(value) : undefined;
   }
   if (typeof value === "string") {
+    // "19900.0", "19990.00": decimales a la inglesa (los miles siempre llevan 3 cifras después del punto).
+    const decimal = value.trim().match(/^\D*(\d+)\.\d{1,2}$/);
+    if (decimal) return Number(decimal[1]) || undefined;
     // En Chile el punto separa miles y la coma decimales.
     const cleaned = value.replace(/[^\d,]/g, "").split(",")[0] ?? "";
     if (!cleaned) return undefined;

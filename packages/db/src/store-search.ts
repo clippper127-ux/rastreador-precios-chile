@@ -1,5 +1,6 @@
 import {
   adapters,
+  dealCategories,
   falabellaSearch,
   isAllowed,
   medicineWords,
@@ -81,6 +82,10 @@ export async function searchServerStores(d: Database, q: ParsedQuery): Promise<S
     .slice(0, MAX_ADDED)
     .flatMap((x) => siteSearch(x) ?? []);
 
+  // Las tiendas de un rubro solo se consultan si lo buscado podría ser de ese rubro.
+  const cats = dealCategories(q.raw);
+  const topical = searchable.filter((s) => !s.topic || !cats.length || cats.includes(s.topic));
+
   // Shopify corta (429) a la cuarta búsqueda seguida entre todas sus tiendas: un solo turno por búsqueda, 3 por minuto.
   let shopify: Promise<boolean> | undefined;
   const poolTurn = () => (shopify ??= takeRateLimit(d, "search:pool:shopify", 3, 60));
@@ -88,7 +93,7 @@ export async function searchServerStores(d: Database, q: ParsedQuery): Promise<S
   const turnOf = (a: SearchSource) => (a.pool || a.id === "vans" ? poolTurn : () => takeRateLimit(d, `search:${a.id}`, 6, 60));
 
   return Promise.all([
-    ...searchable.map((a) => querySource(d, a, q, turnOf(a))),
+    ...topical.map((a) => querySource(d, a, q, turnOf(a))),
     // El dominio lo escribió una persona: se visita con el lector que revisa que no apunte a una red interna.
     ...added.map((a) => querySource(d, a, q, turnOf(a), safeFetch)),
   ]);
@@ -104,7 +109,11 @@ async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: (
   const url = new URL(a.searchUrl(q.raw));
   if (!isAllowed(await robotsFor(url.origin, get),url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
   try {
-    const results = (await a.search(q.raw, { fetch: get })).filter((r) => r.title && !r.international);
+    const ask = async (text: string) => (await a.search(text, { fetch: get })).filter((r) => r.title && !r.international);
+    let results = await ask(q.raw);
+    // Los buscadores chicos exigen todas las palabras: "cera loreal tecni art" no da nada donde se llama "Pasta Tecni Art".
+    // Se repite una vez con el final, que es el nombre del producto (la categoría y la marca van primero).
+    if (!results.length && a.retryShort && q.tokens.length >= 3 && (await turn())) results = await ask(q.raw.split(" ").slice(-2).join(" "));
     cache.set(key, { at: Date.now(), results });
     return { ...base, status: "ok", results };
   } catch (err) {

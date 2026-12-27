@@ -255,6 +255,13 @@ function sameModel(m: string, x: string, tokens: string[]): boolean {
 
 /** ¿Está esta palabra de la búsqueda entre las del título? */
 function hasWord(query: ParsedQuery, q: string, words: string[]): number {
+  // Dos palabras seguidas que la tienda escribe juntas: "tecni art" → "Tecniart".
+  const i = query.tokens.indexOf(q);
+  const joined = [`${query.tokens[i - 1] ?? ""}${q}`, `${q}${query.tokens[i + 1] ?? ""}`].filter((w) => w !== q && w.length >= 6 && !/\d/.test(w));
+  const at = joined.length ? words.findIndex((x) => joined.includes(x)) : -1;
+  if (at >= 0) return at;
+  // La misma cera para el pelo se vende como "pasta". Solo si la búsqueda trae más datos ("cera" sola no es pasta de dientes).
+  if (q === "cera" && query.tokens.length >= 3 && !words.includes("cera") && words.includes("pasta")) return words.indexOf("pasta");
   return words.findIndex((x) => (/\d/.test(q) ? sameModel(q, x, query.tokens) : sameWord(q, x) || query.models.some((m) => /^\d+$/.test(m) && `${q}${m}` === x)));
 }
 
@@ -541,6 +548,10 @@ export function isValidEan(code: string): boolean {
 /** Si la consulta es solo un código de barras, lo devuelve. */
 /** ¿Los títulos declaran medidas distintas del mismo tipo? ("825 GB" vs "1 TB", "200 g" vs "350 g"). */
 export function variantConflict(a: string, b: string): boolean {
+  // "Kit shampoo + cera" no es la cera sola.
+  const bundle = (s: string) => /\b(kit|combo)\b|\s\+\s/i.test(s);
+  // Las consolas casi siempre vienen con juegos y cada tienda lo escribe a su manera: esas no se separan por esto.
+  if (bundle(a) !== bundle(b) && !/consola|playstation|\bps\d|xbox|nintendo|switch/i.test(`${a} ${b}`)) return true;
   const va = variantOf(a);
   const vb = variantOf(b);
   const unit = (t: string) => t.replace(/^[\d_]+/, "");
@@ -549,6 +560,10 @@ export function variantConflict(a: string, b: string): boolean {
     const xb = vb.filter((t) => unit(t) === u);
     if (xb.length && !xa.some((t) => xb.includes(t))) return true;
   }
+  // "Pack de 2" contra un título sin cantidad (uno solo). Con más de 12 suele ser el contenido, y algunas tiendas lo omiten.
+  const pack = (v: string[]) => v.map((t) => Number(t.match(/^(\d+)un$/)?.[1])).find((n) => n >= 2 && n <= 12);
+  const units = (v: string[]) => v.some((t) => unit(t) === "un");
+  if ((pack(va) && !units(vb)) || (pack(vb) && !units(va))) return true;
   return false;
 }
 

@@ -1,5 +1,6 @@
 import { AdapterError, looksBlocked, type AdapterContext, type StoreAdapter } from "../adapter";
 import { toCLP } from "../price";
+import { foldText } from "../search";
 import { availabilityToStock, extractJsonLd, findJsonLdOfType, parseJsonLdProduct } from "../structured";
 import type { CLP, ProductSnapshot } from "../types";
 import { hostMatches } from "../url";
@@ -41,12 +42,38 @@ export function siteName(html: string, host: string): string {
   return h.charAt(0).toUpperCase() + h.slice(1);
 }
 
+/**
+ * El producto de esta página. Algunas tiendas describen también los "relacionados", a veces solo esos: uno que declara
+ * otra dirección y tiene otro nombre no es el de la ficha.
+ */
+function ownProduct<T>(nodes: T[], html: string, url: string): T | undefined {
+  const words = (s: string) => new Set(foldText(s).split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+  const page = words(decode(META(html, "og:title") ?? html.match(/<title[^>]*>([^<]+)/i)?.[1]) ?? "");
+  const pathOf = (u: unknown) => {
+    try {
+      return typeof u === "string" ? new URL(u, url).pathname.replace(/\/+$/, "") : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const here = pathOf(url);
+  const isOther = (n: T) => {
+    const x = n as { name?: unknown; url?: unknown; mainEntityOfPage?: unknown };
+    const main = x.mainEntityOfPage as { "@id"?: unknown } | string | undefined;
+    const path = pathOf(x.url) ?? pathOf(typeof main === "object" ? main?.["@id"] : main);
+    if (!path || path === here || !page.size || typeof x.name !== "string") return false;
+    const name = [...words(x.name)];
+    return name.filter((w) => page.has(w)).length < name.length / 2;
+  };
+  return nodes.find((n) => !isOther(n));
+}
+
 /** Ficha de cualquier tienda que publique JSON-LD o metadatos de precio. Lanza "parse" si no hay precio. */
 export function parseGenericProduct(html: string, url: string, storeId: string): ProductSnapshot {
-  const node = findJsonLdOfType(extractJsonLd(html), "Product")[0];
+  const node = ownProduct(findJsonLdOfType(extractJsonLd(html), "Product"), html, url);
   const ld = node ? parseJsonLdProduct(node) : undefined;
 
-  const metaPrice = toCLP(META(html, "product:price:amount") ?? META(html, "og:price:amount") ?? META(html, "price"));
+  const metaPrice = toCLP(META(html, "product:price:amount") ?? META(html, "og:price:amount") ?? META(html, "tiendanube:price") ?? META(html, "price"));
   const currency = META(html, "product:price:currency") ?? META(html, "og:price:currency");
   const price: CLP | undefined = ld?.price ?? (currency && currency !== "CLP" ? undefined : metaPrice);
   const title = ld?.title ?? decode(META(html, "og:title")) ?? decode(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, ""));

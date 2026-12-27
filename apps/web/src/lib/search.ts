@@ -5,7 +5,9 @@ import {
   googleStores,
   isForeignShop,
   type GoogleStoreOffer,
+  eanFromQuery,
   LlmError,
+  tavilyFromEnv,
   mentionWords,
   mergeStoreDays,
   officialStoreDays,
@@ -20,7 +22,8 @@ import { schema } from "@rastreador/db";
 import { channelMentions, dayPosts, seenInChannels, type Mention, type Seen } from "@rastreador/db/seen";
 import { queryKey, searchServerStores as serverStores, searchSoloTodo as soloTodo, type StoreSearchOutcome } from "@rastreador/db/store-search";
 import { and, desc, eq, gte, ilike, isNotNull, or } from "drizzle-orm";
-import { markAiKey, shoppingProvider } from "@rastreador/db/ai-keys";
+import { markAiKey, shoppingProvider, storedSearchProviders } from "@rastreador/db/ai-keys";
+import { findWebStores, type WebStoreFind } from "@rastreador/db/web-stores";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { db } from "./db";
@@ -85,6 +88,30 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
   } catch (err) {
     console.warn("Google Shopping falló:", (err as Error).message);
     return { ...base, status: "error", results: [] };
+  }
+}
+
+/** Tiendas chilenas que la app no conoce, por el buscador de internet (Tavily). 2 créditos por búsqueda nueva; se guarda un día. */
+const cachedWebStores = unstable_cache(
+  async (_key: string, raw: string, known: string[]): Promise<WebStoreFind> => {
+    const engine = tavilyFromEnv() ?? (await storedSearchProviders(db()))[0];
+    if (!engine) return NO_WEB;
+    // El plan gratis trae 1.000 créditos al mes, compartidos con el buscador de cupones.
+    if (!(await takeRateLimit(db(), "web-stores", 12, 86_400))) throw new Error("límite diario");
+    return findWebStores(engine, parseQuery(raw), known);
+  },
+  ["tiendas-web-v3"],
+  { revalidate: 24 * 3_600 },
+);
+const NO_WEB: WebStoreFind = { results: [], names: {}, links: [] };
+
+export async function searchWebStores(q: ParsedQuery, known: string[]): Promise<WebStoreFind> {
+  if (q.tokens.length < 2 || eanFromQuery(q)) return NO_WEB;
+  try {
+    return await cachedWebStores(queryKey(q), q.raw, known);
+  } catch (err) {
+    console.warn("Tiendas de internet:", (err as Error).message.slice(0, 160));
+    return NO_WEB;
   }
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import type { Seen } from "@rastreador/db/seen";
-import { seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText } from "@rastreador/core";
+import { cleanBenefit, seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText } from "@rastreador/core";
 import { CalendarDays, CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-export function ResultGroupCard({ group, storeNames, query, seen, coupons, days }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay> }) {
+export function ResultGroupCard({ group, storeNames, query, seen, coupons, days, newStores }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay>; newStores?: string[] }) {
   const [selected, setSelected] = useState<Set<string>>(
     () =>
       new Set(
@@ -184,6 +184,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                   {i.sellerType === "third_party" && <Badge variant="outline" className="block max-w-full truncate" title={i.seller}>{i.seller ? `Vende: ${i.seller}` : "Vendedor externo"}</Badge>}
                   {out && <Badge variant="danger">Sin stock</Badge>}
                   {isGoogleResult(i) && <span className="text-xs text-muted-foreground">vía Google Shopping</span>}
+                  {newStores?.includes(i.storeId) && <span className="text-xs text-caution">Tienda nueva: revisa que sea confiable</span>}
                   {i.solotodoEntityId != null && <span className="text-xs text-muted-foreground">vía SoloTodo</span>}
                   {(i.similar ?? 0) > 0 && (
                     <span className="text-xs text-muted-foreground">
@@ -214,7 +215,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                   <p className="mt-1 text-xs text-deal [overflow-wrap:anywhere]">
                     <Ticket aria-hidden className="mr-1 inline size-3.5 align-text-bottom" />
                     Puede servir: <span className="font-mono font-semibold select-all">{coupons[i.storeId]!.code}</span>
-                    {coupons[i.storeId]!.benefit && <span className="text-muted-foreground"> · {coupons[i.storeId]!.benefit!.slice(0, 70)}</span>}
+                    {cleanBenefit(coupons[i.storeId]!.benefit ?? undefined) && <span className="text-muted-foreground"> · {cleanBenefit(coupons[i.storeId]!.benefit ?? undefined)!.slice(0, 70)}</span>}
                   </p>
                 )}
               </div>
