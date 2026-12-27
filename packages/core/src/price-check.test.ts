@@ -48,6 +48,28 @@ describe("parsePriceCheck", () => {
     expect(variantOf(hites.title)).toEqual(["55pulg"]);
     expect(variantOf("Soporte para TV 32 a 55 pulgadas")).toEqual(["55pulg"]);
   });
+  it("entiende el código completo del fabricante que usa ABC", () => {
+    const same = (a: string, b: string, brand = "Samsung") => {
+      const tv = (storeId: string, title: string) => ({ storeId, storeName: storeId, title, brand, url: `https://${storeId}.cl/p`, price: 300000 }) as unknown as SearchResult;
+      return sameProduct(tv("abc", a), tv("x", b)) && !variantConflict(a, b);
+    };
+    const u8000 = 'Smart TV LED 55" Samsung 4K UHD Tizen™ Smart TV UN55U8000HGXZS';
+    const m70 = 'Smart TV Mini LED 55" Samsung 4K UHD Tizen™ Smart TV UN55M70HAGXZS';
+    expect(same(u8000, 'Televisor 55" Crystal UHD U8000H 4K Samsung Vision AI Smart TV (2026)')).toBe(true);
+    expect(same(m70, '55" Mini LED M70H 4K Samsung Vision AI Smart TV (2026)')).toBe(true);
+    expect(same(m70, "55 Mini Led M70h 4k Samsung Smart Tv 2026")).toBe(true);
+    expect(same('Smart TV 43" LG Full HD WebOS 43LB6500PSB', 'Smart TV LG 43" LB6500 Full HD', "LG")).toBe(true);
+    expect(same('Smart TV Mini LED 55" Hisense 4K Google TV 55U7ESG', 'Smart TV Hisense 55" Mini LED U7E 4K', "Hisense")).toBe(true);
+    // Otra serie, otro tamaño u otra pantalla: no.
+    expect(same(u8000, '55" Crystal UHD U8500H 4K Samsung Vision AI Smart TV (2026)')).toBe(false);
+    expect(same(u8000, 'Televisor 65" Crystal UHD U8000H 4K Samsung Smart TV (2026)')).toBe(false);
+    expect(same(u8000, m70)).toBe(false);
+    expect(same(m70, '55" Mini LED M75H 4K Samsung Vision AI Smart TV (2026)')).toBe(false);
+    // Al buscar sirven la serie y el código completo; en otros productos no cambia nada.
+    for (const s of ["samsung u8000h", "UN55U8000HGXZS"]) expect(matchesQuery(parseQuery(s), u8000), s).toBe(true);
+    expect(matchesQuery(parseQuery("samsung u8500h"), u8000)).toBe(false);
+    expect(variantOf("Taladro 24V 50AB12")).toEqual([]);
+  });
   it("encuentra la tele aunque el tamaño vaya junto a TV en la búsqueda", () => {
     for (const s of ["tv 55 samsung", "tv samsung 55"]) for (const t of ['Samsung 55" Crystal UHD Smart TV', "55 Crystal Uhd U8500h 4k Samsung Smart Tv 2026", 'Smart TV 55" Samsung']) expect(matchesQuery(parseQuery(s), t), `${s} / ${t}`).toBe(true);
     expect(matchesQuery(parseQuery("tv 55 samsung"), 'Samsung 65" Crystal UHD Smart TV')).toBe(false);

@@ -106,9 +106,20 @@ export function measureLabel(t: string): string {
   }
 }
 
-/** Hites escribe "55 Mini Led… Smart Tv", sin decir que son pulgadas: si es una tele, el tamaño suelto lo es. */
-function withInches(title: string): string {
-  if (!/\b(tv|televisor|television|televisión)\b/i.test(title) || /\d+pulg/.test(normalizeMeasures(foldText(title)))) return title;
+const IS_TV = /\b(tv|televisor|television|televisión)\b/i;
+/** Código completo de una tele: tamaño + serie + sufijo del país ("UN55U8000HGXZS", "43LB6500PSB", "55U7ESG"). */
+const TV_CODE = /(?<![a-z0-9])(?:un|qn)?(24|32|40|42|43|48|50|55|58|60|65|70|75|77|83|85|86|98)([a-z]{1,3}\d{1,4}[a-z]*?)(?:a?g?xzs|ps[a-d](?:\.[a-z]+)?|sg)?(?![a-z0-9])/gi;
+/** Series que dice el código ("u8000h"), para encontrarlas al buscar. */
+const tvSeries = (title: string) => (IS_TV.test(title) ? [...title.matchAll(TV_CODE)].map((m) => m[2]!.toLowerCase()) : []);
+
+/**
+ * Título de una tele para comparar: el código completo queda como tamaño y serie, y el tamaño suelto como pulgadas
+ * (Hites escribe "55 Mini Led… Smart Tv").
+ */
+function tvTitle(title: string): string {
+  if (!IS_TV.test(title)) return title;
+  title = title.replace(TV_CODE, ' $1" $2 ');
+  if (/\d+pulg/.test(normalizeMeasures(foldText(title)))) return title;
   return title.replace(/(?<![\w.,/-])(24|32|40|42|43|48|50|55|58|60|65|70|75|77|83|85|86|98)(?![\w.,%/-]|\s*(?:w|hz|cm|mm|un|a|-)\b)/i, '$1"');
 }
 
@@ -118,7 +129,7 @@ function withInches(title: string): string {
  */
 export function variantOf(title: string): string[] {
   const out: string[] = [];
-  for (const t of tokenize(withInches(title))) {
+  for (const t of tokenize(tvTitle(title))) {
     if (!isMeasureToken(t) || /^[345]g$/.test(t) || out.includes(t)) continue;
     if (/(g|ml|gb|pulg|un)$/.test(t)) out.push(t);
   }
@@ -309,7 +320,7 @@ export const isRefurbished = (title: string) => /reacondicionad|refurbished|open
 export function matchesQuery(query: ParsedQuery, title: string, brand?: string, keywords: string[] = []): boolean {
   if (!query.tokens.length) return false;
   // La marca va al final: así "Funda Sony…" sigue teniendo el accesorio antes de lo buscado.
-  const words = tokenize(`${title} ${brand ?? ""}`);
+  const words = [...tokenize(`${title} ${brand ?? ""}`), ...tvSeries(title)];
   if (!genderOk(query.gender, [...words, ...tokenize(keywords.join(" "))])) return false;
   const positions = query.tokens.map((q) => hasWord(query, q, words));
   const missing = query.tokens.filter((q, i) => positions[i]! < 0 && !OPTIONAL.has(q));
@@ -386,8 +397,8 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   if (brandA && brandB && brandA !== brandB && !brandA.includes(brandB) && !brandB.includes(brandA)) return false;
   if (sameStyle(styleCodes(a), styleCodes(b))) return true;
 
-  const ta = new Set(tokenize(`${a.brand ?? ""} ${withInches(a.title)}`));
-  const tb = new Set(tokenize(`${b.brand ?? ""} ${withInches(b.title)}`));
+  const ta = new Set(tokenize(`${a.brand ?? ""} ${tvTitle(a.title)}`));
+  const tb = new Set(tokenize(`${b.brand ?? ""} ${tvTitle(b.title)}`));
   const ma = modelTokens([...ta]);
   const mb = modelTokens([...tb]);
   // Una tele Mini LED, OLED o QLED no es la LED común, salvo que compartan el código del modelo ("m70h").
