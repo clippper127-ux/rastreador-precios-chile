@@ -212,7 +212,7 @@ describe("conversación sobre medios de pago", () => {
 });
 
 describe("productos genéricos", () => {
-  const text = "#Lider\nGenérico Mousepad Gamer Fantech Mpr800s Rgb Sakura Edition 78x30 Cm\n$256.990 -> $60.990 (76% OFF)\nPrecio histórico 📉\n03/08/2026 $127.990\n01/06/2026 $256.990";
+  const text = "🅱️ Rank 💥 Lider ⚠️ Genérico Mousepad Gamer Fantech Mpr800s Rgb Sakura Edition 78x30 Cm. 🔎 | 🦈 \nVendedor X\n\n$256.990 -> $127.990\n$256.990 -> $60.990 (76,27%)\nPrecio histórico 📉\n03/08/2026 $127.990\n01/06/2026 $256.990";
   const today = new Date("2026-12-27T12:00:00Z");
   it("su propio historial no lo convierte en oferta (caso real: mousepad a $60.990)", () => {
     const r = hotScore({ text, prices: [256990, 60990], discountPct: 76, flags: [], hasLink: true, today });
@@ -225,5 +225,7 @@ describe("productos genéricos", () => {
     expect(hotScore({ text: "Genérico Cable USB C\n$9.990 -> $590", prices: [9990, 590], discountPct: 94, flags: [], hasLink: true }).score).toBeGreaterThanOrEqual(5);
     expect(isGeneric("Omeprazol 20 mg, es un genérico")).toBe(false);
     expect(isGeneric("🔥 GENERICO Tetera 1.7 L")).toBe(true);
+    expect(isGeneric("#Lider\nGenérico Tetera")).toBe(true);
+    expect(isGeneric("Remedios (genéricos) con 20%")).toBe(false);
   });
 });

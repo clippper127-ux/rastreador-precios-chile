@@ -165,7 +165,8 @@ const CHANNEL_AD = /inscrib|suscr[ií]b|vip\s+premium|grupo\s+vip|canal(es)?\s+v
  * mismo vendedor ($256.990 → $127.990 → $60.990 por un mousepad), así que no prueban nada.
  */
 export function isGeneric(text: string): boolean {
-  return /^[^\p{L}\n]*(?:marca\s*:?\s*)?gen[eé]ric[oa]s?(?!\p{L})/imu.test(text);
+  // Al comienzo del nombre: inicio de línea o después de un emoji o separador ("🚨 Lider 💥 Rank ⚠️ Genérico Mousepad…").
+  return /(?:^|[^\p{L}\p{N}\s.,;:()"'-])\s*(?:marca\s*:?\s*)?gen[eé]ric[oa]s?(?!\p{L})/imu.test(text);
 }
 
 export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {

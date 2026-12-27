@@ -19,12 +19,19 @@ try {
   }[];
   const history = await ownHistory(db, rows.map((r) => ({ id: Number(r.id), priceKeys: r.keys.map(Number) })));
   const n = { enviadas: rows.length, genericas: 0, genericas_frenadas: 0, con_marca_bajo_umbral: 0, mas_baratas_en_otra: 0, revisadas_en_tiendas: 0, voto_bueno_frenado: 0, voto_malo_frenado: 0, votos_malos: 0 };
+  /** Precio → [cuántas, 👍, 👎]. */
+  const gen: Record<string, number[]> = {};
   const until = Date.now() + 60_000;
   for (const r of rows) {
     const generic = isGeneric(r.text);
     const score = hotScore({ text: r.text, prices: r.prices, discountPct: r.discount_pct, flags: r.flags, reactions: r.reactions, replies: r.replies, hasLink: true, known: historyEntries(history.get(Number(r.id))) }).score;
     let stop = false;
-    if (generic) n.genericas++;
+    if (generic) {
+      n.genericas++;
+      const p = Math.min(...r.prices);
+      const k = p < 5000 ? "<5 mil" : p < 15000 ? "5-15 mil" : p < 30000 ? "15-30 mil" : "30 mil o más";
+      gen[k] = [(gen[k]?.[0] ?? 0) + 1, (gen[k]?.[1] ?? 0) + (r.vote === 1 ? 1 : 0), (gen[k]?.[2] ?? 0) + (r.vote === -1 ? 1 : 0)];
+    }
     if (score < HOT_LEVELS[2].minScore) {
       if (generic) {
         n.genericas_frenadas++;
@@ -34,7 +41,7 @@ try {
     const links = r.links ? r.links.split(" ") : [];
     const title = dealCard({ text: r.text, previewTitle: r.preview_title, links }).title;
     const price = dealId({ text: r.text, previewTitle: r.preview_title, storeLinks: [], links, prices: r.prices }).price;
-    if (!stop && title && price && n.revisadas_en_tiendas < 12 && Date.now() < until) {
+    if (!stop && title && price && n.revisadas_en_tiendas < 18 && Date.now() < until) {
       n.revisadas_en_tiendas++;
       const other = await cheaperElsewhere(db, { title, price }).catch(() => undefined);
       if (other) {
@@ -47,16 +54,7 @@ try {
     if (stop && r.vote === 1) n.voto_bueno_frenado++;
     if (stop && r.vote === -1) n.voto_malo_frenado++;
   }
-  // Forma de los mensajes con "genérico": letras → a, números → 9 (no se ve de qué producto ni de qué grupo son).
-  const hide = (t: string) => t.replace(/https?:\/\/\S+/g, "LINK").replace(/gen[eé]ric[oa]s?/gi, "§").replace(/\p{Lu}/gu, "A").replace(/\p{Ll}/gu, "a").replace(/\d/g, "9").replace(/a{2,}/g, "a").replace(/A{2,}/g, "A").replace(/§/g, "GENERICO");
-  const seen = new Set<string>();
-  for (const r of rows) {
-    if (!/gen[eé]ric/i.test(`${r.text} ${r.preview_title ?? ""} ${r.links}`)) continue;
-    const shape = `texto=${JSON.stringify(hide(r.text).slice(0, 330))} vista=${/gen[eé]ric/i.test(r.preview_title ?? "")} link=${/gen[eé]ric/i.test(r.links)}`;
-    if (!seen.has(shape) && seen.size < 5) console.log(`# FORMA ${shape}`);
-    seen.add(shape);
-  }
-  console.log(`# CON LA PALABRA ${seen.size}`);
+  console.log(`# GENERICAS por precio [total, 👍, 👎] ${JSON.stringify(gen)}`);
   console.log(`# FILTRO ${JSON.stringify(n)}`);
 } finally {
   await db.$client.end();
