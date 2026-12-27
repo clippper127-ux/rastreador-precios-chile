@@ -396,6 +396,41 @@ export function compareMedicines(query: string, found: { store: string; offers: 
   return { groups: list, loose: loose.sort((a, b) => a.price - b.price), ...(base && { active: base }) };
 }
 
+/** "30 comprimidos", "5 ml". */
+export function sizeLabel(m: Medicine): string | undefined {
+  if (!m.amount || !m.unit) return undefined;
+  const plural = m.amount === 1 || /^(ml|g)$|s$/.test(m.unit) ? m.unit : `${m.unit}s`;
+  return `${m.amount.toLocaleString("es-CL")} ${plural}`;
+}
+
+export interface SizeSplit {
+  /** Tamaño que se compara ("30 comprimidos"). Falta si cada farmacia vende uno distinto. */
+  size?: string;
+  /** Una fila por farmacia, todas del mismo tamaño: el orden por caja y por comprimido es el mismo. */
+  main: MedicineRow[];
+  /** Farmacias que solo lo tienen en otro tamaño, una fila cada una. */
+  others: MedicineRow[];
+  rest: MedicineRow[];
+  /** Otro tamaño que sale más barato por comprimido. */
+  better?: MedicineRow;
+}
+
+/** Compara cajas del mismo tamaño: el que venden más farmacias. Las filas vienen ordenadas por precio de cada unidad. */
+export function splitBySize(rows: MedicineRow[]): SizeSplit {
+  const sizeOf = (r: MedicineRow) => `${r.med.amount} ${r.med.unit}`;
+  const firstPerStore = (list: MedicineRow[]) => list.filter((r, i) => list.findIndex((x) => x.store === r.store) === i);
+  const stores = new Map<string, Set<string>>();
+  for (const r of rows) stores.set(sizeOf(r), (stores.get(sizeOf(r)) ?? new Set()).add(r.store));
+  const [top] = [...stores].sort((a, b) => b[1].size - a[1].size);
+  const total = new Set(rows.map((r) => r.store)).size;
+  const common = top && (top[1].size > 1 || total === 1) ? top[0] : undefined;
+  const main = firstPerStore(common ? rows.filter((r) => sizeOf(r) === common) : rows);
+  const others = firstPerStore(rows.filter((r) => !main.some((m) => m.store === r.store)));
+  const cheapest = rows[0];
+  const better = common && cheapest && sizeOf(cheapest) !== common && cheapest.perUnit! < main[0]!.perUnit! * 0.95 ? cheapest : undefined;
+  return { size: common && sizeLabel(main[0]!.med), main, others, rest: rows.filter((r) => !main.includes(r) && !others.includes(r)), better };
+}
+
 /** "$123 por comprimido". Con precios chicos se muestra un decimal. */
 export function perUnitLabel(r: MedicineRow): string | undefined {
   if (!r.perUnit || !r.med.unit) return undefined;

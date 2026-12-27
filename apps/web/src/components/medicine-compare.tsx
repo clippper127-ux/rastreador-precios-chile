@@ -1,6 +1,6 @@
 "use client";
 
-import { bestBenefitPrice, compareMedicines, foldText, formatCLP, nextDays, offersFromPage, perUnitLabel, QUICK_MEDICINES, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
+import { bestBenefitPrice, compareMedicines, foldText, formatCLP, nextDays, offersFromPage, perUnitLabel, QUICK_MEDICINES, sizeLabel, splitBySize, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
 import { Check, ExternalLink, Loader2, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { PharmacyAnswer } from "@/app/api/remedios/route";
@@ -254,21 +254,44 @@ export function MedicineCompare() {
   );
 }
 
-/** Un puesto por farmacia, con su opción más barata; el resto de los productos queda plegado. */
+/** Un puesto por farmacia, con envases del mismo tamaño; los otros tamaños van aparte y el resto queda plegado. */
 function Group({ g }: { g: MedicineGroup }) {
-  const best = g.rows.filter((r, i) => g.rows.findIndex((x) => x.store === r.store) === i);
-  const rest = g.rows.filter((r) => !best.includes(r));
+  const { size, main, others, rest, better } = splitBySize(g.rows);
+  const unit = g.rows[0]!.med.unit;
   return (
     <section aria-label={g.label} className="rounded-xl border bg-card p-4 shadow-soft">
-      <h2 className="font-medium">{g.label}</h2>
+      <h2 className="font-medium">
+        {g.label}
+        {size && ` · ${size}`}
+      </h2>
       <p className="text-xs text-muted-foreground">
-        {g.stores === 1 ? "Solo en 1 farmacia" : `En ${g.stores} farmacias`} · ordenado por precio de cada {g.rows[0]!.med.unit}
+        {main.length === 1 ? "Solo en 1 farmacia" : `En ${main.length} farmacias`}
+        {main.length > 1 && (size ? " · del envase más barato al más caro" : ` · envases de distinto tamaño, ordenados por precio de cada ${unit}`)}
       </p>
       <ol className="mt-2 flex flex-col divide-y">
-        {best.map((r, i) => (
-          <Row key={r.offer.url} r={r} place={best.length > 1 ? i + 1 : undefined} />
+        {main.map((r, i) => (
+          <Row key={r.offer.url} r={r} place={main.length > 1 ? i + 1 : undefined} showSize={!size} />
         ))}
       </ol>
+      {better && (
+        <p className="border-t py-2.5 text-sm">
+          Cada {unit} sale más barato en el envase de {sizeLabel(better.med)}:{" "}
+          <a href={better.offer.url} target="_blank" rel="noopener noreferrer" className="font-medium text-brand underline-offset-4 hover:underline">
+            {formatCLP(better.price)} en {better.store}
+          </a>{" "}
+          ({perUnitLabel(better)}).
+        </p>
+      )}
+      {others.length > 0 && (
+        <div className="border-t pt-3">
+          <h3 className="text-sm font-medium">En otro tamaño</h3>
+          <ul className="flex flex-col divide-y">
+            {others.map((r) => (
+              <Row key={r.offer.url} r={r} showSize />
+            ))}
+          </ul>
+        </div>
+      )}
       {rest.length > 0 && (
         <details className="border-t pt-3">
           <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
@@ -276,7 +299,7 @@ function Group({ g }: { g: MedicineGroup }) {
           </summary>
           <ul className="mt-1 flex flex-col divide-y">
             {rest.slice(0, 40).map((r) => (
-              <Row key={r.offer.url} r={r} />
+              <Row key={r.offer.url} r={r} showSize />
             ))}
           </ul>
         </details>
@@ -285,7 +308,7 @@ function Group({ g }: { g: MedicineGroup }) {
   );
 }
 
-function Row({ r, place }: { r: MedicineRow; place?: number }) {
+function Row({ r, place, showSize }: { r: MedicineRow; place?: number; showSize?: boolean }) {
   const best = place === 1;
   const [mine] = useMyBenefits();
   const cheaper = bestBenefitPrice(r.store, r.offer.priceNormal ?? r.price, r.price, mine);
@@ -320,6 +343,7 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
         </span>
         <span className="shrink-0 text-right">
           <span className={cn("tabular block font-semibold", best && "text-deal")}>{formatCLP(r.price)}</span>
+          {showSize && sizeLabel(r.med) && <span className="tabular block text-xs">{sizeLabel(r.med)}</span>}
           {r.perUnit && <span className="tabular block text-xs text-muted-foreground">{perUnitLabel(r)}</span>}
         </span>
       </a>

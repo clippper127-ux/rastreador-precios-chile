@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeFrom, compareMedicines, offersFromPage, parsePharmacyShopify, parsePharmacyVtex, perUnitLabel, pharmacyPrices, readMedicine, VISIT_PHARMACIES, visitPharmacyForUrl, type MedicineOffer } from "./pharmacy";
+import { activeFrom, compareMedicines, offersFromPage, parsePharmacyShopify, parsePharmacyVtex, perUnitLabel, splitBySize, pharmacyPrices, readMedicine, VISIT_PHARMACIES, visitPharmacyForUrl, type MedicineOffer } from "./pharmacy";
 
 const o = (title: string, priceNormal: number, extra: Partial<MedicineOffer> = {}): MedicineOffer => ({ storeId: "x", url: `https://x.cl/${encodeURIComponent(title)}`, title, priceNormal, stockStatus: "in_stock", ...extra });
 const cmp = (q: string, ...lists: MedicineOffer[][]) => compareMedicines(q, lists.map((offers, i) => ({ store: `Farmacia ${i + 1}`, offers })));
@@ -31,6 +31,20 @@ describe("comparar", () => {
     expect(r.groups).toHaveLength(1);
     expect(r.groups[0]!.rows.map((x) => [x.price, x.perUnit])).toEqual([[4800, 80], [3000, 100]]);
     expect(perUnitLabel(r.groups[0]!.rows[0]!)).toBe("$80 por comprimido");
+  });
+  it("compara cajas del mismo tamaño y deja aparte las demás, sin perder farmacias", () => {
+    const store = (name: string, ...offers: MedicineOffer[]) => ({ store: name, offers });
+    const g = compareMedicines("paracetamol", [
+      store("A", o("Paracetamol 500 mg 16 comprimidos", 338), o("Paracetamol 500 mg 100 comprimidos", 1000)),
+      store("B", o("Paracetamol 500 mg 24 comprimidos", 999)),
+      store("C", o("Paracetamol 500 mg 16 comprimidos", 756)),
+    ]).groups[0]!;
+    const s = splitBySize(g.rows);
+    expect(s.size).toBe("16 comprimidos");
+    expect(s.main.map((r) => [r.store, r.price])).toEqual([["A", 338], ["C", 756]]);
+    expect(s.others.map((r) => r.store)).toEqual(["B"]);
+    expect(s.better?.price).toBe(1000);
+    expect(s.rest).toHaveLength(1);
   });
   it("nunca junta otra dosis, otro formato, liberación prolongada ni combinaciones", () => {
     const r = cmp("losartan", [

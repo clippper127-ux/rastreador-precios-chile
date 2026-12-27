@@ -12,7 +12,7 @@ export default async function RemediosPage() {
   return (
     <div className="flex flex-col gap-6">
       <SearchTabs current="remedios" />
-      <PageHeader title="Comparar remedios" description="Compara la misma dosis y el mismo formato entre farmacias, por precio de cada comprimido." />
+      <PageHeader title="Comparar remedios" description="Compara el precio de la misma caja entre farmacias, y cuánto sale cada comprimido." />
       <MedicineCompare />
       <div className="flex flex-col gap-2 text-xs text-muted-foreground">
         <p>
