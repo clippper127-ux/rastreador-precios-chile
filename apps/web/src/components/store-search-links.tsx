@@ -162,9 +162,9 @@ export function RetailSearch({ links, query }: { links: StoreLink[]; query: stri
     if (!missing) return null;
     return (
       <section aria-labelledby="retail" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
-        <h2 id="retail" className="font-medium">Faltan las tiendas grandes</h2>
+        <h2 id="retail" className="font-medium">Para ver más de cada tienda</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {names} solo muestran todo su catálogo dentro de tu Chrome, con la extensión de Rastreador. Este navegador no la tiene: abre esta misma búsqueda en tu Chrome del computador.
+          {names} muestran todo su catálogo solo en tu Chrome, con la extensión de Rastreador. Es opcional: abre esta misma búsqueda en el Chrome de tu computador.
         </p>
         <Button size="sm" variant="outline" className="mt-3" onClick={copyLink}>
           {copied ? <Check aria-hidden /> : <Copy aria-hidden />}

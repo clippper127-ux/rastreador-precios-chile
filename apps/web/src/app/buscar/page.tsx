@@ -10,12 +10,11 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
 import { Button } from "@/components/ui/button";
-import { RealOffers } from "@/components/real-offers";
 import { StoreDays } from "@/components/store-days";
 import { RetailSearch, StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
 import { db } from "@/lib/db";
-import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchServerStores, searchSoloTodo, searchWebStores, seenFor, storeDaysFor } from "@/lib/search";
+import { capturedResults, knownListings, listingsByEan, mentionsFor, nameFromOpenFoodFacts, parseQuery, searchGoogle, searchRetail, searchServerStores, searchSoloTodo, searchWebStores, seenFor, storeDaysFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
 import type { WebStoreFind } from "@rastreador/db/web-stores";
 
@@ -28,6 +27,13 @@ export const maxDuration = 60;
  * y al servidor no le responden, o solo a veces (Sodimac). PC Factory lo prohíbe, el de Lider es ambiguo y Paris y Ripley no lo dejan leer: van con el botón.
  */
 const AUTO_STORES = new Set(["belsport", "sodimac", "tottus", "mercadolibre"]);
+
+/** Una fuente que no responde a tiempo no esconde a las demás: se sigue sin ella (y queda guardada para la próxima). */
+function within<T>(p: Promise<T> | undefined, late: T): Promise<T | undefined> {
+  if (!p) return Promise.resolve(undefined);
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<T>((done) => (timer = setTimeout(() => done(late), 28_000)))]).finally(() => clearTimeout(timer));
+}
 
 export default async function BuscarPage({ searchParams }: { searchParams: Promise<{ q?: string; ean?: string; todo?: string }> }) {
   const { q: raw = "", ean: fromEan, todo } = await searchParams;
@@ -56,6 +62,8 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   // Otras tiendas chilenas, por internet. Se saltan las que ya se consultan directo.
   const direct = [...OPEN_SHOPS.map((s) => s.id.replace(/^web:/, "")), ...stores.filter((s) => s.enabled && s.searchMode === "server").map((s) => s.domain)].map((h) => h.replace(/^www\./, "")).sort();
   const web = user ? searchWebStores(q, direct) : Promise.resolve(undefined);
+  // Las tiendas grandes que no le responden al servidor, con su historial de precios.
+  const retail = user && !ean ? searchRetail(user.id, q) : undefined;
   const mentions = user ? mentionsFor(user.id, q) : Promise.resolve([]);
   mentions.catch(() => {}); // seenFor lo maneja.
   const coupons = user ? activeCoupons(db(), user.id).catch(() => []) : Promise.resolve([]);
@@ -96,12 +104,11 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
       )}
 
       {user && <RetailSearch key={q.raw} links={links} query={q.raw} />}
-      {user && !ean && <RealOffers key={`ofertas|${q.raw}`} query={q.raw} />}
 
       {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
       <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>
         <Suspense fallback={user ? <Results {...common} waiting /> : <ResultsSkeleton />}>
-          <Results {...common} google={google} web={web} />
+          <Results {...common} google={google} web={web} retail={retail} />
         </Suspense>
       </Suspense>
 
@@ -136,6 +143,7 @@ async function Results({
   live: liveSearch,
   google: googleSearch,
   web: webSearch,
+  retail: retailSearch,
   waiting = false,
   mentions,
   coupons: couponList,
@@ -151,29 +159,39 @@ async function Results({
   live: Promise<[Awaited<ReturnType<typeof searchServerStores>>, Awaited<ReturnType<typeof searchSoloTodo>>]>;
   google?: ReturnType<typeof searchGoogle>;
   web?: Promise<WebStoreFind | undefined>;
+  retail?: ReturnType<typeof searchRetail>;
   /** Adelanto mientras Google Shopping responde. */
   waiting?: boolean;
   mentions: ReturnType<typeof mentionsFor>;
   coupons: Promise<StoreCoupon[]>;
   days: Promise<StoreDay[]>;
 }) {
-  const [[stores, solotodo], google, web] = await Promise.all([liveSearch, googleSearch, webSearch]);
+  const [[stores, solotodo], google, web, retail] = await Promise.all([
+    liveSearch,
+    within(googleSearch, undefined),
+    within(webSearch, undefined),
+    within(retailSearch, { results: [], status: "error" as const }),
+  ]);
   // De las tiendas chicas no se avisa si una falla: son muchas y no cambia nada para quien busca.
   const small = new Set(["vans", ...OPEN_SHOPS.map((s) => s.id)]);
   const server = [...stores.filter((s) => !small.has(s.storeId) && !isSiteStore(s.storeId)), solotodo, ...(google ? [google] : [])];
   // Precios ya conocidos de fichas que alguien sigue (también de tiendas que no se pueden buscar),
   // por nombre o por el código de modelo de los resultados (mismo modelo en otra tienda).
-  const live = [...stores.flatMap((s) => s.results), ...captured, ...solotodo.results, ...(web?.results ?? [])];
+  const live = [...stores.flatMap((s) => s.results), ...captured, ...(retail?.results ?? []), ...solotodo.results, ...(web?.results ?? [])];
   const known = await knownListings(q, [...new Set(live.flatMap((r) => styleCodes(r)))]).catch(() => []);
   // Misma ficha desde varias fuentes: manda la tienda directa, luego la extensión, SoloTodo y al final lo ya conocido.
   const seen = new Set<string>();
+  const keyOf = (url: string) => {
+    const p = parseListingUrl(url);
+    return p.ok ? p.url : url;
+  };
+  // El historial sirve aunque el precio de esa ficha venga de otra fuente.
+  const lows = new Map((retail?.results ?? []).map((r) => [keyOf(r.url), r.history]));
   const fromGoogle = dropKnownFromGoogle(google?.results ?? [], [...live, ...known], { ...web?.names, ...storeNames });
   const names = { ...web?.names, ...storeNames, ...Object.fromEntries(fromGoogle.filter(isGoogleResult).map((r) => [r.storeId, r.storeId.slice(GOOGLE_PREFIX.length)])) };
-  const found = [...live, ...known, ...fromGoogle].filter((r) => {
-    const p = parseListingUrl(r.url);
-    const key = p.ok ? p.url : r.url;
-    return !seen.has(key) && !!seen.add(key);
-  });
+  const found = [...live, ...known, ...fromGoogle]
+    .filter((r) => !seen.has(keyOf(r.url)) && !!seen.add(keyOf(r.url)))
+    .map((r) => (r.history || !lows.get(keyOf(r.url)) ? r : { ...r, history: lows.get(keyOf(r.url)) }));
   // Las tiendas que casi nadie conoce van aparte, al final: no se mezclan con las grandes ni con las que agregaste.
   const trusted = (r: SearchResult) => mine.has(r.storeId) || isWellKnownStore(names[r.storeId] ?? r.storeId);
   const all = found.filter(trusted);
@@ -184,7 +202,15 @@ async function Results({
   const exact = groupResults(all, q, { loose: wantLoose });
   const loose = wantLoose;
   const groups = mixStores(exact);
-  const inStores = storeCounts(groups);
+  // La misma tienda puede venir directo y por Google Shopping: se cuenta una vez.
+  const byName = new Map<string, { storeId: string; count: number }>();
+  for (const s of storeCounts(groups)) {
+    const name = (names[s.storeId] ?? s.storeId).toLowerCase().replace(/^abc$/, "abcdin");
+    const same = byName.get(name);
+    if (same) same.count += s.count;
+    else byName.set(name, { ...s });
+  }
+  const inStores = [...byName.values()].sort((a, b) => b.count - a.count);
   const shown = groups.slice(0, 40);
   const [history, coupons, days] = await Promise.all([seenFor(mentions, shown), couponList, dayList]);
   // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
@@ -213,6 +239,21 @@ async function Results({
       {issues.length > 0 && (
         <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">
           {issues.map((s) => `${s.storeName}: ${s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no respondió"}`).join(" · ")}
+        </p>
+      )}
+      {retail && retail.status !== "ok" && (
+        <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">
+          {retail.status === "sin clave" ? (
+            <>
+              Para sumar Falabella, Ripley, Paris y Lider sin la extensión, agrega tu clave gratis de Apify en{" "}
+              <Link href="/configuracion#ias" className="font-medium text-brand underline-offset-4 hover:underline">
+                Ajustes
+              </Link>
+              .
+            </>
+          ) : (
+            `Faltan Falabella, Ripley, Paris y Lider: ${retail.status === "sin saldo" ? "se acabó el saldo gratis de Apify de este mes" : retail.status === "límite diario" ? "llegaste al máximo de búsquedas nuevas de hoy" : "no respondieron ahora"}.`
+          )}
         </p>
       )}
       {hidden > 0 && groups.length > 0 && (

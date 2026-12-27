@@ -62,7 +62,8 @@ export const EXTENSION_STORES: ExtensionStore[] = [
     id: "paris",
     name: "Paris",
     domain: "paris.cl",
-    productPath: /-\d{6,}\.html$/,
+    // También la dirección corta, sin el nombre ("/MKZE98PCM8.html").
+    productPath: /-\d{6,}\.html$|^\/[A-Z0-9]{8,14}\.html$/,
     cardName: "Tarjeta Cencosud",
     ownSellers: /^paris/i,
   },
@@ -70,7 +71,8 @@ export const EXTENSION_STORES: ExtensionStore[] = [
     id: "ripley",
     name: "Ripley",
     domain: "ripley.cl",
-    productPath: /-\d{8,}p$/,
+    // También la dirección corta, sin el nombre ("/MPM10001726070", "/2000411757638P").
+    productPath: /-\d{8,}p$|^\/(?:MPM\d{8,}|\d{10,}P)$/,
     cardName: "Tarjeta Ripley",
     ownSellers: /^ripley/i,
   },

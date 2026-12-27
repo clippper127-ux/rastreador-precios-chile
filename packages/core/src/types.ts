@@ -38,6 +38,15 @@ export interface ProductSnapshot extends PriceFields {
   fetchedAt: Date;
 }
 
+export interface PriceHistory {
+  /** low: mínimo recién alcanzado · repeat: igual a su mínimo · near: cerca · above: ha estado más barato. */
+  verdict: "low" | "repeat" | "near" | "above" | "unknown";
+  minPrice?: number;
+  /** AAAA-MM-DD */
+  minDate?: string;
+  since?: string;
+}
+
 export interface SearchResult extends PriceFields {
   storeId: string;
   url: string;
@@ -63,6 +72,8 @@ export interface SearchResult extends PriceFields {
   others?: { url: string; title: string; price?: number; seller?: string }[];
   /** Google Shopping: ficha para pedir los links directos de las tiendas (solo en el servidor). */
   googleToken?: string;
+  /** Precio de hoy contra el más bajo registrado (ver price-check.ts). */
+  history?: PriceHistory;
   /** La tienda lo marca como compra internacional (llega desde otro país): el buscador no lo muestra. */
   international?: boolean;
 }

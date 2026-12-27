@@ -3,16 +3,17 @@ import { checkKey, providerFromKey, type LlmProvider } from "./llm";
 import { apifyLeft, parsePriceCheck, priceCheck, verdictText } from "./price-check";
 import { matchesQuery, parseQuery, sameProduct, variantConflict, variantOf } from "./search";
 import type { SearchResult } from "./types";
+import { parseListingUrl } from "./index";
 
 const p = providerFromKey({ provider: "apify", key: "secreta123" }) as LlmProvider;
 const q = parseQuery("tv samsung 55");
-const row = (extra: object, stats: object) => ({ storeName: "Falabella", name: 'Smart TV Samsung 55" 4K', url: "https://www.falabella.com/p/1", price: 400990, internetPrice: 400990, regularPrice: 600990, ...extra, priceStats: { minPrice: 394990, minPriceDate: "2026-10-23", firstSeen: "2026-07-15", ...stats } });
+const row = (extra: object, stats: object) => ({ store: "falabella", storeName: "Falabella", name: 'Smart TV Samsung 55" 4K', url: "https://www.falabella.com/p/1", price: 400990, internetPrice: 400990, regularPrice: 600990, ...extra, priceStats: { minPrice: 394990, minPriceDate: "2026-10-23", firstSeen: "2026-07-15", ...stats } });
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status });
 const limits = (used: number, max = 5) => json({ data: { limits: { maxMonthlyUsageUsd: max }, current: { monthlyUsageUsd: used } } });
 
 describe("parsePriceCheck", () => {
   const verdict = (extra: object, stats: object) => {
-    const i = parsePriceCheck([row(extra, stats)], q, "2026-12-26")[0]!;
+    const i = parsePriceCheck([row(extra, stats)], q, "2026-12-26")[0]!.history!;
     return [i.verdict, verdictText(i, "2026-12-26").replace(/\s/g, " ")];
   };
   it("distingue una oferta nueva de un precio que ya existía", () => {
@@ -75,10 +76,17 @@ describe("parsePriceCheck", () => {
     expect(matchesQuery(parseQuery("tv 55 samsung"), 'Samsung 65" Crystal UHD Smart TV')).toBe(false);
   });
   it("quita lo que no es lo buscado y marca el precio con tarjeta", () => {
-    const got = parsePriceCheck([row({ name: "Soporte de pared universal" }, {}), row({ price: 390990, cardPrice: 390990 }, {}), { name: 3 }], q, "2026-12-26");
+    const got = parsePriceCheck([row({ name: "Soporte de pared universal" }, {}), row({ price: 390990, cardPrice: 390990, url: "https://www.abc.cl//tv/1.html?athbdg=L1", store: "abc" }, {}), { name: 3 }], q, "2026-12-26");
     expect(got).toHaveLength(1);
-    expect(got[0]!.withCard).toBe(true);
+    expect(got[0]).toMatchObject({ storeId: "abcdin", url: "https://www.abc.cl/tv/1.html", priceNormal: 600990, priceOffer: 400990, priceCard: 390990 });
     expect(parsePriceCheck({ error: "x" }, q, "2026-12-26")).toEqual([]);
+  });
+});
+
+describe("links cortos de Paris y Ripley", () => {
+  it("se pueden seguir", () => {
+    for (const u of ["https://www.paris.cl/MKZE98PCM8.html", "https://simple.ripley.cl/MPM10001726070", "https://simple.ripley.cl/2000411757638P"]) expect(parseListingUrl(u).ok, u).toBe(true);
+    for (const u of ["https://www.paris.cl/electro.html", "https://simple.ripley.cl/tecno/television"]) expect(parseListingUrl(u).ok, u).toBe(false);
   });
 });
 

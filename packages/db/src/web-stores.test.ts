@@ -18,3 +18,11 @@ it("solo pone precio si la página es del producto; lo demás queda como link y 
   expect(got.results.map((r) => [r.storeId, r.priceNormal])).toEqual([["web:uno.cl", 19990]]);
   expect(got.links.map((l) => l.store).sort()).toEqual(["Dos", "Tres"]);
 });
+
+it("una página que no responde no frena a las demás: queda como link", async () => {
+  const pages = ["uno", "pegada"].map((s) => page(`https://${s}.cl/cera-loreal-tecni-art`, "Cera Loreal Tecni Art Web"));
+  const probe = (u: string) => (u.includes("pegada") ? new Promise<SiteProbe>(() => {}) : Promise.resolve(ok("Cera Loreal Tecni Art Web", 19990, "uno.cl")));
+  const got = await findWebStores({} as never, parseQuery("cera loreal tecni art"), [], { search: async () => pages, probe, readMs: 20 });
+  expect(got.results).toHaveLength(1);
+  expect(got.links.map((l) => l.store)).toEqual(["Pegada"]);
+});

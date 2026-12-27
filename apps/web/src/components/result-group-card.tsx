@@ -1,7 +1,7 @@
 "use client";
 
 import type { Seen } from "@rastreador/db/seen";
-import { cleanBenefit, seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText } from "@rastreador/core";
+import { cleanBenefit, seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText, verdictText } from "@rastreador/core";
 import { CalendarDays, CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
@@ -196,6 +196,9 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                     </span>
                   )}
                 </div>
+                {i.history && i.history.verdict !== "unknown" && (
+                  <p className={cn("mt-1 text-xs font-medium", i.history.verdict === "above" ? "text-caution" : "text-deal")}>{verdictText(i.history)}</p>
+                )}
                 {!!i.others?.length && (
                   <details className="mt-1 text-xs">
                     <summary className="inline-flex min-h-8 cursor-pointer items-center font-medium text-brand">

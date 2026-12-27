@@ -8,7 +8,6 @@ import {
   eanFromQuery,
   LlmError,
   priceCheck,
-  type PriceCheckItem,
   tavilyFromEnv,
   mentionWords,
   mergeStoreDays,
@@ -117,9 +116,9 @@ export async function searchWebStores(q: ParsedQuery, known: string[]): Promise<
   }
 }
 
-/** ¿Son ofertas reales? Gasta saldo gratis de Apify: se guarda 12 h. */
+/** Tiendas grandes con su historial. Gasta saldo gratis de Apify (hasta US$0,08): se guarda un día. */
 const cachedPriceCheck = unstable_cache(
-  async (userId: string, _key: string, raw: string, today: string): Promise<PriceCheckItem[]> => {
+  async (userId: string, _key: string, raw: string, today: string): Promise<SearchResult[]> => {
     const p = await priceCheckProvider(db(), userId);
     if (!p) throw new Error("sin clave");
     if (!(await takeRateLimit(db(), `price-check:${userId}`, 20, 86_400))) throw new Error("límite diario");
@@ -132,13 +131,23 @@ const cachedPriceCheck = unstable_cache(
       throw err;
     }
   },
-  ["historial-apify-v2"],
-  { revalidate: 12 * 3_600 },
+  ["tiendas-apify-v1"],
+  { revalidate: 24 * 3_600 },
 );
 
-export async function priceCheckFor(userId: string, raw: string): Promise<PriceCheckItem[]> {
-  const q = parseQuery(raw);
-  return q.tokens.length ? cachedPriceCheck(userId, queryKey(q), q.raw, new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" })) : [];
+export type RetailAnswer = { results: SearchResult[]; status: "ok" | "sin clave" | "sin saldo" | "límite diario" | "error" };
+
+/** Falabella, Ripley, Paris, Lider, Hites, ABC y Jumbo, sin la extensión. Nunca lanza: si falla, se busca sin ellas. */
+export async function searchRetail(userId: string, q: ParsedQuery): Promise<RetailAnswer> {
+  try {
+    const results = await cachedPriceCheck(userId, queryKey(q), q.raw, new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" }));
+    return { results, status: "ok" };
+  } catch (err) {
+    const m = (err as Error).message;
+    if (m === "sin clave" || m === "sin saldo" || m === "límite diario") return { results: [], status: m };
+    console.warn("Tiendas grandes (Apify):", m.slice(0, 160));
+    return { results: [], status: "error" };
+  }
 }
 
 /** Lo que publicaron los canales y grupos de la persona sobre esta búsqueda (se guarda 15 min para no gastar tráfico). */
