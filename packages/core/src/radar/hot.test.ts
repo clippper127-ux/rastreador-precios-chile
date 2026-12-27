@@ -212,7 +212,7 @@ describe("conversación sobre medios de pago", () => {
 });
 
 describe("productos genéricos", () => {
-  const text = "🅱️ Rank 💥 Lider ⚠️ Genérico Mousepad Gamer Fantech Mpr800s Rgb Sakura Edition 78x30 Cm. 🔎 | 🦈 \nVendedor X\n\n$256.990 -> $127.990\n$256.990 -> $60.990 (76,27%)\nPrecio histórico 📉\n03/08/2026 $127.990\n01/06/2026 $256.990";
+  const text = "🅱️ Rank 💥 Lider ⚠️ Genérico Mousepad Gamer Fantech Mpr800s Rgb Sakura Edition 78x30 Cm. 🔎 | 🦈 \nVendedor X\n\n$256.990 -> $60.990 (76,27%)\nPrecio histórico 📉\n03/08/2026 $127.990\n01/06/2026 $256.990";
   const today = new Date("2026-12-27T12:00:00Z");
   it("su propio historial no lo convierte en oferta (caso real: mousepad a $60.990)", () => {
     const r = hotScore({ text, prices: [256990, 60990], discountPct: 76, flags: [], hasLink: true, today });
