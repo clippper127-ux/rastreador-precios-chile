@@ -81,6 +81,10 @@ export function MedicineCompare() {
     },
     [answer, visited],
   );
+  // Farmacias que lo tienen pero no se pueden comparar: van a la vista, una vez cada una. El resto queda plegado.
+  const compared = new Set(result?.groups.flatMap((g) => g.rows.map((r) => r.store)));
+  const also = result?.loose.filter((r, i, all) => !compared.has(r.store) && all.findIndex((x) => x.store === r.store) === i) ?? [];
+  const loose = result?.loose.filter((r) => !also.includes(r)) ?? [];
   // Las que ya entregaron precios no hace falta abrirlas a mano.
   const toVisit = VISIT_PHARMACIES.filter((p) => visited[p.id] || !answer?.found.some((f) => f.store === p.name && f.offers.length));
   // Las versiones anteriores a la 0.4 no leen farmacias, y Dr. Simi se lee desde la 0.5.
@@ -184,6 +188,17 @@ export function MedicineCompare() {
           {result.groups.slice(0, 1).map((g) => (
             <Group key={g.key} g={g} />
           ))}
+          {also.length > 0 && (
+            <section aria-label="También lo venden" className="rounded-xl border bg-card p-4 shadow-soft">
+              <h2 className="font-medium">{result.groups.length ? "También lo venden" : "Lo venden"}</h2>
+              <p className="text-xs text-muted-foreground">Su nombre no dice la dosis, el formato o la cantidad: ábrelo y revisa que sea el mismo.</p>
+              <ul className="mt-2 flex flex-col divide-y">
+                {also.map((r) => (
+                  <Row key={r.offer.url} r={r} />
+                ))}
+              </ul>
+            </section>
+          )}
           <MedicineFinds key={answer.query} query={answer.query} />
           {result.groups.slice(1, FIRST).map((g) => (
             <Group key={g.key} g={g} />
@@ -198,11 +213,11 @@ export function MedicineCompare() {
               </div>
             </details>
           )}
-          {result.loose.length > 0 && (
+          {loose.length > 0 && (
             <details className="rounded-xl border bg-card p-4 shadow-soft">
-              <summary className="cursor-pointer text-sm font-medium">Sin comparar: su nombre no dice la dosis, el formato o la cantidad ({result.loose.length})</summary>
+              <summary className="cursor-pointer text-sm font-medium">Sin comparar: su nombre no dice la dosis, el formato o la cantidad ({loose.length})</summary>
               <ul className="mt-2 flex flex-col divide-y">
-                {result.loose.slice(0, 20).map((r) => (
+                {loose.slice(0, 20).map((r) => (
                   <Row key={r.offer.url} r={r} />
                 ))}
               </ul>
@@ -304,8 +319,8 @@ function Row({ r, place }: { r: MedicineRow; place?: number }) {
           {r.offer.checkedAt && <span className="block text-xs text-muted-foreground">Precio de {timeAgo(r.offer.checkedAt)}</span>}
         </span>
         <span className="shrink-0 text-right">
-          <span className={cn("tabular block font-semibold", best && "text-deal")}>{perUnitLabel(r) ?? formatCLP(r.price)}</span>
-          {r.perUnit && <span className="tabular block text-xs text-muted-foreground">{formatCLP(r.price)} la caja o envase</span>}
+          <span className={cn("tabular block font-semibold", best && "text-deal")}>{formatCLP(r.price)}</span>
+          {r.perUnit && <span className="tabular block text-xs text-muted-foreground">{perUnitLabel(r)}</span>}
         </span>
       </a>
     </li>

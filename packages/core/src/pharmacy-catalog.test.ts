@@ -28,9 +28,30 @@ describe("mapas de productos", () => {
     expect(got.map((e) => [e.title.split(" ")[0], e.common])).toEqual([["simperten", true], ["folifer", false]]);
     expect(medicineEntries(mk, map(MK_URL, "https://farmaciameki.cl/producto/jeringa-ultra-fine-50-ui-31-g", "https://farmaciameki.cl/producto/alopurinol-300-mg-mintlab-1a2b"))).toHaveLength(2);
   });
+  it("también los que la dirección no dice bien: colirios, cremas con receta y marcas", () => {
+    const cvUrl = (slug: string) => `https://www.cruzverde.cl/${slug}/1.html`;
+    const names = (urls: string[], p = cv, brands?: Set<string>) => medicineEntries(p, map(...urls), brands).map((e) => e.title);
+    expect(names([cvUrl("flumetol-nf-01-supension-oftalmica-5-ml"), cvUrl("naratriptan-x-10"), cvUrl("simparica-para-perros-1-comprimido"), cvUrl("gel-facial-niacinamida-60-capsulas"), cvUrl("chocolate-negro-75-gr")])).toEqual([
+      "flumetol nf 01 supension oftalmica 5 ml",
+      "naratriptan x 10",
+    ]);
+    const mkUrl = (slug: string) => `https://farmaciameki.cl/producto/${slug}`;
+    expect(names([mkUrl("flumetol-nf-ofteno-01-percent-sophia-1b9b")], mk)).toHaveLength(1);
+    // Una marca que ya se conoce por otra farmacia basta, salvo que la palabra encabece muchas otras cosas.
+    expect(names([mkUrl("doximicin-drag-pharma-18b5")], mk)).toEqual([]);
+    expect(names([mkUrl("doximicin-drag-pharma-18b5")], mk, new Set(["doximicin"]))).toHaveLength(1);
+    expect(names(Array.from({ length: 8 }, (_, i) => mkUrl(`crema-nutritiva-${i}`)), mk, new Set(["crema"]))).toEqual([]);
+  });
 });
 
 describe("fichas", () => {
+  it("compara un colirio aunque Meki no escriba los ml", () => {
+    const offer = (storeId: string, title: string, priceNormal: number) => ({ store: storeId, offers: [{ storeId, title, priceNormal, url: `https://${storeId}.cl/x`, stockStatus: "in_stock" as const }] });
+    const got = compareMedicines("flumetol", [offer("meki", "Flumetol Nf Ofteno 0,1 % 5 Suspensión oftálmica", 21253), offer("farmex", "Flumetol NF Suspensión Oftálmica 0,1 % x 5 mL", 25890), offer("eco", "Flumetol NF ofteno 5 ml (Sophia)", 24000)]);
+    expect(got.groups).toHaveLength(1);
+    expect(got.groups[0]!.rows.map((r) => [r.store, r.med.amount, r.med.unit])).toEqual([["meki", 5, "ml"], ["farmex", 5, "ml"]]);
+    expect(got.loose.map((r) => r.store)).toEqual(["eco"]);
+  });
   it("Cruz Verde: punto de miles, precio de lista y precio con convenio aparte", () => {
     expect(readProductPage(cv, CV_URL, [CV_LD], [30390, 27351, 19753])).toMatchObject({ priceNormal: 30390, priceOffer: 27351, priceCard: 19753, stockStatus: "in_stock", brand: "LABORATORIO CHILE" });
     // Sin precios a la vista, o con los de otro producto: solo el publicado.

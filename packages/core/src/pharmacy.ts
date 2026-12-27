@@ -192,7 +192,7 @@ const FORMS: [string, RegExp][] = [
   ["supositorio", /\bsupositorios?\b/],
   ["óvulo", /\bovulos?\b/],
   ["ampolla", /\bampollas?\b|\binyectable|\bjeringa|\bfrasco ampolla/],
-  ["colirio", /\bcolirio|\boftalmic\w*/],
+  ["colirio", /\bcolirio|\boftalmic\w*|\bofteno\b/],
   ["gotas", /\bgotas\b/],
   ["crema", /\bcrema\b|\bunguento|\bpomada/],
   ["gel", /\bgel\b/],
@@ -290,6 +290,12 @@ export function readMedicine(title: string, active?: string): Medicine {
     if (m && num(m[1]!) > 0) {
       amount = num(m[1]!);
       unit = m[2] === "ml" ? "ml" : "g";
+    }
+    // Meki: "0,1 % 5 Suspensión oftálmica" son 5 ml.
+    const drops = !m && form === "colirio" ? rest.match(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s+(?:suspension|solucion)\s+oftalmica/)?.[1] : undefined;
+    if (drops && num(drops) > 0 && num(drops) <= 30) {
+      amount = num(drops);
+      unit = "ml";
     }
   }
   total = [...doses].sort((a, b) => a.localeCompare(b, "es", { numeric: true })).join(" + ");

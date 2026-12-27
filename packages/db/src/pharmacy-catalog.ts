@@ -16,6 +16,13 @@ export async function saveCatalogEntries(db: Database, pharmacy: CatalogPharmacy
       .onConflictDoUpdate({ target: t.url, set: { seenAt: sql`now()`, common: sql`excluded.common` } });
 }
 
+/** Marcas (primera palabra) de los remedios que ya tienen precio en cualquier farmacia. */
+export async function knownBrands(db: Database): Promise<Set<string>> {
+  const word = sql<string>`substring(${t.search} from '^[a-z]{5,}')`;
+  const rows = await db.selectDistinct({ word }).from(t).where(isNotNull(t.priceNormal));
+  return new Set(rows.flatMap((r) => r.word ?? []));
+}
+
 /** ¿Hace cuánto se leyó el mapa? Una vez al día basta. */
 export async function catalogIsFresh(db: Database, pharmacy: string): Promise<boolean> {
   const [r] = await db.select({ url: t.url }).from(t).where(and(eq(t.pharmacy, pharmacy), gte(t.seenAt, sql`now() - interval '20 hours'`))).limit(1);

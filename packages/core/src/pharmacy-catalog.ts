@@ -56,19 +56,52 @@ export interface CatalogEntry {
   common: boolean;
 }
 
-/** Fichas que parecen un remedio: nombran un principio activo, o traen una dosis con su formato. */
-export function medicineEntries(p: CatalogPharmacy, xml: string): CatalogEntry[] {
-  return sitemapLocs(xml).flatMap((url): CatalogEntry[] => {
+/*
+ * La dirección suele perder la dosis o el "%" ("flumetol-nf-01-supension-oftalmica-5-ml"). También cuenta como remedio lo
+ * que dice un formato de farmacia, un principio activo por su terminación ("naratriptan") o una marca ya conocida.
+ */
+const NOT_MEDICINE =
+  /\b(?:caninos?|felinos?|mascotas?|cachorros?|vet|[a-z]+vet|antiparasitario|pipetas?|serum|facial|faciales|rostro|fps\w*|spf\w*|solar|solares|maquillaje|pestanas?|esmaltes?|perfumes?|labiales|desodorantes?|antitranspirantes?|cepillos?|dental|dentales|bucal|enjuague|jabon|colonia|toilette|parfum|edt|edp|locion|corporal|capilar|cabello|tintura|coloracion|afeitar|depilatori\w*|bebida|colageno|proteina|whey|preservativos?|condones?|toallas?|toallitas?|sonda|venda|apositos?|mascarilla|antiarrugas|exfoliante|limpiador\w*|tonico|humectante|hidratante|globulos|chocolate|alcohol|aceite|manos|chupete|mamadera)\b/;
+const MEDICINE_FORM =
+  /\b(?:oftalmic\w*|colirio|ofteno|otic\w*|otologic\w*|jarabe|comprimidos?|comp|capsulas?|caps|tabletas?|grageas?|ovulos?|supositorios?|inyectable|inhalador|inhalacion|nasal|unguento|pomada|suspension|supension|gotas|sublingual|vaginal|liofilizado)\b/;
+const ACTIVE_ENDING =
+  /\b[a-z]{3,}(?:olona|sonida|sartan|april|opril|olol|statina|prazol|conazol|nidazol|micina|floxacino?|ciclina|cilina|triptan|gliptina|gliflozina|dipino|tidina|terol|asteride?|prost|caina|profeno|xicam|coxib|zepam|zolam|oxetina|triptilina|azina|vir|dronato|parina|xaban|setron|tropio|lukast|tasol|metasona|zolamida|mab|grel|fibrato|gabalina|zodona|apina|idona)\b/;
+/** Primera palabra del nombre, que en un remedio de marca es la marca. */
+const firstWord = (title: string) => foldText(title).match(/^[a-z]{5,}/)?.[0];
+
+/**
+ * Fichas que parecen un remedio. `brands`: primeras palabras de los remedios que ya se conocen, de cualquier farmacia:
+ * así lo que se aprende en una sirve para encontrarlo en las otras.
+ */
+export function medicineEntries(p: CatalogPharmacy, xml: string, brands: ReadonlySet<string> = new Set()): CatalogEntry[] {
+  const all = sitemapLocs(xml).flatMap((url) => {
     const path = pathOn(p, url);
-    if (!path || !p.product.test(path)) return [];
-    const title = titleFromProductUrl(url);
-    if (/\b(?:jeringas?|agujas?|shampoo|acondicionador|guantes?|panal(?:es)?|perfume|labial|desodorante|gatos?|perros?)\b/.test(foldText(title))) return [];
+    return path && p.product.test(path) ? [{ url, title: titleFromProductUrl(url) }] : [];
+  });
+  const sure = new Map(all.map((e) => [e.url, surelyMedicine(p, e.url, e.title)]));
+  // "crema" o "parche" también encabezan remedios: una palabra con muchos productos que no lo son no es una marca.
+  const other = new Map<string, number>();
+  for (const e of all) if (!sure.get(e.url)) other.set(firstWord(e.title) ?? "", (other.get(firstWord(e.title) ?? "") ?? 0) + 1);
+  return all.flatMap((e) => {
+    const found = sure.get(e.url);
+    if (found) return [found];
+    const word = firstWord(e.title);
+    return word && brands.has(word) && other.get(word)! <= 6 && !excluded(e.title) ? [{ ...e, common: false }] : [];
+  });
+}
+
+const excluded = (title: string) =>
+  /\b(?:jeringas?|agujas?|shampoo|acondicionador|guantes?|panal(?:es)?|perfume|labial|desodorante|gatos?|perros?)\b/.test(foldText(title)) || NOT_MEDICINE.test(foldText(title));
+
+function surelyMedicine(p: CatalogPharmacy, url: string, title: string): CatalogEntry | undefined {
+    if (/\b(?:jeringas?|agujas?|shampoo|acondicionador|guantes?|panal(?:es)?|perfume|labial|desodorante|gatos?|perros?)\b/.test(foldText(title))) return undefined;
     const med = readMedicine(title);
     const common = med.actives.length > 0;
     // Meki no pone el formato en la dirección ("losartan-potasico-100-mg-…"): ahí basta la dosis en mg, mcg o UI.
     const dosed = !!med.dose && (!!med.form || (p.id === "meki" && /mg|mcg|UI/.test(med.dose)));
-    return common || dosed ? [{ url, title, common }] : [];
-  });
+    const text = foldText(title);
+    const looks = MEDICINE_FORM.test(text) || ACTIVE_ENDING.test(text) || /\b\d+ percent\b|\d ?mc?g\b/.test(text);
+    return common || dosed || (looks && !NOT_MEDICINE.test(text)) ? { url, title, common } : undefined;
 }
 
 type Node = Record<string, unknown>;

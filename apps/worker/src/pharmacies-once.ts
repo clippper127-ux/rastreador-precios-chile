@@ -2,7 +2,7 @@
 /// <reference lib="dom.iterable" />
 import { CATALOG_PHARMACIES, isAllowed, ldScripts, medicineEntries, parseRobots, productSitemaps, readProductPage, salcobrandPrices, salcobrandPrograms, sitemapLocs, toCLP, withMekiDeal, type CatalogPharmacy, type MedicineOffer } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
-import { catalogIsFresh, nextCatalogItems, saveCatalogEntries, saveCatalogPrice } from "@rastreador/db/pharmacy-catalog";
+import { catalogIsFresh, knownBrands, nextCatalogItems, saveCatalogEntries, saveCatalogPrice } from "@rastreador/db/pharmacy-catalog";
 import { saveTraffic } from "@rastreador/db/usage";
 import { chromium, type BrowserContext } from "playwright-core";
 import { env } from "./env";
@@ -104,12 +104,13 @@ async function main() {
 
     if (!(await catalogIsFresh(db, p.id))) {
       let found = 0;
+      const brands = await knownBrands(db);
       for (const root of p.sitemaps.filter(allowed)) {
         const xml = await read.text(root);
         const maps = productSitemaps(p, xml);
         for (const m of maps.length ? maps.filter(allowed) : [root]) {
           const body = m === root ? xml : await read.text(m);
-          const entries = medicineEntries(p, body).filter((e) => allowed(e.url));
+          const entries = medicineEntries(p, body, brands).filter((e) => allowed(e.url));
           await saveCatalogEntries(db, p.id, entries);
           found += entries.length;
           console.log(`  mapa: ${sitemapLocs(body).length} fichas, ${entries.length} remedios`);
