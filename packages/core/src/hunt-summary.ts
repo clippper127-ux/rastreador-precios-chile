@@ -91,7 +91,7 @@ export function huntPlaces(log: { text: string }[]): { place: string; ok: boolea
     const label = at > 0 ? text.slice(0, at) : text;
     // "Internet: …" es el avance general; cada lugar de internet trae su propia línea.
     if (label === "Internet") continue;
-    out.set(PLACES[label] ?? label, label !== "Telegram" && !/ninguna IA respondió/.test(text));
+    out.set(PLACES[label] ?? label, label !== "Telegram" && !/ninguna IA respondió|no se pudo leer/.test(text));
   }
   return [...out].map(([place, ok]) => ({ place, ok }));
 }

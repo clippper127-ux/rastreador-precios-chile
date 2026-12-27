@@ -1,4 +1,4 @@
-import { chileToday, cleanBenefit, couponSite, formatCLP, huntPlaces, huntStoreName, huntSummary, isConfirmed, looseBins, mergeHunt, mergePromos, splitCoupons, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSummary } from "@rastreador/core";
+import { chileToday, cleanBenefit, couponSite, formatCLP, huntPlaces, huntStoreName, huntSummary, isBankPage, isConfirmed, looseBins, mergeHunt, mergePromos, splitCoupons, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSummary } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
 import { Check, CircleCheck, CircleHelp, ExternalLink, History, Loader2, SearchX, X } from "lucide-react";
 import type { Metadata } from "next";
@@ -126,7 +126,7 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
       />
       <HuntList
         title="Descuentos con tarjeta"
-        hint="Se aplican solos al pagar con ese banco, sin código. Toca uno para ver condiciones."
+        hint="“Del banco” se leyó en su propia página. Los demás, confírmalos antes de pagar."
         best={solid.map(promo)}
         rest={livePromos.filter((p) => p.status === "dudosa").map(promo)}
         restTitle="Descuentos con tarjeta dudosos"
@@ -318,7 +318,9 @@ function promoRow(p: HuntPromo, withStore: boolean): HuntRow {
           ? { text: "Próximamente", variant: "brand" }
           : p.status === "dudosa"
             ? { text: "Dudoso", variant: "outline" }
-            : undefined,
+            : p.sources.some(isBankPage)
+              ? { text: "Del banco", variant: "deal" }
+              : undefined,
     conditions: [p.card, p.conditions, dates && dates.charAt(0).toUpperCase() + dates.slice(1)].filter(Boolean).join(" · ") || undefined,
     bins: p.bins,
     reasons: p.reasons,

@@ -17,6 +17,8 @@ const userId = "00000000-0000-4000-8000-000000000001";
 
 // Gemini simulado: cada frente devuelve un código; uno inventado (no está en la cita) y uno de otra tienda.
 const gemini: LlmProvider = { id: "gemini", name: "Gemini", kind: "gemini", url: "https://example.test/models", key: "k", model: "m" };
+// Las páginas de los bancos no se leen aquí: tienen sus propias pruebas en core.
+const noBanks = async () => ({ items: [], log: [] });
 let calls = 0;
 const fakeFetch = (async (_url: string, init: RequestInit) => {
   calls++;
@@ -56,7 +58,7 @@ try {
   await db.insert(schema.dealPosts).values({ channelId: ch?.id ?? "c:smoke_cupones", externalId: 78, postedAt: new Date(), text: "Paris: 25% dcto pagando con tarjeta CMR este finde" }).onConflictDoNothing();
 
   const id = await createHunt(db, userId, "Paris");
-  await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 60_000, providers: [gemini], engines: [], fetchImpl: fakeFetch });
+  await runWebHunt(db, id, { ifNoAi: "wait", budgetMs: 60_000, providers: [gemini], engines: [], fetchImpl: fakeFetch, bankBenefits: noBanks });
   const hunt = await getHunt(db, userId, id);
   const merged = mergeHunt(hunt!.candidates as HuntCandidate[], today);
   console.log("llamadas a la IA:", calls, "· estado internet:", hunt!.webStatus);
@@ -112,7 +114,7 @@ try {
     );
   }) as unknown as typeof fetch;
   const idT = await createHunt(db, userId, "Paris");
-  await runWebHunt(db, idT, { ifNoAi: "skip", budgetMs: 60_000, providers: [], engines: [tavily], extractors: [gemini], fetchImpl: fetchT });
+  await runWebHunt(db, idT, { ifNoAi: "skip", budgetMs: 60_000, providers: [], engines: [tavily], extractors: [gemini], fetchImpl: fetchT, bankBenefits: noBanks });
   const ht = await getHunt(db, userId, idT);
   const mt = mergeHunt(ht!.candidates as HuntCandidate[], today);
   console.log("Tavily:", tavilyCalls, "búsquedas ·", (ht!.log as { text: string }[]).map((l) => l.text).filter((t) => t.includes("Tavily")).slice(0, 2));
@@ -123,7 +125,7 @@ try {
 
   // Sin IA en la web: queda para el radar.
   const id2 = await createHunt(db, userId, "Ripley");
-  await runWebHunt(db, id2, { ifNoAi: "wait", budgetMs: 10_000, providers: [], engines: [] });
+  await runWebHunt(db, id2, { ifNoAi: "wait", budgetMs: 10_000, providers: [], engines: [], bankBenefits: noBanks });
   if (!(await huntsNeedingWeb(db)).includes(id2)) throw new Error("la búsqueda sin IA debería quedar para el radar");
 
   // Parte de Telegram.

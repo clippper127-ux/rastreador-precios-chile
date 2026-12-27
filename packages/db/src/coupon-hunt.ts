@@ -1,4 +1,5 @@
 import {
+  BENEFIT_SOURCES,
   HUNT_ANGLES,
   anonymize,
   askLlmJson,
@@ -24,6 +25,7 @@ import {
   mergeHunt,
   mergePromos,
   NO_BANK,
+  officialFirst,
   parseHuntAnswer,
   pagesText,
   parsePromoAnswer,
@@ -44,12 +46,14 @@ import { markAiKey, storedAiProviders, storedSearchProviders } from "./ai-keys";
 import type { Database } from "./client";
 import * as schema from "./schema";
 import { takeRateLimit } from "./rate-limit";
+import { robotsAllow, safeFetch } from "./sites";
 
 /*
  * Buscador profundo de cupones (Cupones → Buscador). Tres partes, que se van sumando a la misma búsqueda:
  * 1. Internet, con IAs que buscan en la web desde su API oficial (Gemini con Google Search, Groq compound):
  *    un "frente" por tipo de fuente (sitio oficial, redes, foros, bancos, Telegram público, sitios de cupones)
  *    y después una segunda vuelta que revisa si los códigos encontrados siguen funcionando hoy.
+ * También se leen las páginas de beneficios de los bancos (searchBankBenefits), sin IA.
  * 2. Lo que ya leyó el Radar (todos los canales y grupos, últimos 30 días): al tiro, sin IA.
  * 3. Telegram con la cuenta dedicada (lo hace el radar, en el PC o en GitHub): busca en sus chats y en
  *    canales públicos de cupones. Tarda unos minutos.
@@ -296,6 +300,37 @@ function keepStore<T extends HuntItem>(list: T[], store: string): T[] {
   });
 }
 
+// ─── Descuentos con tarjeta, desde los bancos ────────────────────────────────
+
+/** Lee las páginas de beneficios (sin IA, ~2 s). Una línea por página en "Dónde buscamos". */
+export async function searchBankBenefits(store: string, read: typeof safeFetch = safeFetch): Promise<{ items: HuntPromoCandidate[]; log: string[] }> {
+  const today = chileToday();
+  const pages = await Promise.all(
+    BENEFIT_SOURCES.map(async (source) => {
+      try {
+        const found = await Promise.all(
+          source.urls(store).map(async (url) => {
+            if (!(await robotsAllow(new URL(url)))) throw new Error("robots.txt no lo permite");
+            const res = await read(url);
+            const html = res.ok ? await res.text() : "";
+            if (!source.ready.test(html)) throw new Error(`respuesta ${res.status} sin beneficios`);
+            return source.parse(html, store, today);
+          }),
+        );
+        return { source, items: found.flat() };
+      } catch (e) {
+        console.warn(`[cupones] ${source.label}: ${(e as Error).message}`);
+        return { source, items: undefined };
+      }
+    }),
+  );
+  const complete = pages.filter((p) => p.items && p.source.complete).map((p) => p.source.bank!);
+  return {
+    items: officialFirst(pages.flatMap((p) => p.items ?? []), complete),
+    log: pages.map((p) => `${p.source.label}: ${p.items ? (p.items.length ? `${p.items.length} ${p.items.length === 1 ? "campaña" : "campañas"}` : "nada") : "no se pudo leer"}`),
+  };
+}
+
 // ─── 1. Internet ─────────────────────────────────────────────────────────────
 
 /** Una respuesta de un frente: el JSON de la IA y las páginas que se leyeron (para comprobar los códigos). */
@@ -346,6 +381,8 @@ export async function runWebHunt(
     providers?: (LlmProvider & { keyId?: string })[];
     engines?: (LlmProvider & { keyId?: string })[];
     extractors?: (LlmProvider & { keyId?: string })[];
+    /** Para probar sin salir a internet. */
+    bankBenefits?: typeof searchBankBenefits;
   },
 ): Promise<void> {
   const started = Date.now();
@@ -357,6 +394,11 @@ export async function runWebHunt(
   if (!hunt.log || !(hunt.log as HuntLogLine[]).some((l) => l.text.startsWith("Radar:"))) {
     const radar = await searchRadar(db, hunt.store, hunt.extra ?? undefined).catch(() => []);
     await append(db, id, radar, `Radar: ${radarSummary(radar)}`);
+    // Los bancos se leen una vez por búsqueda, junto con el Radar: no dependen de la IA ni de su cuota.
+    if (hunt.store.trim()) {
+      const banks = await (opts.bankBenefits ?? searchBankBenefits)(hunt.store).catch(() => ({ items: [], log: [] }));
+      for (const [i, line] of banks.log.entries()) await append(db, id, i ? [] : banks.items, line);
+    }
   }
 
   const providers = opts.providers ?? (await huntProviders(db));
