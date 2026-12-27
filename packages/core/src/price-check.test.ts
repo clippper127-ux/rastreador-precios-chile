@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkKey, providerFromKey, type LlmProvider } from "./llm";
 import { apifyLeft, parsePriceCheck, priceCheck, verdictText } from "./price-check";
-import { parseQuery, sameProduct } from "./search";
+import { matchesQuery, parseQuery, sameProduct, variantConflict, variantOf } from "./search";
 import type { SearchResult } from "./types";
 
 const p = providerFromKey({ provider: "apify", key: "secreta123" }) as LlmProvider;
@@ -32,6 +32,25 @@ describe("parsePriceCheck", () => {
     const mini = tv("paris", '55" Mini LED M70H 4K Samsung Vision AI Smart TV (2026)');
     for (const t of ['Smart TV LED 55" Samsung 4K UHD', '55" Crystal UHD U8500H 4K Samsung Vision AI Smart TV (2026)']) expect(sameProduct(mini, tv("ripley", t))).toBe(false);
     expect(sameProduct(mini, tv("lider", '55" M70H 4K Samsung Vision AI Smart TV (2026)'))).toBe(true);
+  });
+  it("une la misma tele aunque la tienda no escriba las pulgadas", () => {
+    const tv = (storeId: string, title: string) => ({ storeId, storeName: storeId, title, brand: "Samsung", url: `https://${storeId}.cl/p`, price: 300000 }) as unknown as SearchResult;
+    const hites = tv("hites", "55 Mini Led M70h 4k Samsung Smart Tv 2026");
+    expect(sameProduct(tv("paris", '55" Mini LED M70H 4K Samsung Vision AI Smart TV (2026)'), hites)).toBe(true);
+    expect(sameProduct(tv("ripley", "SMART TV SAMSUNG MINI LED 4K UHD 55” M70H"), hites)).toBe(true);
+    // Otro tamaño, otra serie u otra tele: no.
+    for (const t of ['65" Mini LED M70H 4K Samsung Vision AI Smart TV (2026)', "65 Mini Led M70h 4k Samsung Smart Tv 2026", "55 Mini Led M75h 4k Samsung Smart Tv 2026", "55 Crystal Uhd U8500h 4k Samsung Smart Tv 2026"])
+      expect(sameProduct(tv("lider", t), hites), t).toBe(false);
+    const same = (a: string, b: string) => sameProduct(tv("a", a), tv("b", b)) && !variantConflict(a, b);
+    expect(same('Led 55" Samsung U8000H / Ultra HD 4K / Vision AI Smart TV 2026', 'Televisor 55" Crystal UHD U8000H 4K Samsung Vision AI Smart TV (2026)')).toBe(true);
+    expect(same('55" Crystal UHD U8500H 4K Samsung (2026) + Control por Voz', '55" Crystal UHD U8500H 4K Samsung (2026)')).toBe(true);
+    expect(same('55" Crystal UHD U8500H 4K Samsung (2026) + Soundbar', '55" Crystal UHD U8500H 4K Samsung (2026)')).toBe(false);
+    expect(variantOf(hites.title)).toEqual(["55pulg"]);
+    expect(variantOf("Soporte para TV 32 a 55 pulgadas")).toEqual(["55pulg"]);
+  });
+  it("encuentra la tele aunque el tamaño vaya junto a TV en la búsqueda", () => {
+    for (const s of ["tv 55 samsung", "tv samsung 55"]) for (const t of ['Samsung 55" Crystal UHD Smart TV', "55 Crystal Uhd U8500h 4k Samsung Smart Tv 2026", 'Smart TV 55" Samsung']) expect(matchesQuery(parseQuery(s), t), `${s} / ${t}`).toBe(true);
+    expect(matchesQuery(parseQuery("tv 55 samsung"), 'Samsung 65" Crystal UHD Smart TV')).toBe(false);
   });
   it("quita lo que no es lo buscado y marca el precio con tarjeta", () => {
     const got = parsePriceCheck([row({ name: "Soporte de pared universal" }, {}), row({ price: 390990, cardPrice: 390990 }, {}), { name: 3 }], q, "2026-12-26");

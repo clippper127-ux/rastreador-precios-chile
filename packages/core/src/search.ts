@@ -32,8 +32,8 @@ export function tokenize(s: string): string[] {
     .replace(/(\d)\+(?=\s|$)/g, "$1 plus")
     // une códigos de modelo con guion: "wh-ch720n" → "whch720n", "wf-c510" → "wfc510"
     .replace(/\b([a-z]{1,4})-([a-z]{0,4}\d\w*)\b/g, "$1$2")
-    // y con espacio cuando sigue un número: "wh 1000xm5", "ps 5"
-    .replace(/\b([a-z]{1,4})\s(\d\w*)\b/g, "$1$2")
+    // y con espacio cuando sigue un número: "wh 1000xm5", "ps 5" (no "TV 2026", "LED 55" ni "HD 4K": año, tamaño y resolución)
+    .replace(/\b(?!(?:tv|led|oled|qled|qned)\s)([a-z]{1,4})\s(?![48]k\b)(\d\w*)\b/g, "$1$2")
   ;
   return normalizeMeasures(folded)
     .split(/[^a-z0-9]+/)
@@ -106,13 +106,19 @@ export function measureLabel(t: string): string {
   }
 }
 
+/** Hites escribe "55 Mini Led… Smart Tv", sin decir que son pulgadas: si es una tele, el tamaño suelto lo es. */
+function withInches(title: string): string {
+  if (!/\b(tv|televisor|television|televisión)\b/i.test(title) || /\d+pulg/.test(normalizeMeasures(foldText(title)))) return title;
+  return title.replace(/(?<![\w.,/-])(24|32|40|42|43|48|50|55|58|60|65|70|75|77|83|85|86|98)(?![\w.,%/-]|\s*(?:w|hz|cm|mm|un|a|-)\b)/i, '$1"');
+}
+
 /**
  * La "versión" de un producto según su título: tamaño, peso, capacidad, pulgadas, unidades.
  * Ignora "4G"/"5G" (redes de celulares, no gramos). Devuelve tokens normalizados en orden.
  */
 export function variantOf(title: string): string[] {
   const out: string[] = [];
-  for (const t of tokenize(title)) {
+  for (const t of tokenize(withInches(title))) {
     if (!isMeasureToken(t) || /^[345]g$/.test(t) || out.includes(t)) continue;
     if (/(g|ml|gb|pulg|un)$/.test(t)) out.push(t);
   }
@@ -380,8 +386,8 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   if (brandA && brandB && brandA !== brandB && !brandA.includes(brandB) && !brandB.includes(brandA)) return false;
   if (sameStyle(styleCodes(a), styleCodes(b))) return true;
 
-  const ta = new Set(tokenize(`${a.brand ?? ""} ${a.title}`));
-  const tb = new Set(tokenize(`${b.brand ?? ""} ${b.title}`));
+  const ta = new Set(tokenize(`${a.brand ?? ""} ${withInches(a.title)}`));
+  const tb = new Set(tokenize(`${b.brand ?? ""} ${withInches(b.title)}`));
   const ma = modelTokens([...ta]);
   const mb = modelTokens([...tb]);
   // Una tele Mini LED, OLED o QLED no es la LED común, salvo que compartan el código del modelo ("m70h").
@@ -558,7 +564,8 @@ export function isValidEan(code: string): boolean {
 /** ¿Los títulos declaran medidas distintas del mismo tipo? ("825 GB" vs "1 TB", "200 g" vs "350 g"). */
 export function variantConflict(a: string, b: string): boolean {
   // "Kit shampoo + cera" no es la cera sola.
-  const bundle = (s: string) => /\b(kit|combo)\b|\s\+\s/i.test(s);
+  // ("+ Control por Voz" es una función de la tele, no otro producto).
+  const bundle = (s: string) => /\b(kit|combo)\b|\s\+\s(?!control (?:por|de) voz)/i.test(s);
   // Las consolas casi siempre vienen con juegos y cada tienda lo escribe a su manera: esas no se separan por esto.
   if (bundle(a) !== bundle(b) && !/consola|playstation|\bps\d|xbox|nintendo|switch/i.test(`${a} ${b}`)) return true;
   const va = variantOf(a);
