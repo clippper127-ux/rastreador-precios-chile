@@ -91,7 +91,8 @@ export function huntQueries(angleId: string, store: string, extra: string | unde
     oficial: [`${s}${x} cupón código de descuento ${month}`, `${s} bases legales promoción código descuento ${today.slice(0, 4)}`],
     redes: [`${s}${x} código descuento instagram tiktok ${month}`, `${s} cupón telegram ofertas chile`],
     foros: [`${s}${x} cupón funciona reddit chile`, `cupones ${s} chile verificados ${month}`],
-    bancos: [`${s}${x} descuento pagando con tarjeta banco ${month}`, `${s} cuotas sin interés tarjeta ${month}`],
+    // Con tienda, sin el producto: el descuento del banco es para toda la tienda ("palumbo cera" no encontraba el 40% de Palumbo).
+    bancos: [`${s}${store.trim() ? "" : x} descuento pagando con tarjeta banco ${month}`, `${s} cuotas sin interés tarjeta ${month}`],
     beneficios: [`beneficios ${s} descuento Santander Banco de Chile BCI Scotiabank ${month}`, `${s} descuento Mach Tenpo Mercado Pago BancoEstado ${month}`],
   };
   return q[angleId] ?? [`${s}${x} cupón descuento ${month}`];
@@ -634,12 +635,15 @@ export function parsePromoAnswer(json: unknown, kind: HuntSourceKind, today: str
   return out;
 }
 
+/** "$64.990 -> $26.990": la rebaja de un producto, no un descuento del banco. */
+const isProductDeal = (t: string) => /\$\s?[\d.]+\s*(->|→|➡)/.test(t);
+
 /** Campañas en un mensaje de ofertas (sin IA): líneas que nombran un banco/tarjeta y un beneficio. */
 export function extractBankPromos(text: string): { bank: string; benefit: string }[] {
   const out = new Map<string, { bank: string; benefit: string }>();
   for (const line of text.replace(/https?:\/\/\S+/g, " ").split(/\n+/)) {
     const f = foldText(line);
-    if (!/\d{1,2}\s?%|cuotas? sin inter|\$\s?\d/.test(f)) continue;
+    if (!/\d{1,2}\s?%|cuotas? sin inter|\$\s?\d/.test(f) || isProductDeal(line)) continue;
     if (!/(tarjeta|banco|pagando|paga con|con tu|cuotas|dcto|descuento|cashback)/.test(f) && !/\b(cmr|mach|tenpo)\b/.test(f)) continue;
     const hit = BANKS.find(([, re]) => re.test(f));
     if (!hit) continue;
@@ -659,7 +663,7 @@ const benefitKey = (b: string) =>
 /** Junta campañas repetidas (mismo banco, tienda y números del beneficio) y calcula su estado al día. */
 export function mergePromos(items: HuntItem[], today: string): HuntPromo[] {
   const groups = new Map<string, HuntPromoCandidate[]>();
-  for (const p of items.filter(isPromo).filter((x) => !isLooseBin(x))) {
+  for (const p of items.filter(isPromo).filter((x) => !isLooseBin(x) && !isProductDeal(x.benefit))) {
     const key = `${foldText(p.bank)}|${storeKey(p.store)}|${benefitKey(p.benefit) || foldText(p.benefit).slice(0, 30)}`;
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }

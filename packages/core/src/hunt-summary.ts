@@ -1,4 +1,4 @@
-import { looseBins, mergeHunt, mergePromos, type HuntItem } from "./coupon-hunt";
+import { looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem } from "./coupon-hunt";
 import { foldText } from "./search";
 
 /* La respuesta corta del buscador de cupones: qué hay, qué no hay y dónde se buscó. */
@@ -12,6 +12,29 @@ export function huntStoreName(store: string, items: HuntItem[]): string {
   if (!raw || raw !== raw.toLowerCase()) return raw;
   const written = items.map((i) => i.store).find((s) => s && s !== s.toLowerCase() && key(s) === key(raw));
   return written ?? raw.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
+}
+
+const list = (parts: (string | 0 | false)[]) => {
+  const p = parts.filter((x): x is string => !!x);
+  return p.length > 1 ? `${p.slice(0, -1).join(", ")} y ${p.at(-1)}` : (p[0] ?? "");
+};
+
+/** Alguien dijo que le funcionó. */
+export const isConfirmed = (c: HuntCoupon) => c.sources.some((s) => s.works === true);
+
+/** Lo que da el código, si el texto de verdad lo dice (los mensajes dejan restos como ")", "💛" o ", te queda en:"). */
+export function cleanBenefit(text?: string): string | undefined {
+  const t = text?.replace(/^[^\p{L}\d$]+/u, "").trim();
+  if (!t || /queda en/i.test(t) || !/\d\s?%|\$\s?\d|gratis|\d\s?x\s?\d|cuotas|descuento|dcto/i.test(t)) return undefined;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
+/** Los pocos que conviene probar primero (confirmados, repetidos, recientes y que dicen de cuánto son) y el resto. */
+export function splitCoupons(coupons: HuntCoupon[], max = 5): { best: HuntCoupon[]; rest: HuntCoupon[] } {
+  const value = (c: HuntCoupon) => (isConfirmed(c) ? 100 : 0) + c.score + (cleanBenefit(c.benefit) ? 5 : 0);
+  const usable = coupons.filter((c) => c.status === "vigente").sort((a, b) => value(b) - value(a) || (b.lastSeen ?? "").localeCompare(a.lastSeen ?? ""));
+  const doubtful = coupons.filter((c) => c.status === "dudoso");
+  return { best: usable.slice(0, max), rest: [...usable.slice(max), ...doubtful] };
 }
 
 export interface HuntSummary {
@@ -28,22 +51,22 @@ export function huntSummary(items: HuntItem[], store: string, today: string, act
   const coupons = mergeHunt(items, today);
   const promos = mergePromos(items, today);
   const count = <T extends { status: string }>(list: T[], ...st: string[]) => list.filter((x) => st.includes(x.status)).length;
-  const codes = { ok: count(coupons, "vigente"), maybe: count(coupons, "dudoso"), dead: count(coupons, "vencido") };
-  const cards = { ok: count(promos, "vigente", "proxima"), maybe: count(promos, "dudosa"), dead: count(promos, "vencida") };
+  const codes = { sure: coupons.filter((c) => c.status === "vigente" && isConfirmed(c)).length, ok: count(coupons, "vigente"), maybe: count(coupons, "dudoso"), dead: count(coupons, "vencido") };
+  const cards = { sure: 0, ok: count(promos, "vigente", "proxima"), maybe: count(promos, "dudosa"), dead: count(promos, "vencida") };
   const good = codes.ok + cards.ok;
   const maybe = codes.maybe + cards.maybe;
   const where = store ? `para ${store}` : "en las tiendas";
   const line = (c: typeof codes, none: string, dead: [string, string]) => {
-    const live = [c.ok && n(c.ok, "vigente", "vigentes"), c.maybe && `${c.maybe} por confirmar`].filter(Boolean).join(" y ");
+    const live = list([c.sure && n(c.sure, "confirmado", "confirmados"), c.ok - c.sure && n(c.ok - c.sure, "probable", "probables"), c.maybe && n(c.maybe, "dudoso", "dudosos")]);
     const main = live || (active ? "Todavía ninguno" : none);
     return c.dead ? `${main} (${n(c.dead, ...dead)})` : main;
   };
   return {
     tone: good ? "found" : maybe ? "maybe" : active ? "searching" : "none",
     title: good
-      ? `Encontramos ${n(good, "descuento", "descuentos")} ${where}`
+      ? `Encontramos ${n(good, "posible descuento", "posibles descuentos")} ${where}`
       : maybe
-        ? `Hay ${n(maybe, "descuento", "descuentos")} por confirmar ${where}`
+        ? `Encontramos solo ${n(maybe, "descuento dudoso", "descuentos dudosos")} ${where}`
         : active
           ? `Buscando descuentos ${where}…`
           : `No encontramos descuentos vigentes ${where}`,

@@ -1,15 +1,15 @@
-import { chileToday, couponSite, formatCLP, HUNT_KIND_LABEL, huntPlaces, huntStoreName, huntSummary, looseBins, mergeHunt, mergePromos, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSource, type HuntSummary } from "@rastreador/core";
+import { chileToday, cleanBenefit, couponSite, formatCLP, huntPlaces, huntStoreName, huntSummary, isConfirmed, looseBins, mergeHunt, mergePromos, splitCoupons, type HuntCoupon, type HuntItem, type HuntPromo, type HuntSummary } from "@rastreador/core";
 import { getHunt, listHunts, type HuntLogLine, type HuntPart } from "@rastreador/db/coupon-hunt";
-import { CalendarRange, Check, CircleCheck, CircleHelp, CreditCard, ExternalLink, History, Loader2, SearchX, ShieldCheck, ThumbsDown, ThumbsUp, X } from "lucide-react";
+import { Check, CircleCheck, CircleHelp, ExternalLink, History, Loader2, SearchX, X } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyCodeButton } from "@/components/copy-code-button";
 import { Button } from "@/components/ui/button";
 import { BinChecker } from "@/components/bin-checker";
 import { CouponHuntForm, HuntAutoRefresh } from "@/components/coupon-hunt-forms";
+import { HuntList, HuntRows, type HuntRow } from "@/components/hunt-list";
 import { CouponTabs } from "@/components/coupon-tabs";
 import { PageHeader } from "@/components/page-header";
-import { Badge } from "@/components/ui/badge";
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/supabase/server";
 import { timeAgo } from "@/lib/time";
@@ -100,12 +100,15 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
   const tg = hunt.telegramStatus as HuntPart;
   const running = (s: HuntPart) => s === "pending" || s === "running";
   const active = (running(web) || running(tg)) && Date.now() - hunt.createdAt.getTime() < 3 * 3_600_000;
-  const good = coupons.filter((c) => c.status === "vigente");
-  const doubtful = coupons.filter((c) => c.status === "dudoso");
+  const codes = splitCoupons(coupons);
+  const solid = livePromos.filter((p) => p.status !== "dudosa");
   const dead = coupons.filter((c) => c.status === "vencido");
   const store = huntStoreName(hunt.store ?? "", items);
   const site = couponSite(store);
   const summary = huntSummary(items, store, chileToday(), active);
+  // Sin tienda en la búsqueda, cada línea dice de cuál es.
+  const coupon = (c: HuntCoupon) => couponRow(c, !store);
+  const promo = (p: HuntPromo) => promoRow(p, !store);
   const failed = [web === "error" || web === "skipped" ? "internet" : "", tg === "error" || tg === "skipped" ? "Telegram" : ""].filter(Boolean);
 
   return (
@@ -113,43 +116,34 @@ function HuntResults({ hunt }: { hunt: Hunt }) {
       <HuntAutoRefresh active={active} />
       <SummaryCard summary={summary} store={store} extra={hunt.extra ?? ""} when={timeAgo(hunt.createdAt)} active={active} waitingTelegram={running(tg)} failed={active ? [] : failed} />
 
-      {good.length > 0 && <CouponGroup title="Códigos que probablemente funcionan" coupons={good} />}
-      {livePromos.length > 0 && (
-        <div className="flex flex-col gap-3">
-          <div>
-            <h3 className="flex items-center gap-1.5 font-medium">
-              <CreditCard aria-hidden className="size-4" />
-              Descuentos con tarjeta <span className="text-muted-foreground">({livePromos.length})</span>
-            </h3>
-            <p className="text-xs text-muted-foreground">Sin código: el descuento se aplica al pagar con ese banco o tarjeta. Revisa días, tope y condiciones en la fuente.</p>
-          </div>
-          <ul className="grid gap-3 md:grid-cols-2">
-            {livePromos.map((p, i) => (
-              <PromoCard key={i} p={p} />
-            ))}
-          </ul>
-          {livePromos.some((p) => p.bins.length) && (
-            <BinChecker
-              title="Tarjetas que sirven para estos descuentos"
-              items={livePromos.flatMap((p) =>
-                p.bins.map((bin) => ({ bin, bank: p.bank, store: p.store, benefit: p.benefit, seen: p.lastSeen ? fmtDay(p.lastSeen) : undefined, url: p.sources[0]?.url })),
-              )}
-            />
-          )}
-        </div>
+      <HuntList
+        title="Prueba primero estos códigos"
+        hint="Son los más recientes, los más repetidos o los que a alguien le funcionaron."
+        best={codes.best.map(coupon)}
+        rest={codes.rest.map(coupon)}
+        restTitle={codes.best.length ? "Más códigos" : "Códigos dudosos"}
+        placeholder="Ej: moda, 20%, belleza"
+      />
+      <HuntList
+        title="Descuentos con tarjeta"
+        hint="Se aplican solos al pagar con ese banco, sin código. Toca uno para ver condiciones."
+        best={solid.map(promo)}
+        rest={livePromos.filter((p) => p.status === "dudosa").map(promo)}
+        restTitle="Descuentos con tarjeta dudosos"
+        placeholder="Ej: BCI, Mach, 20%"
+      />
+      {livePromos.some((p) => p.bins.length) && (
+        <BinChecker
+          title="Tarjetas que sirven para estos descuentos"
+          items={livePromos.flatMap((p) => p.bins.map((bin) => ({ bin, bank: p.bank, store: p.store, benefit: p.benefit, seen: p.lastSeen ? fmtDay(p.lastSeen) : undefined, url: p.sources[0]?.url })))}
+        />
       )}
-      {doubtful.length > 0 && <CouponGroup title="Códigos por confirmar" hint="Poca evidencia: pruébalos, pero no cuentes con ellos." coupons={doubtful} />}
       {dead.length + deadPromos.length > 0 && (
         <details className="rounded-xl border bg-muted/40 p-3">
           <summary className="cursor-pointer text-sm font-medium">Vencidos o que ya no funcionan ({dead.length + deadPromos.length})</summary>
-          <ul className="mt-3 grid gap-3 md:grid-cols-2">
-            {dead.map((c) => (
-              <HuntCard key={`${c.code}|${c.store ?? ""}`} c={c} />
-            ))}
-            {deadPromos.map((p, i) => (
-              <PromoCard key={`p${i}`} p={p} />
-            ))}
-          </ul>
+          <div className="mt-3">
+            <HuntRows rows={[...dead.map(coupon), ...deadPromos.map(promo)]} />
+          </div>
         </details>
       )}
       {numbers.length > 0 && <LooseBins groups={numbers} store={store} total={summary.numbers} />}
@@ -281,146 +275,54 @@ function LooseBins({ groups, store, total }: { groups: ReturnType<typeof looseBi
   );
 }
 
-function CouponGroup({ title, hint, coupons }: { title: string; hint?: string; coupons: HuntCoupon[] }) {
-  return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <h3 className="font-medium">
-          {title} <span className="text-muted-foreground">({coupons.length})</span>
-        </h3>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
-      </div>
-      <ul className="grid gap-3 md:grid-cols-2">
-        {coupons.map((c) => (
-          <HuntCard key={`${c.code}|${c.store ?? ""}`} c={c} />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
 const fmtDay = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString("es-CL", { day: "numeric", month: "short" });
 
-function HuntCard({ c }: { c: HuntCoupon }) {
-  const dead = c.status === "vencido";
-  const conf = { alta: "deal", media: "caution", baja: "outline" } as const;
-  const quote = c.sources.find((s) => s.quote)?.quote;
-  return (
-    <li className={cn("flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-soft", dead && "opacity-70")}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className={cn("font-mono text-lg font-semibold tracking-wide break-all", dead && "line-through")}>{c.code}</p>
-          <p className="mt-0.5 text-sm">{c.store ? <span className="font-medium">{c.store}</span> : <span className="text-muted-foreground">Tienda no indicada</span>}</p>
-        </div>
-        {!dead && <CopyCodeButton code={c.code} />}
-      </div>
-      {c.benefit && <p className="text-sm">{c.benefit}</p>}
-      {c.conditions && <p className="text-xs text-muted-foreground">{c.conditions}</p>}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {!dead && (
-          <Badge variant={conf[c.confidence]}>
-            <ShieldCheck aria-hidden />
-            Confianza {c.confidence}
-          </Badge>
-        )}
-        {c.validUntil && (
-          <Badge variant={dead ? "danger" : "outline"} className="tabular">
-            {dead ? "Venció" : "Vence"} {fmtDay(c.validUntil)}
-          </Badge>
-        )}
-        {c.minPurchase != null && (
-          <Badge variant="outline" className="tabular">
-            Compra mínima {formatCLP(c.minPurchase)}
-          </Badge>
-        )}
-      </div>
-      {c.reasons.length > 0 && <p className="text-xs text-muted-foreground">{c.reasons.join(" · ")}</p>}
-      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic [overflow-wrap:anywhere]">“{quote}”</blockquote>}
-      <Sources sources={c.sources} />
-    </li>
-  );
+const seenOf = (reasons: string[]) => reasons.find((r) => r.startsWith("visto"))?.replace("visto ", "");
+
+function couponRow(c: HuntCoupon, withStore: boolean): HuntRow {
+  const benefit = cleanBenefit(c.benefit);
+  const min = c.minPurchase != null && !benefit?.includes(formatCLP(c.minPurchase)) ? `mínimo ${formatCLP(c.minPurchase)}` : undefined;
+  return {
+    key: `${c.code}|${c.store ?? ""}`,
+    lead: c.code,
+    code: true,
+    text: [withStore && c.store, benefit ?? "Monto no indicado", min].filter(Boolean).join(" · "),
+    seen: seenOf(c.reasons),
+    badge:
+      c.status === "vencido"
+        ? { text: c.validUntil ? `Venció ${fmtDay(c.validUntil)}` : "No funciona", variant: "danger" }
+        : isConfirmed(c)
+          ? { text: "Confirmado", variant: "deal" }
+          : c.status === "dudoso"
+            ? { text: "Dudoso", variant: "outline" }
+            : undefined,
+    conditions: [c.conditions, c.validUntil && c.status !== "vencido" && `Hasta el ${fmtDay(c.validUntil)}`].filter(Boolean).join(" · ") || undefined,
+    reasons: c.reasons,
+    quote: c.sources.find((s) => s.quote)?.quote,
+    sources: c.sources,
+  };
 }
 
-function Sources({ sources }: { sources: HuntSource[] }) {
-  return (
-    <footer className="mt-auto border-t pt-3">
-      <p className="mb-1.5 text-xs font-medium text-muted-foreground">Fuentes ({sources.length})</p>
-      <ul className="flex flex-col gap-1 text-xs">
-        {sources.map((s, i) => (
-          <li key={i} className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-            {s.works === true ? (
-              <ThumbsUp aria-label="dice que funcionó" className="size-3.5 shrink-0 text-deal" />
-            ) : s.works === false ? (
-              <ThumbsDown aria-label="dice que ya no funciona" className="size-3.5 shrink-0 text-danger" />
-            ) : (
-              <span aria-hidden className="size-3.5 shrink-0" />
-            )}
-            <span className="shrink-0">{HUNT_KIND_LABEL[s.kind]}:</span>
-            {s.url ? (
-              <a href={s.url} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex min-w-0 items-center gap-1 hover:text-foreground">
-                <span className="truncate">{s.title}</span>
-                <ExternalLink aria-hidden className="size-3 shrink-0" />
-              </a>
-            ) : (
-              <span className="truncate">{s.title}</span>
-            )}
-            {s.date && <span className="shrink-0">· {fmtDay(s.date)}</span>}
-          </li>
-        ))}
-      </ul>
-    </footer>
-  );
-}
-
-function PromoCard({ p }: { p: HuntPromo }) {
-  const dead = p.status === "vencida";
-  const conf = { alta: "deal", media: "caution", baja: "outline" } as const;
-  const window =
-    p.validFrom && p.validUntil
-      ? `Del ${fmtDay(p.validFrom)} al ${fmtDay(p.validUntil)}`
-      : p.validUntil
-        ? `${dead ? "Venció" : "Hasta"} el ${fmtDay(p.validUntil)}`
-        : p.validFrom
-          ? `Desde el ${fmtDay(p.validFrom)}`
-          : undefined;
-  const quote = p.sources.find((s) => s.quote)?.quote;
-  return (
-    <li className={cn("flex flex-col gap-3 rounded-xl border bg-card p-4 shadow-soft", dead && "opacity-70")}>
-      <div className="min-w-0">
-        <p className={cn("text-lg font-semibold", dead && "line-through")}>{p.benefit}</p>
-        <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm">
-          <CreditCard aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-          <span className="font-medium">{p.bank}</span>
-          {p.card && <span className="text-muted-foreground">· {p.card}</span>}
-          {p.store && <span className="text-muted-foreground">· en {p.store}</span>}
-        </p>
-      </div>
-      {p.conditions && <p className="text-xs text-muted-foreground">{p.conditions}</p>}
-      {p.bins.length > 0 && (
-        <p className="text-xs">
-          <span className="text-muted-foreground">Tarjetas que empiezan con: </span>
-          <span className="font-mono font-medium tracking-wide">{p.bins.map((b) => `${b.slice(0, 4)} ${b.slice(4)}`).join(" · ")}</span>
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {p.status === "proxima" && <Badge variant="brand">Próximamente</Badge>}
-        {p.status === "dudosa" && <Badge variant="outline">Por confirmar</Badge>}
-        {!dead && p.status !== "proxima" && (
-          <Badge variant={conf[p.confidence]}>
-            <ShieldCheck aria-hidden />
-            Confianza {p.confidence}
-          </Badge>
-        )}
-        {window && (
-          <Badge variant={dead ? "danger" : "outline"} className="tabular">
-            <CalendarRange aria-hidden />
-            {window}
-          </Badge>
-        )}
-      </div>
-      {p.reasons.length > 0 && <p className="text-xs text-muted-foreground">{p.reasons.join(" · ")}</p>}
-      {quote && <blockquote className="border-l-2 pl-3 text-xs text-muted-foreground italic [overflow-wrap:anywhere]">“{quote}”</blockquote>}
-      <Sources sources={p.sources} />
-    </li>
-  );
+function promoRow(p: HuntPromo, withStore: boolean): HuntRow {
+  const dates = [p.validFrom && `Desde el ${fmtDay(p.validFrom)}`, p.validUntil && `hasta el ${fmtDay(p.validUntil)}`].filter(Boolean).join(" ");
+  return {
+    key: [p.bank, p.store, p.benefit].join("|"),
+    lead: p.bank,
+    code: false,
+    text: [withStore && p.store, p.benefit].filter(Boolean).join(" · "),
+    seen: seenOf(p.reasons),
+    badge:
+      p.status === "vencida"
+        ? { text: p.validUntil ? `Venció ${fmtDay(p.validUntil)}` : "Vencido", variant: "danger" }
+        : p.status === "proxima"
+          ? { text: "Próximamente", variant: "brand" }
+          : p.status === "dudosa"
+            ? { text: "Dudoso", variant: "outline" }
+            : undefined,
+    conditions: [p.card, p.conditions, dates && dates.charAt(0).toUpperCase() + dates.slice(1)].filter(Boolean).join(" · ") || undefined,
+    bins: p.bins,
+    reasons: p.reasons,
+    quote: p.sources.find((s) => s.quote)?.quote,
+    sources: p.sources,
+  };
 }
