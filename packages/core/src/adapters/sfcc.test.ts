@@ -71,6 +71,10 @@ describe("parseListingUrl (link pegado por el usuario)", () => {
 });
 
 describe("configuración por tienda", () => {
+  it("si la tienda rechaza la búsqueda, avisa en vez de decir que no hay resultados", async () => {
+    const ctx = { fetch: async () => new Response("Sorry, you have been blocked", { status: 403 }) };
+    await expect(hites.search!("cafetera", ctx)).rejects.toMatchObject({ kind: "blocked", status: 403 });
+  });
   it("Hites busca en servidor; La Polar y Abcdin solo por link (robots.txt)", () => {
     expect(hites.searchMode).toBe("server");
     expect(lapolar.searchMode).toBe("link");

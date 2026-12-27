@@ -1,4 +1,4 @@
-import { AdapterError, type AdapterContext, type StoreAdapter } from "../adapter";
+import { AdapterError, looksBlocked, type AdapterContext, type StoreAdapter } from "../adapter";
 import { toCLP } from "../price";
 import { extractJsonLd, findJsonLdOfType, itemListUrls, parseJsonLdProduct } from "../structured";
 import type { CLP, ProductSnapshot, SearchResult } from "../types";
@@ -104,6 +104,7 @@ export function createCencosudAdapter(cfg: CencosudConfig): StoreAdapter {
     },
     async search(query: string, ctx: AdapterContext) {
       const res = await ctx.fetch(searchUrl(query));
+      if (!res.ok) throw new AdapterError(looksBlocked(res.status) ? "blocked" : "network", `HTTP ${res.status}`, cfg.id, res.status);
       const html = await res.text();
       const results = parseCencosudSearch(html, cfg.id);
       return results.length

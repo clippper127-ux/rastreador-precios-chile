@@ -138,7 +138,7 @@ const cachedPriceCheck = unstable_cache(
 export type RetailAnswer = { results: SearchResult[]; status: "ok" | "sin clave" | "sin saldo" | "límite diario" | "error" };
 
 /** Falabella, Ripley, Paris, Lider, Hites, ABC y Jumbo, sin la extensión. Nunca lanza: si falla, se busca sin ellas. */
-export async function searchRetail(userId: string, q: ParsedQuery): Promise<RetailAnswer> {
+export async function searchRetail(userId: string, q: ParsedQuery, retry = true): Promise<RetailAnswer> {
   try {
     const results = await cachedPriceCheck(userId, queryKey(q), q.raw, new Date().toLocaleDateString("en-CA", { timeZone: "America/Santiago" }));
     return { results, status: "ok" };
@@ -146,6 +146,8 @@ export async function searchRetail(userId: string, q: ParsedQuery): Promise<Reta
     const m = (err as Error).message;
     if (m === "sin clave" || m === "sin saldo" || m === "límite diario") return { results: [], status: m };
     console.warn("Tiendas grandes (Apify):", m.slice(0, 160));
+    // Falló la base de datos, antes de preguntar: se prueba una vez más. Otros errores no se repiten (podrían gastar doble).
+    if (retry && /Failed query|CONNECTION_|base de datos/i.test(m)) return searchRetail(userId, q, false);
     return { results: [], status: "error" };
   }
 }

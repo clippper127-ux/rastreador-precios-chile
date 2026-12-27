@@ -237,9 +237,18 @@ async function Results({
     <section aria-label="Resultados" className="flex flex-col gap-4">
       {waiting && <LoadingLabel>Buscando en más tiendas…</LoadingLabel>}
       {issues.length > 0 && (
-        <p className="rounded-xl bg-caution-soft p-3 text-sm text-caution">
-          {issues.map((s) => `${s.storeName}: ${s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no respondió"}`).join(" · ")}
-        </p>
+        <ul className="flex flex-col gap-1 rounded-xl bg-caution-soft p-3 text-sm text-caution">
+          {issues.map((s) => (
+            <li key={s.storeId}>
+              {s.storeName}: {s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no le respondió a la app"}.{" "}
+              {s.url && (
+                <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
+                  Buscar en {s.storeName}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       {retail && retail.status !== "ok" && (
         <p className="rounded-xl border bg-card p-3 text-sm text-muted-foreground">
@@ -252,7 +261,7 @@ async function Results({
               .
             </>
           ) : (
-            `Faltan Falabella, Ripley, Paris y Lider: ${retail.status === "sin saldo" ? "se acabó el saldo gratis de Apify de este mes" : retail.status === "límite diario" ? "llegaste al máximo de búsquedas nuevas de hoy" : "no respondieron ahora"}.`
+            `Puede faltar algún precio de Falabella, Ripley, Paris o Lider: ${retail.status === "sin saldo" ? "se acabó el saldo gratis de Apify de este mes" : retail.status === "límite diario" ? "llegaste al máximo de búsquedas nuevas de hoy" : "no respondieron ahora"}.`
           )}
         </p>
       )}

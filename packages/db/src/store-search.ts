@@ -65,6 +65,8 @@ export interface StoreSearchOutcome {
   results: SearchResult[];
   /** Por qué falló ("HTTP 403", "timeout"…). */
   detail?: string;
+  /** Si falló: la misma búsqueda en el sitio de la tienda, para abrirla a mano. */
+  url?: string;
 }
 
 export async function searchServerStores(d: Database, q: ParsedQuery): Promise<StoreSearchOutcome[]> {
@@ -102,12 +104,13 @@ export async function searchServerStores(d: Database, q: ParsedQuery): Promise<S
 /** Una consulta a una tienda: caché, turno, robots.txt y errores en un solo lugar. */
 async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: () => Promise<boolean>, get: AdapterContext["fetch"] = storeFetch): Promise<StoreSearchOutcome> {
   const base = { storeId: a.id, storeName: a.name };
+  const open = { url: a.searchUrl(q.raw) };
   const key = `${a.id}|${queryKey(q)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return { ...base, status: "cached", results: hit.results };
-  if (!(await turn())) return { ...base, status: "limited", results: [] };
+  if (!(await turn())) return { ...base, ...open, status: "limited", results: [] };
   const url = new URL(a.searchUrl(q.raw));
-  if (!isAllowed(await robotsFor(url.origin, get),url.pathname + url.search)) return { ...base, status: "blocked", results: [] };
+  if (!isAllowed(await robotsFor(url.origin, get),url.pathname + url.search)) return { ...base, ...open, status: "blocked", results: [] };
   try {
     const ask = async (text: string) => (await a.search(text, { fetch: get })).filter((r) => r.title && !r.international);
     let results = await ask(q.raw);
@@ -118,7 +121,7 @@ async function querySource(d: Database, a: SearchSource, q: ParsedQuery, turn: (
     return { ...base, status: "ok", results };
   } catch (err) {
     console.warn(`Búsqueda en ${a.name} falló:`, (err as Error).message, (err as { cause?: unknown }).cause);
-    return { ...base, status: "error", results: [], detail: (err as Error).message.slice(0, 80) };
+    return { ...base, ...open, status: "error", results: [], detail: (err as Error).message.slice(0, 80) };
   }
 }
 

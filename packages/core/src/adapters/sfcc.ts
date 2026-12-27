@@ -1,4 +1,4 @@
-import { AdapterError, type AdapterContext, type StoreAdapter } from "../adapter";
+import { AdapterError, looksBlocked, type AdapterContext, type StoreAdapter } from "../adapter";
 import { toCLP } from "../price";
 import { extractJsonLd, findJsonLdOfType, itemListUrls, parseJsonLdProduct } from "../structured";
 import type { CLP, ProductSnapshot, SearchResult } from "../types";
@@ -164,6 +164,8 @@ export function createSfccAdapter(cfg: SfccConfig): StoreAdapter {
     ...(cfg.searchUrl && {
       async search(query: string, ctx: AdapterContext): Promise<SearchResult[]> {
         const res = await ctx.fetch(cfg.searchUrl!(query));
+        // Un rechazo no es "sin resultados": se avisa.
+        if (!res.ok) throw new AdapterError(looksBlocked(res.status) ? "blocked" : "network", `HTTP ${res.status}`, cfg.id, res.status);
         const html = await res.text();
         const tiles = parseSfccSearch(html, cfg);
         if (tiles.length) return tiles;

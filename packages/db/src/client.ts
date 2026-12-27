@@ -44,10 +44,17 @@ export function createDb(url = process.env.DATABASE_URL, opts: { max?: number; s
 }
 
 let cached: Database | undefined;
+let usedAt = 0;
+/** Sin uso por este rato, se parte con conexiones nuevas. */
+const STALE_MS = 15_000;
 
 /** Instancia compartida por proceso (evita abrir conexiones nuevas en cada request en dev). */
 export function getDb(): Database {
   // Ninguna consulta de una página tarda tanto. Los procesos largos (createDb) no llevan este corte.
-  cached ??= createDb(undefined, { silenceMs: 20_000 });
+  // Vercel congela el servidor entre visitas: al despertar, las conexiones de antes suelen estar muertas y la primera
+  // consulta se perdía. Las viejas no se cierran aquí (otra tarea puede seguir usándolas): se cortan solas.
+  if (Date.now() - usedAt > STALE_MS) cached = undefined;
+  usedAt = Date.now();
+  cached ??= createDb(undefined, { silenceMs: 10_000 });
   return cached;
 }
