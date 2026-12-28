@@ -13,6 +13,18 @@ export interface UnitPrice {
   qty: number;
 }
 
+/** Cosas donde los litros o kilos son su capacidad, no lo que traen: "Cafetera 1,1 L", "Lavadora 10 kg". */
+const HOLDS =
+  /\b(cafeteras?|hervidor(es)?|teteras?|freidoras?|air ?fryers?|microondas|hornos? electricos?|licuadoras?|batidoras?|(multi)?procesadora?s?|jugueras?|arroceras?|ollas?|sarten(es)?|termos?|jarr[oa]s?|hieleras?|coolers?|basureros?|refrigerador(es)?|frigobar(es)?|freezers?|congelador(es)?|lavadoras?|secadoras?|lavavajillas|aspiradoras?|hidrolavadoras?|deshumidificador(es)?|humidificador(es)?|dispensador(es)?|mochilas?|maletas?|balanzas?)\b/;
+/** Lo que se gasta aunque nombre un aparato: "Detergente lavadora 3 L", "Lavavajillas líquido 750 ml". */
+const CONSUMED = /\b(detergentes?|limpiador(es)?|descalcificador(es)?|desincrustantes?|suavizantes?|abrillantador(es)?|liquid[oa]|gel|crema|espuma|capsulas?|tabletas?|pastillas?|jabon|shampoo|alimento|recargas?|repuestos? de (jabon|alcohol))\b/;
+
+/** ¿La medida del título es la capacidad de un aparato o recipiente? Lo que viene tras "para" no cuenta. */
+function isCapacity(title: string): boolean {
+  const t = title.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  return HOLDS.test(t.split(/\bpara\b/)[0]!) && !CONSUMED.test(t);
+}
+
 export function unitPriceFromTitle(title: string, price: number | null | undefined): UnitPrice | undefined {
   if (!price || price <= 0) return undefined;
   const v = variantOf(title);
@@ -22,6 +34,7 @@ export function unitPriceFromTitle(title: string, price: number | null | undefin
   const un = num(v.find((t) => /^\d+un$/.test(t)));
   // Con un solo tipo de medida es inequívoco; si hay peso y volumen a la vez, mejor no adivinar.
   if (g && ml) return undefined;
+  if ((g || ml) && isCapacity(title)) return undefined;
   const packs = un && un > 1 ? un : 1;
   if (g) {
     const qty = g * packs;

@@ -19,6 +19,14 @@ describe("unitPriceFromTitle", () => {
     expect(unitPriceFromTitle("Consola PS5", 499990)).toBeUndefined();
     expect(unitPriceFromTitle("Celular 5G 128 GB", 199990)).toBeUndefined();
   });
+  it("la capacidad de un aparato no es contenido", () => {
+    for (const t of ["Cafetera Oster 1.1 L BVSTDCS51B", "Lavadora Samsung 10 kg", "Hervidor eléctrico 1,7 L", "Freidora de aire Philips 4.1 L", "Sartén 1 kg", "Termo Stanley 1 L"])
+      expect(unitPriceFromTitle(t, 49990), t).toBeUndefined();
+  });
+  it("lo que se gasta en un aparato sí", () => {
+    for (const t of ["Detergente lavadora 3 L", "Lavavajillas líquido 750 ml", "Descalcificador cafetera 500 ml", "Café molido para cafetera 250 g", "Leche en polvo 1 kg"])
+      expect(unitPriceFromTitle(t, 4990), t).toBeDefined();
+  });
   it("formato", () => {
     expect(formatUnitPrice({ value: 2997, unit: "L", qty: 3000 })).toBe("$2.997/L");
   });
