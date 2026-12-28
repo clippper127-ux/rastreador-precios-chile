@@ -161,6 +161,36 @@ describe("medidas y versiones", () => {
     expect(variantOf("Cerveza pack 6 latas")).toEqual(["6un"]);
     expect(variantOf("Samsung Galaxy A55 5G 8GB 256GB")).toEqual(["8gb", "256gb"]);
   });
+  it("lo que rinde no es el tamaño, y los packs con X", () => {
+    expect(variantOf("Detergente Para Diluir Omo 500ml Rinde 3lts")).toEqual(["500ml"]);
+    expect(variantOf("Detergente Omo Rinde Hasta 3 Litros")).toEqual([]);
+    expect(variantOf("Detergente Omo Líquido Ultra Power 3l Rinde 60 Lavados")).toEqual(["3000ml"]);
+    expect(variantOf("Detergente Omo 500ml Rinde 3lts Pack X4")).toEqual(["500ml", "4un"]);
+    expect(variantOf("Cerveza Pack de 6")).toEqual(["6un"]);
+    expect(variantOf("X2 Detergente Omo Liquido 3l")).toEqual(["2un", "3000ml"]);
+    expect(variantOf("X7 Pro Xiaomi Poco 256 GB")).toEqual(["256gb"]);
+    expect(variantOf("Omo Dt Liq Piel Sensible Bo X3l")).toEqual(["3000ml"]);
+  });
+  it("no junta el envase de 3 L con el que rinde 3 L ni con packs", () => {
+    const g = groupResults(
+      [
+        r("santaisabel", "Detergente Líquido Omo Matic Multiacción 3 L", 8490, { brand: "Omo" }),
+        r("jumbo", "Detergente Líquido Omo Matic Multiacción 3 L", 8790, { brand: "Omo" }),
+        r("falabella", "Detergente Para Diluir Omo Concentrado 500ml Rinde 3lts", 6990, { brand: "Omo" }),
+        r("sodimac", "Detergente Para Diluir Omo Concentrado Rinde 3lts Pack X4", 22990, { brand: "Omo" }),
+        r("mercadolibre", "X2 Detergente Omo Liquido Matic Multiacción 3l", 23980, { brand: "Omo" }),
+      ],
+      parseQuery("detergente omo 3 l"),
+    );
+    expect(g.map((x) => x.items.map((i) => i.storeId).sort())).toEqual([["jumbo", "santaisabel"], ["falabella"], ["sodimac"], ["mercadolibre"]]);
+  });
+  it("sin tamaño y con otro precio va aparte; con precio parecido se compara", () => {
+    const g = (price: number, a = "Bebida Coca-Cola Zero 1.5 L", b = "Bebida Coca-Cola Zero") =>
+      groupResults([r("jumbo", a, 2290, { brand: "Coca-Cola" }), r("google:Unimarc", b, price, { brand: "Coca-Cola" })]).length;
+    expect(g(4390)).toBe(2);
+    expect(g(2090)).toBe(1);
+    expect(g(4390, "Cafetera Oster BVSTDCS51B 1.1 L", "Cafetera Oster BVSTDCS51B")).toBe(1);
+  });
   it("etiquetas legibles", () => {
     expect(["400g", "1000g", "1500ml", "250ml", "1000gb", "825gb", "55pulg", "6un"].map(measureLabel)).toEqual([
       "400 g", "1 kg", "1,5 L", "250 ml", "1 TB", "825 GB", '55"', "6 un.",

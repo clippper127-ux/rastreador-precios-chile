@@ -76,8 +76,11 @@ export async function googleStoresFor(userId: string, rawQuery: string, productU
   return token ? cachedGoogleStores(userId, token) : [];
 }
 
+/** Falló la base de datos, antes de preguntar afuera: se puede repetir sin gastar doble. */
+const DB_FAILED = /Failed query|CONNECTION_|base de datos/i;
+
 /** Google Shopping con la clave de la persona (Ajustes → IA). `undefined`: no la ha puesto. */
-export async function searchGoogle(userId: string, q: ParsedQuery): Promise<StoreSearchOutcome | undefined> {
+export async function searchGoogle(userId: string, q: ParsedQuery, retry = true): Promise<StoreSearchOutcome | undefined> {
   const base = { storeId: "google", storeName: "Google Shopping" };
   try {
     const p = await shoppingProvider(db(), userId);
@@ -87,7 +90,9 @@ export async function searchGoogle(userId: string, q: ParsedQuery): Promise<Stor
     const results = (await cachedGoogle(userId, queryKey(q), q.raw)).filter((r) => !isForeignShop(r.storeId.slice(GOOGLE_PREFIX.length))).map((r) => ({ ...r, googleToken: undefined }));
     return { ...base, status: "ok", results };
   } catch (err) {
-    console.warn("Google Shopping falló:", (err as Error).message);
+    const m = (err as Error).message;
+    console.warn("Google Shopping falló:", m.slice(0, 160));
+    if (retry && DB_FAILED.test(m)) return searchGoogle(userId, q, false);
     return { ...base, status: "error", results: [] };
   }
 }
@@ -152,8 +157,7 @@ export async function searchRetail(userId: string, q: ParsedQuery, retry = true)
     const m = (err as Error).message;
     if (m === "sin clave" || m === "sin saldo" || m === "límite diario") return { results: [], status: m };
     console.warn("Tiendas grandes (Apify):", m.slice(0, 160));
-    // Falló la base de datos, antes de preguntar: se prueba una vez más. Otros errores no se repiten (podrían gastar doble).
-    if (retry && /Failed query|CONNECTION_|base de datos/i.test(m)) return searchRetail(userId, q, false);
+    if (retry && DB_FAILED.test(m)) return searchRetail(userId, q, false);
     return { results: [], status: "error" };
   }
 }

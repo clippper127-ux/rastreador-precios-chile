@@ -1,4 +1,4 @@
-import { variantOf } from "./search";
+import { isCapacity, variantOf } from "./search";
 
 /*
  * Precio por unidad desde el título: "Detergente 3 L" → $/L, "Arroz 1 kg" → $/kg, "Pack 6 x 350 ml" → $/L
@@ -13,20 +13,10 @@ export interface UnitPrice {
   qty: number;
 }
 
-/** Cosas donde los litros o kilos son su capacidad, no lo que traen: "Cafetera 1,1 L", "Lavadora 10 kg". */
-const HOLDS =
-  /\b(cafeteras?|hervidor(es)?|teteras?|freidoras?|air ?fryers?|microondas|hornos? electricos?|licuadoras?|batidoras?|(multi)?procesadora?s?|jugueras?|arroceras?|ollas?|sarten(es)?|termos?|jarr[oa]s?|hieleras?|coolers?|basureros?|refrigerador(es)?|frigobar(es)?|freezers?|congelador(es)?|lavadoras?|secadoras?|lavavajillas|aspiradoras?|hidrolavadoras?|deshumidificador(es)?|humidificador(es)?|dispensador(es)?|mochilas?|maletas?|balanzas?)\b/;
-/** Lo que se gasta aunque nombre un aparato: "Detergente lavadora 3 L", "Lavavajillas líquido 750 ml". */
-const CONSUMED = /\b(detergentes?|limpiador(es)?|descalcificador(es)?|desincrustantes?|suavizantes?|abrillantador(es)?|liquid[oa]|gel|crema|espuma|capsulas?|tabletas?|pastillas?|jabon|shampoo|alimento|recargas?|repuestos? de (jabon|alcohol))\b/;
-
-/** ¿La medida del título es la capacidad de un aparato o recipiente? Lo que viene tras "para" no cuenta. */
-function isCapacity(title: string): boolean {
-  const t = title.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
-  return HOLDS.test(t.split(/\bpara\b/)[0]!) && !CONSUMED.test(t);
-}
-
 export function unitPriceFromTitle(title: string, price: number | null | undefined): UnitPrice | undefined {
   if (!price || price <= 0) return undefined;
+  // "Omo 500 ml + Quix 500 ml": son productos distintos, no hay un precio por litro.
+  if (/\s\+\s/.test(title)) return undefined;
   const v = variantOf(title);
   const num = (t: string | undefined) => (t ? Number(t.replace(/[a-z]+$/, "").replace("_", ".")) : undefined);
   const g = num(v.find((t) => /^\d+(_\d+)?g$/.test(t)));

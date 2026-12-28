@@ -19,6 +19,12 @@ describe("unitPriceFromTitle", () => {
     expect(unitPriceFromTitle("Consola PS5", 499990)).toBeUndefined();
     expect(unitPriceFromTitle("Celular 5G 128 GB", 199990)).toBeUndefined();
   });
+  it("lo que rinde no es lo que trae", () => {
+    expect(unitPriceFromTitle("Detergente Para Diluir Omo Concentrado 500ml Rinde 3lts", 6990)).toMatchObject({ qty: 500, value: 13980 });
+    expect(unitPriceFromTitle("Detergente Liquido Para Diluir Omo 500ml Rinde 3lts Pack X4", 18690)).toMatchObject({ qty: 2000, value: 9345 });
+    expect(unitPriceFromTitle("Detergente Para Diluir Omo Concentrado Rinde 3lts", 6990)).toBeUndefined();
+    expect(unitPriceFromTitle("Omo Diluible 500 ml Rinde 3 L + Quix Ultra 500 ml", 14990)).toBeUndefined();
+  });
   it("la capacidad de un aparato no es contenido", () => {
     for (const t of ["Cafetera Oster 1.1 L BVSTDCS51B", "Lavadora Samsung 10 kg", "Hervidor eléctrico 1,7 L", "Freidora de aire Philips 4.1 L", "Sartén 1 kg", "Termo Stanley 1 L"])
       expect(unitPriceFromTitle(t, 49990), t).toBeUndefined();

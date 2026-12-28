@@ -64,7 +64,10 @@ const MEASURE_RE =
 
 export function normalizeMeasures(folded: string): string {
   return folded
-    .replace(/(?<![a-z])pack\s?(?:de\s)?(\d+)(?![a-z0-9])/g, " $1un ")
+    // "Pack 6", "Pack de 6", "Pack X4".
+    .replace(/(?<![a-z])pack\s?(?:de\s?|x\s?)?(\d+)(?![a-z0-9]|[.,]\d)/g, " $1un ")
+    // "X2 Detergente Omo" (no "X7 Pro").
+    .replace(/^\s*x([2-9])\s+(?=[a-z])(?!(?:pro|plus|ultra|lite|max)\b)/, " $1un ")
     .replace(/(?<![a-z0-9.,])(\d+)\s?pack(?![a-z])/g, " $1un ")
     .replace(MEASURE_RE, (all, num: string, unit: string) => {
       const rule = UNIT.find(([re]) => re.test(unit));
@@ -123,13 +126,30 @@ function tvTitle(title: string): string {
   return title.replace(/(?<![\w.,/-])(24|32|40|42|43|48|50|55|58|60|65|70|75|77|83|85|86|98)(?![\w.,%/-]|\s*(?:w|hz|cm|mm|un|a|-)\b)/i, '$1"');
 }
 
+/** Cosas donde los litros o kilos son su capacidad, no lo que traen: "Cafetera 1,1 L", "Lavadora 10 kg". */
+const HOLDS =
+  /\b(cafeteras?|hervidor(es)?|teteras?|freidoras?|air ?fryers?|microondas|hornos? electricos?|licuadoras?|batidoras?|(multi)?procesadora?s?|jugueras?|arroceras?|ollas?|sarten(es)?|termos?|jarr[oa]s?|hieleras?|coolers?|basureros?|refrigerador(es)?|frigobar(es)?|freezers?|congelador(es)?|lavadoras?|secadoras?|lavavajillas|aspiradoras?|hidrolavadoras?|deshumidificador(es)?|humidificador(es)?|dispensador(es)?|mochilas?|maletas?|balanzas?)\b/;
+/** Lo que se gasta aunque nombre un aparato: "Detergente lavadora 3 L", "Lavavajillas líquido 750 ml". */
+const CONSUMED = /\b(detergentes?|limpiador(es)?|descalcificador(es)?|desincrustantes?|suavizantes?|abrillantador(es)?|liquid[oa]|gel|crema|espuma|capsulas?|tabletas?|pastillas?|jabon|shampoo|alimento|recargas?|repuestos? de (jabon|alcohol))\b/;
+
+/** ¿La medida del título es la capacidad de un aparato o recipiente? Lo que viene tras "para" no cuenta. */
+export function isCapacity(title: string): boolean {
+  const t = title.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  return HOLDS.test(t.split(/\bpara\b/)[0]!) && !CONSUMED.test(t);
+}
+
+/** Lo que rinde no es lo que trae: "500 ml, rinde 3 litros" son 500 ml. */
+const YIELD = /\b(?:rinden?|rendimiento|equivalen?|preparan?|hacen?)\s*:?\s*(?:(?:de|a|hasta|por)\s+)*\d+(?:[.,]\d+)?\s*(?:litros?|lts?|l|ml|cc|kilos?|kgs?|gramos?|grs?|g)(?![a-z0-9])/gi;
+/** Se mezcla con agua antes de usar: no es lo mismo que el envase listo. */
+const TO_DILUTE = /\b(?:diluir|diluibles?)\b/i;
+
 /**
  * La "versión" de un producto según su título: tamaño, peso, capacidad, pulgadas, unidades.
  * Ignora "4G"/"5G" (redes de celulares, no gramos). Devuelve tokens normalizados en orden.
  */
 export function variantOf(title: string): string[] {
   const out: string[] = [];
-  for (const t of tokenize(tvTitle(title))) {
+  for (const t of tokenize(tvTitle(title.replace(YIELD, " ")))) {
     if (!isMeasureToken(t) || /^[345]g$/.test(t) || out.includes(t)) continue;
     if (/(g|ml|gb|pulg|un)$/.test(t)) out.push(t);
   }
@@ -477,6 +497,18 @@ export function collapseSimilar(results: SearchResult[]): SearchResult[] {
   return kept.sort((a, b) => a.at - b.at).map((k) => k.r);
 }
 
+/**
+ * Una tienda no dice el tamaño ("Coca-Cola Zero", $4.390) y otra sí ("Coca-Cola Zero 1,5 L", $2.290): con precios así de
+ * distintos es probable que sea otro envase. Mejor aparte que un "desde" engañoso.
+ */
+function maybeOtherSize(a: SearchResult, b: SearchResult): boolean {
+  if (a.ean && a.ean === b.ean) return false;
+  const sized = (r: SearchResult) => variantOf(r.title).some((t) => /^\d+(?:_\d+)?(g|ml)$/.test(t));
+  if (sized(a) === sized(b) || isCapacity(a.title) || isCapacity(b.title)) return false;
+  const [x, y] = [bestPriceNoCard(a), bestPriceNoCard(b)];
+  return !!x && !!y && Math.max(x, y) > Math.min(x, y) * 1.4;
+}
+
 const BIG_STORES = /^(paris|falabella|ripley|lider|hites|la polar|abc|easy|sodimac|jumbo|tottus|mercado|aliexpress|amazon|temu)/i;
 
 export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: { loose?: boolean } = {}): ResultGroup[] {
@@ -498,7 +530,7 @@ export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: {
         !g.items.some((i) => i.storeId === r.storeId) &&
         g.items.some((i) => sameProduct(i, r)) &&
         // Nunca juntar versiones distintas aunque se encadenen por otra tienda (825 GB ≠ 1 TB).
-        !g.items.some((i) => variantConflict(i.title, r.title)),
+        !g.items.some((i) => variantConflict(i.title, r.title) || maybeOtherSize(i, r)),
     );
     if (g) {
       g.items.push(item);
@@ -587,6 +619,9 @@ export function variantConflict(a: string, b: string): boolean {
     const xb = vb.filter((t) => unit(t) === u);
     if (xb.length && !xa.some((t) => xb.includes(t))) return true;
   }
+  // "Para diluir, rinde 3 L" (sin decir cuánto trae) contra el de 3 L listo: solo son el mismo si comparten el contenido.
+  const content = (v: string[]) => v.filter((t) => /^(g|ml)$/.test(unit(t)));
+  if (TO_DILUTE.test(a) !== TO_DILUTE.test(b) && !content(va).some((t) => vb.includes(t))) return true;
   // "Pack de 2" contra un título sin cantidad (uno solo). Con más de 12 suele ser el contenido, y algunas tiendas lo omiten.
   const pack = (v: string[]) => v.map((t) => Number(t.match(/^(\d+)un$/)?.[1])).find((n) => n >= 2 && n <= 12);
   const units = (v: string[]) => v.some((t) => unit(t) === "un");
