@@ -103,14 +103,15 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
         </p>
       )}
 
-      {user && <RetailSearch key={q.raw} links={links} query={q.raw} />}
-
       {/* Primero lo de las tiendas; cuando llega Google Shopping, se suma. */}
       <Suspense key={`${q.raw}|${loose}`} fallback={<ResultsSkeleton />}>
         <Suspense fallback={user ? <Results {...common} waiting /> : <ResultsSkeleton />}>
           <Results {...common} google={google} web={web} retail={retail} />
         </Suspense>
       </Suspense>
+
+      {/* La extensión es opcional: va después de los precios. */}
+      {user && <RetailSearch key={q.raw} links={links} query={q.raw} />}
 
       <section aria-labelledby="otras" className="rounded-xl border bg-card p-4 shadow-soft sm:p-5">
         <h2 id="otras" className="font-medium">Seguir buscando en la tienda</h2>

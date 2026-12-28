@@ -28,7 +28,7 @@ const NO_REPLY =
   "La extensión no respondió. Recarga esta página (F5) y vuelve a intentar; si sigue igual, recarga la extensión en chrome://extensions y después esta página.";
 
 /**
- * "Buscar en todas las tiendas grandes", arriba de los resultados. Le pide a la extensión
+ * "Buscar en todas las tiendas grandes", debajo de los resultados. Le pide a la extensión
  * (instalada en tu Chrome) que abra la búsqueda de cada tienda en una pestaña de fondo, lea los resultados
  * que la tienda muestra y la cierre; la página se refresca con lo que llega.
  */
