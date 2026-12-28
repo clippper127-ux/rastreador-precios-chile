@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { ResultGroupCard } from "@/components/result-group-card";
 import { Button } from "@/components/ui/button";
+import { ShowMore } from "@/components/show-more";
 import { StoreDays } from "@/components/store-days";
 import { RetailSearch, StoreSearchLinks, type StoreLink } from "@/components/store-search-links";
 import { CardSkeleton, LoadingLabel } from "@/components/page-skeleton";
@@ -212,7 +213,7 @@ async function Results({
     else byName.set(name, { ...s });
   }
   const inStores = [...byName.values()].sort((a, b) => b.count - a.count);
-  const shown = groups.slice(0, 40);
+  const shown = groups.slice(0, 120);
   const [history, coupons, days] = await Promise.all([seenFor(mentions, shown), couponList, dayList]);
   // Un descuento de toda la tienda sirve si esa tienda está en los resultados o en lo que escribiste ("zapatillas nike").
   const titles = shown.map((g) => g.title);
@@ -346,11 +347,11 @@ async function Results({
             </p>
           )}
           {fits.length > 0 && dayPanel}
-          <div className="grid gap-4 lg:grid-cols-2">
+          <ShowMore>
             {shown.map((g) => (
               <ResultGroupCard key={g.key} group={g} storeNames={names} query={q.raw} seen={history[g.key]} coupons={couponsOf(g, names, coupons)} days={daysOf(g, names, days)} />
             ))}
-          </div>
+          </ShowMore>
         </>
       )}
       {more.length > 0 && (

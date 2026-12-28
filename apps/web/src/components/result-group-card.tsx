@@ -328,8 +328,8 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
         </div>
       )}
 
-      <div className="border-t px-4 py-3 sm:px-5">
-        {adding ? (
+      {adding && (
+        <div className="border-t px-4 py-3 sm:px-5">
           <div className="flex flex-col gap-2">
             <div className="flex flex-col gap-2 sm:flex-row">
               <label htmlFor={`link-${group.key}`} className="sr-only">
@@ -370,23 +370,20 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
               </p>
             )}
           </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-brand hover:underline"
-          >
-            <Link2 aria-hidden className="size-4" />
-            Agregar link de otra tienda
-          </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      <div className="mt-auto flex flex-wrap items-center gap-3 border-t p-4 sm:px-5">
+      <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:px-5">
         <Button size="sm" onClick={follow} disabled={pending || selected.size === 0}>
           {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           {selected.size > 1 ? `Seguir en ${selected.size} tiendas` : "Seguir precio"}
         </Button>
+        {!adding && (
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)}>
+            <Link2 aria-hidden />
+            Agregar otra tienda
+          </Button>
+        )}
         {error && (
           <p role="alert" className="text-sm text-danger">
             {error}
