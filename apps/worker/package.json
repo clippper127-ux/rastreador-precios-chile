@@ -21,7 +21,8 @@
     "seen:probe": "tsx --use-system-ca src/seen-probe.ts",
     "sites:probe": "tsx --use-system-ca src/sites-probe.ts",
     "stock:probe": "tsx --use-system-ca src/stock-probe.ts",
-    "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts"
+    "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts",
+    "browser:probe": "tsx src/browser-probe.ts"
   },
   "dependencies": {
     "@rastreador/core": "workspace:*",
