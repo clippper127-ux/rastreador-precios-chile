@@ -1,0 +1,31 @@
+name: Catálogos de tiendas
+
+# Belsport: lee su listado público completo para que el buscador lo consulte (ver apps/worker/src/store-catalog-once.ts).
+on:
+  schedule:
+    - cron: "41 */6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: catalogos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  catalogo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @rastreador/worker stores:catalog belsport
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          WORKER_USER_AGENT: ${{ vars.WORKER_USER_AGENT }}

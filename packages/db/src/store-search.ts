@@ -1,5 +1,7 @@
 import {
   adapters,
+  CATALOG_STORES,
+  type CatalogStore,
   dealCategories,
   falabellaSearch,
   isAllowed,
@@ -23,6 +25,7 @@ import type { Database } from "./client";
 import { takeRateLimit } from "./rate-limit";
 import * as schema from "./schema";
 import { safeFetch } from "./sites";
+import { searchStoreCatalog } from "./store-catalog";
 
 /*
  * Búsqueda en servidor (funciona desde el celular, sin extensión): tiendas con búsqueda permitida por robots.txt
@@ -94,11 +97,25 @@ export async function searchServerStores(d: Database, q: ParsedQuery): Promise<S
 
   const turnOf = (a: SearchSource) => (a.pool || a.id === "vans" ? poolTurn : () => takeRateLimit(d, `search:${a.id}`, 6, 60));
 
+  const catalogs = CATALOG_STORES.filter((c) => all.find((x) => x.id === c.id)?.enabled !== false);
+
   return Promise.all([
+    ...catalogs.map((c) => queryCatalog(d, c, q)),
     ...topical.map((a) => querySource(d, a, q, turnOf(a))),
     // El dominio lo escribió una persona: se visita con el lector que revisa que no apunte a una red interna.
     ...added.map((a) => querySource(d, a, q, turnOf(a), safeFetch)),
   ]);
+}
+
+/** Una tienda que se lee completa cada pocas horas: se busca en lo guardado. */
+async function queryCatalog(d: Database, c: CatalogStore, q: ParsedQuery): Promise<StoreSearchOutcome> {
+  const base = { storeId: c.id, storeName: c.name };
+  try {
+    return { ...base, status: "ok", results: await searchStoreCatalog(d, c.id, q) };
+  } catch (err) {
+    console.warn(`Catálogo de ${c.name} falló:`, (err as Error).message.slice(0, 160));
+    return { ...base, url: c.listing, status: "error", results: [] };
+  }
 }
 
 /** Una consulta a una tienda: caché, turno, robots.txt y errores en un solo lugar. */

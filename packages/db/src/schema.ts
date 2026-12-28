@@ -756,6 +756,25 @@ export const pharmacyItems = pgTable(
   (t) => [index("pharmacy_items_turn_idx").on(t.pharmacy, t.triedAt)],
 );
 
+/** Catálogo de tiendas que no dejan buscar en el momento (Belsport). Se lee completo cada pocas horas. */
+export const storeItems = pgTable(
+  "store_items",
+  {
+    url: text("url").primaryKey(),
+    storeId: text("store_id").notNull(),
+    title: text("title").notNull(),
+    sku: text("sku"),
+    imageUrl: text("image_url"),
+    /** Palabras del título ya normalizadas (ver tokenize), con un espacio a cada lado. */
+    search: text("search").notNull(),
+    priceNormal: integer("price_normal").notNull(),
+    priceOffer: integer("price_offer"),
+    inStock: boolean("in_stock").notNull().default(true),
+    checkedAt: ts("checked_at").notNull().defaultNow(),
+  },
+  (t) => [index("store_items_store_idx").on(t.storeId, t.checkedAt)],
+);
+
 /** Anuncios de la portada de cada farmacia y los descuentos en remedios que nombran. Cada imagen se lee una vez. */
 export const pharmacyBanners = pgTable("pharmacy_banners", {
   url: text("url").primaryKey(),

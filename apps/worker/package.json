@@ -15,14 +15,14 @@
     "search:probe": "tsx --use-system-ca src/search-probe.ts",
     "speed:probe": "tsx --use-system-ca src/speed-probe.ts",
     "pharmacies:once": "tsx --use-system-ca src/pharmacies-once.ts",
+    "stores:catalog": "tsx --use-system-ca src/store-catalog-once.ts",
     "pharmacies:fronts": "tsx --use-system-ca src/pharmacy-fronts-once.ts",
     "pharmacy:probe": "tsx --use-system-ca src/pharmacy-probe.ts",
     "market:probe": "tsx --use-system-ca src/market-probe.ts",
     "seen:probe": "tsx --use-system-ca src/seen-probe.ts",
     "sites:probe": "tsx --use-system-ca src/sites-probe.ts",
     "stock:probe": "tsx --use-system-ca src/stock-probe.ts",
-    "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts",
-    "browser:probe": "tsx src/browser-probe.ts"
+    "coupon:probe": "tsx --use-system-ca src/coupon-probe.ts"
   },
   "dependencies": {
     "@rastreador/core": "workspace:*",

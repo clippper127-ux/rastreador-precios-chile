@@ -27,7 +27,7 @@ export const maxDuration = 60;
  * Tiendas que la extensión busca sola al abrir los resultados: su robots.txt permite el buscador (revisado el 2026-12-26)
  * y al servidor no le responden, o solo a veces (Sodimac). PC Factory lo prohíbe, el de Lider es ambiguo y Paris y Ripley no lo dejan leer: van con el botón.
  */
-const AUTO_STORES = new Set(["belsport", "sodimac", "tottus", "mercadolibre"]);
+const AUTO_STORES = new Set(["sodimac", "tottus", "mercadolibre"]);
 
 /** Una fuente que no responde a tiempo no esconde a las demás: se sigue sin ella (y queda guardada para la próxima). */
 function within<T>(p: Promise<T> | undefined, late: T): Promise<T | undefined> {
