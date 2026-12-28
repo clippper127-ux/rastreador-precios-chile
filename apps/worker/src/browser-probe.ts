@@ -35,8 +35,9 @@ const parse = (s: string): Read => {
   return (typeof once === "string" ? JSON.parse(once) : once) as Read;
 };
 
-async function withObscura(url: string, selector?: string): Promise<Read> {
-  const args = ["fetch", url, "--obey-robots", "--user-agent", UA, "--quiet", "--timeout", "30", ...(selector ? ["--selector", selector] : []), "--eval", EVAL];
+/** Sin `--selector`: junto con `--eval` devuelve el HTML. Espera solo hasta que la página se calma (máx. 5 s). */
+async function withObscura(url: string): Promise<Read> {
+  const args = ["fetch", url, "--obey-robots", "--user-agent", UA, "--quiet", "--timeout", "30", "--eval", EVAL];
   const { stdout } = await run(BIN, args, { timeout: 60_000, maxBuffer: 20_000_000 });
   return parse(stdout.trim().split("\n").at(-1)!);
 }
@@ -97,7 +98,7 @@ async function pharmacies(browser: Browser) {
       for (const url of urls) {
         const c = await timed(() => withChrome(browser, url, ld));
         await wait(GAP_MS);
-        const o = await timed(() => withObscura(url, ld));
+        const o = await timed(() => withObscura(url));
         await wait(GAP_MS);
         const [a, b] = [price(url, c.value), price(url, o.value)];
         if (a) chrome++;
@@ -141,6 +142,11 @@ async function stores(browser: Browser) {
       console.log(`${name} · ${who}: ${r.error ?? `${r.value!.prices} precios, ${r.value!.chars} letras, "${r.value!.title.slice(0, 60)}"`} · ${r.ms} ms`);
       await wait(GAP_MS);
     }
+    const raw = await timed(async () => {
+      const res = await fetch(url, { headers: { "user-agent": UA, "accept-language": "es-CL,es;q=0.9" }, signal: AbortSignal.timeout(20_000) });
+      return `HTTP ${res.status}, ${((await res.text()).match(/\$\s?\d{1,3}(\.\d{3})+/g) ?? []).length} precios`;
+    });
+    console.log(`${name} · sin navegador: ${raw.error ?? raw.value} · ${raw.ms} ms`);
   }
 }
 
