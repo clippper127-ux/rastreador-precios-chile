@@ -116,17 +116,23 @@ export async function searchWebStores(q: ParsedQuery, known: string[]): Promise<
   }
 }
 
+/** Si Apify falla, no se le pregunta por 10 minutos: cada intento espera 20 s y gasta el cupo del día. Vale por servidor. */
+const RETAIL_PAUSE = 10 * 60_000;
+let retailPausedUntil = 0;
+
 /** Tiendas grandes con su historial. Gasta saldo gratis de Apify (hasta US$0,08): se guarda un día. */
 const cachedPriceCheck = unstable_cache(
   async (userId: string, _key: string, raw: string, today: string): Promise<SearchResult[]> => {
     const p = await priceCheckProvider(db(), userId);
     if (!p) throw new Error("sin clave");
+    if (Date.now() < retailPausedUntil) throw new Error("en pausa: falló hace poco");
     if (!(await takeRateLimit(db(), `price-check:${userId}`, 20, 86_400))) throw new Error("límite diario");
     try {
       const items = await priceCheck(p, parseQuery(raw), today);
       await markAiKey(db(), p.keyId, null);
       return items;
     } catch (err) {
+      if ((err as Error).message !== "sin saldo") retailPausedUntil = Date.now() + RETAIL_PAUSE;
       await markAiKey(db(), p.keyId, (err as Error).message === "sin saldo" ? "Se acabó el saldo gratis de este mes." : (err as Error).message);
       throw err;
     }
