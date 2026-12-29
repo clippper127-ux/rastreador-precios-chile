@@ -1,5 +1,6 @@
 import { bestPriceNoCard, bestPriceWithCard } from "./price";
 import type { CLP, SearchResult } from "./types";
+import { isWear, otherColor, sameWear } from "./wear";
 
 /*
  * Búsqueda unificada SIN IA: normalización de texto, relevancia y agrupación entre tiendas.
@@ -434,6 +435,7 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
   const ta = new Set(tokenize(`${a.brand ?? ""} ${tvTitle(a.title)}`));
   const tb = new Set(tokenize(`${b.brand ?? ""} ${tvTitle(b.title)}`));
   if (otherAudience(ta, tb)) return false;
+  if (isWear(a.title) || isWear(b.title)) return sameWear(a, b);
   const ma = modelTokens([...ta]);
   const mb = modelTokens([...tb]);
   // Una tele Mini LED, OLED o QLED no es la LED común, salvo que compartan el código del modelo ("m70h").
@@ -545,7 +547,9 @@ export function groupResults(input: SearchResult[], query?: ParsedQuery, opts: {
         !g.items.some((i) => i.storeId === r.storeId) &&
         g.items.some((i) => sameProduct(i, r)) &&
         // Nunca juntar versiones distintas aunque se encadenen por otra tienda (825 GB ≠ 1 TB).
-        !g.items.some((i) => variantConflict(i.title, r.title) || maybeOtherSize(i, r)),
+        !g.items.some((i) => variantConflict(i.title, r.title) || maybeOtherSize(i, r)) &&
+        // Ni la zapatilla negra con la blanca a través de una tienda que no dice el color.
+        !(isWear(r.title) && g.items.some((i) => !sameProduct(i, r) && otherColor(i.title, r.title))),
     );
     if (g) {
       g.items.push(item);
