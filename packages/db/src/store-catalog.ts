@@ -1,7 +1,8 @@
 import { tokenize, type ParsedQuery, type SearchResult } from "@rastreador/core";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { Database } from "./client";
 import * as schema from "./schema";
+import { recordCapture } from "./track";
 
 const t = schema.storeItems;
 
@@ -29,6 +30,34 @@ export async function saveStoreItems(db: Database, items: SearchResult[]): Promi
         checkedAt: sql`now()`,
       },
     });
+}
+
+/** Código del producto en el link: la misma ficha aparece bajo varias categorías, pero termina igual. */
+const codeOf = (url: string) => new URL(url).pathname.split("/").at(-1)!.toUpperCase();
+
+/**
+ * Pasa a lo seguido el precio del catálogo (guarda el cambio y prepara los avisos). `listingId`: solo esa publicación.
+ * Lo que lleva 2 días sin aparecer en la tienda se marca como que ya no está.
+ */
+export async function refreshFromCatalog(db: Database, storeId: string, listingId?: string): Promise<{ updated: number; changed: number; missing: number }> {
+  const l = schema.listings;
+  const out = { updated: 0, changed: 0, missing: 0 };
+  const followed = await db.select({ id: l.id, url: l.url }).from(l).where(and(eq(l.storeId, storeId), eq(l.status, "active"), listingId ? eq(l.id, listingId) : undefined));
+  if (!followed.length) return out;
+  const rows = await db.select().from(t).where(and(eq(t.storeId, storeId), inArray(sql`upper(${t.sku})`, followed.map((f) => codeOf(f.url)))));
+  const recent = Date.now() - 2 * 86_400_000;
+  for (const f of followed) {
+    const r = rows.filter((x) => x.sku?.toUpperCase() === codeOf(f.url)).sort((a, b) => b.checkedAt.getTime() - a.checkedAt.getTime())[0];
+    if (r && r.checkedAt.getTime() > recent) {
+      const { changed } = await recordCapture(db, f.id, { url: f.url, title: r.title, sku: r.sku ?? undefined, imageUrl: r.imageUrl ?? undefined, priceNormal: r.priceNormal, priceOffer: r.priceOffer ?? undefined, stockStatus: r.inStock ? "in_stock" : "out_of_stock" }, "feed", null);
+      out.updated++;
+      if (changed) out.changed++;
+    } else if (!listingId) {
+      await db.update(l).set({ lastError: "not_found: La tienda ya no muestra este producto" }).where(eq(l.id, f.id));
+      out.missing++;
+    }
+  }
+  return out;
 }
 
 /** Cómo terminó la última lectura (`null`: bien), para mostrarlo en Estado. */

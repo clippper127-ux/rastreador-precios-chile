@@ -1,4 +1,5 @@
 import {
+  CATALOG_STORES,
   duplicatePairs,
   findTwin,
   hasPriceStateChanged,
@@ -10,6 +11,7 @@ import {
 import { queueAlertsForSnapshot } from "./alerts";
 import type { Database } from "./client";
 import * as schema from "./schema";
+import { refreshFromCatalog } from "./store-catalog";
 import { and, eq, sql } from "drizzle-orm";
 
 /*
@@ -48,7 +50,7 @@ export async function ensureTracked(
   /** Para seguir un grupo de búsqueda: agrega esta tienda al producto ya creado. */
   intoProductId?: string,
 ): Promise<{ productId: string; listingId: string }> {
-  return db.transaction(async (tx) => {
+  const ids = await db.transaction(async (tx) => {
     let listing = await tx.query.listings.findFirst({ where: eq(schema.listings.url, ref.url) });
     if (listing && intoProductId && listing.productId !== intoProductId) {
       // El link ya existe en otro producto. Se mueve solo si no le quita nada a nadie:
@@ -117,6 +119,11 @@ export async function ensureTracked(
       });
     return { productId: listing!.productId, listingId: listing!.id };
   });
+  // Si la tienda se lee completa (Belsport), el precio ya está guardado: sale al tiro.
+  if (CATALOG_STORES.some((c) => c.id === ref.storeId)) {
+    await refreshFromCatalog(db, ref.storeId, ids.listingId).catch((err) => console.warn("Precio del catálogo:", (err as Error).message.slice(0, 160)));
+  }
+  return ids;
 }
 
 /**

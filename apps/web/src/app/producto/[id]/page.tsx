@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates } from "@rastreador/core";
+import { CATALOG_STORES, EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { inArray } from "drizzle-orm";
 import { ArrowLeft, Check, Clock, ExternalLink, Loader2, Trash2, TriangleAlert } from "lucide-react";
@@ -268,7 +268,7 @@ function toPrices(l: ListingView) {
 function StoreRow({ listing: l, fake, split }: { listing: ListingView; fake?: string; split?: { productId: string } }) {
   const stock = STOCK[l.stockStatus] ?? STOCK.unknown!;
   const stale = isStale(l.lastCheckedAt);
-  const viaExtension = EXTENSION_STORES.some((s) => s.id === l.storeId);
+  const viaExtension = EXTENSION_STORES.some((s) => s.id === l.storeId) && !CATALOG_STORES.some((s) => s.id === l.storeId);
   return (
     <div className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -279,7 +279,7 @@ function StoreRow({ listing: l, fake, split }: { listing: ListingView; fake?: st
             <span>
               {viaExtension
                 ? "Abre la ficha con la extensión instalada para traer el precio"
-                : "Esperando primer chequeo"}
+                : "Esperando la primera revisión (hasta 6 horas)"}
             </span>
           ) : (
             <>

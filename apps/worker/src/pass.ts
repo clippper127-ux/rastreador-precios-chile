@@ -215,6 +215,7 @@ async function processStore(db: Database, store: Store, listings: Listing[], sum
     },
   };
 
+  let missing = 0;
   for (let i = 0; i < listings.length; i++) {
     const listing = listings[i]!;
     try {
@@ -227,7 +228,9 @@ async function processStore(db: Database, store: Store, listings: Listing[], sum
       const err = e as AdapterError | Error;
       summary.errors++;
       stats.errors++;
-      stats.lastError = err.message;
+      // Un producto que ya no está no es una falla de la tienda: queda anotado solo en el producto.
+      if (err instanceof AdapterError && err.kind === "not_found") missing++;
+      else stats.lastError = err.message;
       if (err instanceof AdapterError && err.kind === "blocked") {
         await markStoreBlocked(db, store, err);
         summary.blockedStores.push(store.id);
@@ -241,18 +244,19 @@ async function processStore(db: Database, store: Store, listings: Listing[], sum
     }
   }
 
-  if (stats.ok > 0) {
+  const failed = stats.errors - missing;
+  if (stats.ok + missing > 0) {
     await db
       .update(schema.stores)
       .set({
-        status: stats.errors > 0 ? "degraded" : "ok",
+        status: failed > 0 ? "degraded" : "ok",
         backoffLevel: 0,
         blockedUntil: null,
         lastSuccessAt: new Date(),
-        ...(stats.errors > 0 && { lastErrorAt: new Date(), lastError: stats.lastError?.slice(0, 500) }),
+        ...(failed > 0 && { lastErrorAt: new Date(), lastError: stats.lastError?.slice(0, 500) }),
       })
       .where(eq(schema.stores.id, store.id));
-  } else if (stats.errors > 0) {
+  } else if (failed > 0) {
     await db
       .update(schema.stores)
       .set({ status: "degraded", lastErrorAt: new Date(), lastError: stats.lastError?.slice(0, 500) })

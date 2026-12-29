@@ -1,5 +1,5 @@
 import "server-only";
-import { adapters, explainError, EXTENSION_STORES, type ErrorHelp } from "@rastreador/core";
+import { adapters, CATALOG_STORES, explainError, EXTENSION_STORES, type ErrorHelp } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { listAiKeys } from "@rastreador/db/ai-keys";
 import { usageReport } from "@rastreador/db/usage";
@@ -86,7 +86,7 @@ export async function getSystemStatus() {
         enabled: s.enabled,
         paused: s.paused,
         status: s.status,
-        mode: (serverIds.has(s.id) ? "servidor" : extIds.has(s.id) ? "extensión" : s.sourceChain.includes("api") ? "API" : "—") as StoreStatusRow["mode"],
+        mode: (serverIds.has(s.id) || CATALOG_STORES.some((c) => c.id === s.id) ? "servidor" : extIds.has(s.id) ? "extensión" : s.sourceChain.includes("api") ? "API" : "—") as StoreStatusRow["mode"],
         blockedUntil: s.blockedUntil,
         backoffLevel: s.backoffLevel,
         lastSuccessAt: s.lastSuccessAt,

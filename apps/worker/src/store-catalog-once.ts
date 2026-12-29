@@ -2,7 +2,8 @@
 /// <reference lib="dom.iterable" />
 import { CATALOG_STORES, isAllowed, parseRobots, readTile, type CatalogTile } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
-import { markCatalog, saveStoreItems } from "@rastreador/db/store-catalog";
+import { deliverPendingAlerts } from "@rastreador/db/alerts";
+import { markCatalog, refreshFromCatalog, saveStoreItems } from "@rastreador/db/store-catalog";
 import { saveTraffic } from "@rastreador/db/usage";
 import { chromium, type Page } from "playwright-core";
 import { env } from "./env";
@@ -78,6 +79,13 @@ async function main() {
     console.log(`${s.name}: ${seen.size} productos guardados, ${unread} sin precio legible`);
     problem = fails >= MAX_FAILS ? last : seen.size ? null : "La página no trae productos";
     if (problem) process.exitCode = 1;
+    // Con una lectura a medias no se puede decir qué falta: solo se actualiza lo seguido si terminó bien.
+    else {
+      const f = await refreshFromCatalog(db, s.id);
+      console.log(`  seguidos: ${f.updated} actualizados, ${f.changed} con cambio, ${f.missing} que ya no están`);
+      // Si algo bajó, el aviso sale ahora y no en la próxima pasada general.
+      if (f.changed) await deliverPendingAlerts(db, { appUrl: env.appUrl, telegramToken: env.telegramToken, resendApiKey: env.resendApiKey, resendFrom: env.resendFrom });
+    }
   } catch (err) {
     problem = (err as Error).message;
     throw err;
