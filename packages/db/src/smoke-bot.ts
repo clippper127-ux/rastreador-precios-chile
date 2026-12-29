@@ -96,6 +96,16 @@ try {
   check("Comodines de búsqueda son literales", (await say("%%")).includes("No tengo nada"));
   check("Un número largo no se repite", !(await say("4567 8912 3456 7890")).includes("4567"));
 
+  // Palabras que no quiere
+  const words = async () => ((await db.execute(sql`select to_json(radar_block_words) as w from profiles where id = ${userId}`)) as unknown as { w: string[] }[])[0]!.w;
+  check("/bloquear sin palabras explica cómo", (await say("/bloquear")).includes("/bloquear peluche"));
+  check("/bloquear agrega varias", (await say("/bloquear Peluches, mouse pad")).includes("no más ofertas con") && (await words()).join() === "peluches,mouse pad", await words());
+  check("No repite en singular", (await say("/bloquear peluche")).includes("Ya la tenías") && (await words()).length === 2, await words());
+  check("En lenguaje normal", (await say("no quiero ver perfumes")).includes("perfumes") && (await words()).length === 3, await words());
+  await press("sipal:mouse pad");
+  check("El botón la quita", (await words()).join() === "peluches,perfumes", await words());
+  check("/desbloquear la quita, no la agrega", (await say("/desbloquear perfume")).includes("Vuelvo a mostrarte") && (await words()).join() === "peluches", await words());
+
   // Radar: repetidas, gustos y votos
   await enableGroupRadar(db, userId, group, "Ofertas de prueba");
   await db.execute(sql`update deal_subscriptions set created_at = now() - interval '1 hour' where user_id = ${userId}`);
@@ -107,6 +117,8 @@ try {
     await notifyDealMatches(db, cfg.appUrl, httpTransport({ appUrl: cfg.appUrl, telegramToken: token }));
     return calls.filter((c) => (c.method === "sendMessage" || c.method === "sendPhoto") && Number(c.body.chat_id) === chat);
   };
+  await post("🚨 ERROR DE PRECIO 🚨 Peluche Stitch gigante 80 cm a $990");
+  check("Una oferta con palabra bloqueada no llega", (await deliver()).length === 0);
   await post("🚨 ERROR DE PRECIO 🚨 Notebook Lenovo Ideapad Slim a $99.990");
   await post("Corran! error de precio, notebook Lenovo Ideapad Slim $99.990 en otra tienda");
   let out = await deliver();

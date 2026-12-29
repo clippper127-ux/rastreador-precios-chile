@@ -102,10 +102,37 @@ export function dealCategories(text: string): DealCategory[] {
   return DEAL_CATEGORY_IDS.filter((c) => DEAL_CATEGORIES[c].words.some((w) => t.includes(norm(w))));
 }
 
-/** ¿El texto contiene alguna de estas palabras (palabra completa, sin tildes)? */
+/** Sin plural: "peluches" = "peluche", "camiones" = "camión". */
+const singular = (s: string) =>
+  ` ${norm(s)
+    .trim()
+    .split(/\s+/)
+    .map((w) => (w.length >= 5 && !/\d/.test(w) ? w.replace(/s$/, "").replace(/e$/, "") : w))
+    .join(" ")} `;
+
+/** ¿El texto contiene alguna de estas palabras (palabra completa, sin tildes, en singular o plural)? */
 export function containsAnyWord(text: string, words: string[]): string | undefined {
-  const t = norm(text);
-  return words.find((w) => norm(w).trim() && t.includes(norm(w)));
+  if (!words.length) return undefined;
+  const t = singular(text);
+  return words.find((w) => singular(w).trim() && t.includes(singular(w)));
+}
+
+/** "peluches, mouse pad y fundas" → ["peluches", "mouse pad", "fundas"]. */
+export function parseBlockWords(text: string): string[] {
+  const out = text
+    .split(/[,;\n]+|\s+(?:y|e|ni|o)\s+/i)
+    .map((w) => w.replace(/["'«»“”¡!¿?.]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase().replace(/^(?:(?:de|las?|los|el|una?s?|unos|con|palabras?|ofertas?|nada|mas|más|ver)\s+)+/, "").slice(0, 30).trim())
+    // Muy corta bloquearía casi todo; un número largo podría ser una tarjeta.
+    .filter((w) => /\p{L}{3}/u.test(w) && !/\d(?:[ -]?\d){5}/.test(w));
+  return [...new Set(out)];
+}
+
+/** "no quiero ver peluches", "ya no me mandes mousepads": palabras a bloquear, o undefined si no es ese pedido. */
+export function parseBlockRequest(text: string): string[] | undefined {
+  const m = text.trim().match(/^(?:ya\s+)?(?:no\s+(?:quiero|me\s+(?:muestres|mandes|env[ií]es|avises|interesan?))|bloquea(?:r|me)?|oculta(?:r|me)?)\s+(?:m[aá]s\s+)?(?:(?:ver|recibir|ofertas?|avisos?|nada)\s+)*(?:(?:de|con|que\s+digan?)\s+)?(.{3,120})$/is);
+  const words = m ? parseBlockWords(m[1]!) : [];
+  // "no quiero más" o una frase larga no nombran un producto.
+  return words.length && words.every((w) => w.split(" ").length <= 4) ? words : undefined;
 }
 
 /**

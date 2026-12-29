@@ -1,5 +1,6 @@
 import "server-only";
 import { postUrl } from "@rastreador/core";
+import { containsAnyWord } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { buyLinks } from "@rastreador/db/radar";
 import { and, eq, sql } from "drizzle-orm";
@@ -71,12 +72,17 @@ const read = unstable_cache(
 
 export async function getStoreDeals(userId: string, store: string, sort: DealSort): Promise<{ stores: { name: string; count: number }[]; deals: StoreDeal[] }> {
   const s = schema.dealSubscriptions;
-  const subs = await db().select({ id: s.channelId }).from(s).where(and(eq(s.userId, userId), eq(s.enabled, true)));
+  const [subs, profile] = await Promise.all([
+    db().select({ id: s.channelId }).from(s).where(and(eq(s.userId, userId), eq(s.enabled, true))),
+    db().query.profiles.findFirst({ where: eq(schema.profiles.id, userId), columns: { radarBlockWords: true } }),
+  ]);
   if (!subs.length) return { stores: [], deals: [] };
+  // Lo guardado 10 min es igual para todos; las palabras que no quieres se quitan aquí.
+  const blocked = profile?.radarBlockWords ?? [];
   const { stores, rows } = await read(subs.map((x) => x.id).sort(), store, sort);
   return {
     stores,
-    deals: rows.map((r) => ({
+    deals: rows.filter((r) => !containsAnyWord(r.title, blocked)).map((r) => ({
       id: Number(r.id),
       title: r.title,
       store: r.store,

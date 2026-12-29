@@ -3,6 +3,7 @@ import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@ra
 import { listAiKeys } from "@rastreador/db/ai-keys";
 import { listRequests, requestText } from "@rastreador/db/requests";
 import { recentSummaries } from "@rastreador/db/summaries";
+import { containsAnyWord } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
 import { db } from "./db";
@@ -102,7 +103,7 @@ export async function getRadar(userId: string, source?: string) {
         .limit(80)
     : [];
 
-  const posts: RadarPost[] = rows.map(({ post, channel, match }) => ({
+  const allPosts: RadarPost[] = rows.map(({ post, channel, match }) => ({
     id: post.id,
     channelTitle: channel.title ?? channel.handle ?? "",
     channelHandle: channel.handle,
@@ -118,6 +119,9 @@ export async function getRadar(userId: string, source?: string) {
   }));
 
   const [profile, aiKeys, summaries, requests, aiState] = await rest;
+  // Palabras que no quiere ver (/bloquear en el bot, o Preferencias).
+  const blocked = profile?.radarBlockWords ?? [];
+  const posts = allPosts.filter((p) => !containsAnyWord(p.text, blocked));
   // IAs pegadas en Ajustes (sin descifrar: solo nombres).
   const savedAi = aiKeys.map((k) => k.name);
   return {

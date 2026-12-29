@@ -1,6 +1,7 @@
 import {
   analyzeDealText,
   blockedByFilters,
+  containsAnyWord,
   buildTaste,
   couponLooksDead,
   detectStore,
@@ -719,6 +720,8 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     if (post.flags.includes(ENDED)) continue;
     // Alertas o radar en pausa: queda marcado como avisado, sin enviar.
     if (profile?.pauseAlerts || profile?.pauseRadar) continue;
+    // Palabras que no quiere ver (/bloquear): valen también para lo ya detectado y para sus pedidos. Lo que sigue llega igual.
+    if (!match.productIds.length && containsAnyWord(`${post.text} ${post.previewTitle ?? ""}`, profile?.radarBlockWords ?? [])) continue;
     // Repetida (otro canal u otro texto), o "error de precio" dudoso o que no le interesa: queda sin enviar.
     const id = idOf(post);
     if (isRepeatDeal(id, c.recent)) continue;

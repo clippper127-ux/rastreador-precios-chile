@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dealCategories as cats } from "./categories";
+import { dealCategories as cats, containsAnyWord, parseBlockRequest, parseBlockWords } from "./categories";
 
 describe("autos y libros (avisos reales 07-08/12)", () => {
   it("repuestos de auto", () => {
@@ -55,4 +55,25 @@ describe("blockedByFilters", () => {
   it("sin filtros no bloquea", () => {
     expect(blockedByFilters("Sostén", none).blocked).toBe(false);
   });
+});
+
+describe("palabras que no quiere", () => {
+  it("singular y plural, con o sin tilde, palabra completa", () => {
+    expect(containsAnyWord("Mousepads Gamer XL", ["mousepad"])).toBe("mousepad");
+    expect(containsAnyWord("Peluche Stitch 30 cm", ["peluches"])).toBe("peluches");
+    expect(containsAnyWord("Camión de juguete", ["camiones"])).toBe("camiones");
+    expect(containsAnyWord("Fundas para iPhone 15", ["funda para iphone"])).toBe("funda para iphone");
+    expect(containsAnyWord("Taza de café", ["taz", "cama"])).toBeUndefined();
+  });
+  it("lista escrita a mano", () => {
+    expect(parseBlockWords("Peluches, mouse pad y las fundas")).toEqual(["peluches", "mouse pad", "fundas"]);
+    expect(parseBlockWords("a, de, 4567 8912 3456 7890")).toEqual([]);
+  });
+  it.each([
+    ["no quiero ver peluches", ["peluches"]],
+    ["ya no me mandes más ofertas de mousepads y fundas", ["mousepads", "fundas"]],
+    ["no me interesan perfumes", ["perfumes"]],
+    ["bloquea genérico", ["genérico"]],
+  ])("«%s»", (t, want) => expect(parseBlockRequest(t)).toEqual(want));
+  it.each(["paris", "no", "quiero una freidora", "no quiero que me sigas mandando tantas cosas todos los días por favor"])("no es un bloqueo: «%s»", (t) => expect(parseBlockRequest(t)).toBeUndefined());
 });

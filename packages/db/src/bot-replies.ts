@@ -1,5 +1,6 @@
 import {
   blockedByFilters,
+  containsAnyWord,
   chileToday,
   dealCard,
   dealCategories,
@@ -99,6 +100,7 @@ export const BOT_COMMANDS = [
   { command: "conviene", description: "¿Es buen precio? (ej: /conviene freidora oster 5 l a 34.990)" },
   { command: "compras", description: "Lista de compras y dónde conviene (ej: /compras 2 leche 1 litro, arroz)" },
   { command: "avisos", description: "Lo que me pediste vigilar (ej: avísame si sale una freidora bajo 40.000)" },
+  { command: "bloquear", description: "Palabras que no quieres ver en las ofertas (ej: /bloquear peluche, mousepad)" },
   { command: "gustos", description: "Elegir qué ofertas te interesan" },
   { command: "cupones", description: "Cupones recientes (ej: /cupones paris)" },
   { command: "buscar", description: "Buscar cupones en internet (ej: /buscar paris)" },
@@ -118,6 +120,7 @@ export function helpReply(appUrl: string): BotReply {
       "🔗 Pégame el link de un producto (o reenvíame una oferta) y lo sigo.",
       "🤔 Reenvíame una oferta o pregúntame <i>¿conviene la freidora Oster 5 L a 34.990?</i>",
       "🔔 Pídeme algo: <i>avísame si sale una freidora bajo 40.000</i>, y vigilo todos tus grupos.",
+      "🚫 Dime lo que no quieres: <i>no quiero ver peluches</i>, y dejo de mandarlo.",
       "🏬 Escríbeme una tienda o producto, por ejemplo <i>paris</i>, y te muestro lo que tengo.",
       "",
       ...BOT_COMMANDS.filter((c) => c.command !== "ayuda").map((c) => `/${c.command} · ${escHtml(c.description)}`),
@@ -567,6 +570,59 @@ export async function voteReply(db: Database, userId: string, postId: string, vo
   };
 }
 
+const BLOCK_MAX = 40;
+
+const blockButtons = (words: string[]): BotButton[][] =>
+  words
+    .map((w) => ({ text: `❌ ${w}`, data: `sipal:${w}` }))
+    .filter((b) => Buffer.byteLength(b.data) <= 64)
+    .reduce<BotButton[][]>((rows, b, i) => (i % 2 ? [...rows.slice(0, -1), [...rows.at(-1)!, b]] : [...rows, [b]]), []);
+
+async function blockedWords(db: Database, userId: string): Promise<string[]> {
+  const p = await db.query.profiles.findFirst({ where: eq(schema.profiles.id, userId), columns: { radarBlockWords: true } });
+  return p?.radarBlockWords ?? [];
+}
+
+/** /bloquear sin palabras: muestra la lista, con un botón para volver a permitir cada una. */
+async function blockListReply(db: Database, userId: string, intro = ""): Promise<BotReply> {
+  const words = await blockedWords(db, userId);
+  if (!words.length) return { html: `${intro}🚫 No tienes palabras bloqueadas. Escríbeme, por ejemplo:\n<code>/bloquear peluche, mousepad</code>` };
+  return {
+    html: `${intro}🚫 <b>No te muestro ofertas que digan:</b>\n${words.map(escHtml).join(", ")}\n\nToca una para volver a verla. Los productos que sigues llegan igual.`,
+    buttons: blockButtons(words),
+  };
+}
+
+/** Agrega palabras a la lista. Sin palabras, solo la muestra. */
+export async function blockReply(db: Database, userId: string, asked: string[]): Promise<BotReply> {
+  const words = asked.filter((w) => w.length >= 2);
+  if (!words.length) return blockListReply(db, userId);
+  const have = await blockedWords(db, userId);
+  // "mousepads" no se agrega si ya está "mousepad".
+  const fresh = words.filter((w) => !containsAnyWord(w, have));
+  const room = Math.max(0, BLOCK_MAX - have.length);
+  const add = fresh.slice(0, room);
+  const p = schema.profiles;
+  // De a una y dentro de la base: dos mensajes seguidos no se pisan.
+  for (const w of add) await db.update(p).set({ radarBlockWords: sql`array_append(array_remove(${p.radarBlockWords}, ${w}), ${w})` }).where(eq(p.id, userId));
+  const say = [
+    add.length ? `✅ Listo: no más ofertas con ${add.map((w) => `<b>${escHtml(w)}</b>`).join(", ")}.` : "",
+    fresh.length < words.length ? "Las otras ya estaban bloqueadas." : "",
+    add.length < fresh.length ? `Llegaste al máximo de ${BLOCK_MAX} palabras. Quita alguna para agregar más.` : "",
+  ].filter(Boolean);
+  if (!fresh.length) say.splice(0, say.length, "Ya la tenías bloqueada.");
+  return blockListReply(db, userId, `${say.join(" ")}\n\n`);
+}
+
+/** Vuelve a permitir palabras. Vale en singular o plural ("peluche" quita "peluches"). */
+export async function unblockReply(db: Database, userId: string, words: string[]): Promise<BotReply> {
+  const p = schema.profiles;
+  const gone = (await blockedWords(db, userId)).filter((have) => words.some((w) => w === have || (containsAnyWord(w, [have]) && containsAnyWord(have, [w]))));
+  for (const w of gone) await db.update(p).set({ radarBlockWords: sql`array_remove(${p.radarBlockWords}, ${w})` }).where(eq(p.id, userId));
+  const intro = gone.length ? `👍 Vuelvo a mostrarte ofertas con ${gone.map((w) => `<b>${escHtml(w)}</b>`).join(", ")}.` : "Esa palabra no estaba bloqueada.";
+  return blockListReply(db, userId, `${intro}\n\n`);
+}
+
 export async function muteReply(db: Database, userId: string, what: string, arg: string): Promise<BotReply | null> {
   const p = schema.profiles;
   if (what === "nocat" && isCategory(arg)) {
@@ -576,16 +632,8 @@ export async function muteReply(db: Database, userId: string, what: string, arg:
       .where(eq(p.id, userId));
     return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
   }
-  if (what === "nopal") {
-    const w = cleanTerm(arg, 30).toLowerCase();
-    if (w.length < 2) return null;
-    const done = await db
-      .update(p)
-      .set({ radarBlockWords: sql`array_append(array_remove(${p.radarBlockWords}, ${w}), ${w})` })
-      .where(and(eq(p.id, userId), sql`coalesce(array_length(${p.radarBlockWords}, 1), 0) < 40`))
-      .returning({ id: p.id });
-    return { html: done.length ? `🚫 Listo: nada que diga "${escHtml(w)}". Se cambia en la página Radar.` : "Ya tienes 40 palabras bloqueadas. Borra alguna en la página Radar." };
-  }
+  if (what === "nopal") return blockReply(db, userId, [cleanTerm(arg, 30).toLowerCase()]);
+  if (what === "sipal") return unblockReply(db, userId, [arg]);
   if (what === "nocanal" && /^\d{1,15}$/.test(arg)) {
     const post = await db.query.dealPosts.findFirst({ where: eq(schema.dealPosts.id, Number(arg)), columns: { channelId: true } });
     if (!post) return null;

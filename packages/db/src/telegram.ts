@@ -1,4 +1,4 @@
-import { EXTENSION_STORES, adapters, parseJudge, parseListingUrl, parseRequest } from "@rastreador/core";
+import { EXTENSION_STORES, adapters, parseBlockRequest, parseBlockWords, parseJudge, parseListingUrl, parseRequest } from "@rastreador/core";
 import { and, eq, gt, ne, sql } from "drizzle-orm";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { lookup } from "node:dns/promises";
@@ -7,6 +7,7 @@ import {
   answerPending,
   askTarget,
   binsReply,
+  blockReply,
   BOT_COMMANDS,
   cleanTerm,
   couponsReply,
@@ -28,6 +29,7 @@ import {
   targetInText,
   tasteReply,
   toggleTaste,
+  unblockReply,
   voteReply,
   type BotButton,
   type BotReply,
@@ -275,6 +277,7 @@ export function parseCommand(text: string): { name: string; arg: string } | unde
   const alias: Record<string, string> = {
     help: "ayuda", menu: "ayuda", contraseña: "clave", contrasena: "clave", password: "clave", cupon: "cupones", cupón: "cupones",
     oferta: "ofertas", tarjeta: "tarjetas", bin: "tarjetas", bins: "tarjetas", bancos: "tarjetas", pausar: "pausa", productos: "lista", aviso: "avisos", lista_compras: "compras", compra: "compras", super: "compras", pedidos: "avisos", alertas: "avisos",
+    bloqueo: "bloquear", bloqueadas: "bloquear", bloquea: "bloquear", noquiero: "bloquear", palabras: "bloquear", ocultar: "bloquear", permitir: "desbloquear",
   };
   return { name: alias[raw] ?? raw, arg: (m[2] ?? "").trim() };
 }
@@ -302,6 +305,15 @@ async function runCommand(db: Database, cfg: BotConfig, chatId: number, userId: 
       return send(await shoppingReply(db, userId, cfg.appUrl, arg, () => sendTelegram(cfg.token, chatId, "🛒 Comparando precios. Tarda menos de un minuto.")));
     case "avisos":
       return send(await requestsReply(db, userId));
+    case "desbloquear": {
+      const words = parseBlockWords(arg);
+      return send(await (words.length ? unblockReply(db, userId, words) : blockReply(db, userId, [])));
+    }
+    case "bloquear": {
+      const words = parseBlockWords(arg);
+      if (arg && !words.length) return sendTelegram(cfg.token, chatId, "Escríbeme palabras de 3 letras o más, por ejemplo: /bloquear peluche, mousepad");
+      return send(await blockReply(db, userId, words));
+    }
     case "gustos":
       return send(await tasteReply(db, userId));
     case "diario":
@@ -325,7 +337,7 @@ const ownerOf = (db: Database, chatId: number) =>
   db.query.profiles.findFirst({ where: eq(schema.profiles.telegramChatId, chatId), columns: { id: true, botPending: true } });
 
 /** Botones que ejecutan un comando. /clave no está: cambiar la contraseña siempre se escribe. */
-const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar", "gustos", "avisos"]);
+const BUTTON_COMMANDS = new Set(["lista", "ofertas", "cupones", "tarjetas", "buscar", "reanudar", "gustos", "avisos", "bloquear"]);
 
 /** Botones que cambian algo o preguntan: 👍 / 👎, silenciar, precio objetivo y categorías. */
 async function runButton(db: Database, cfg: BotConfig, chatId: number, messageId: number, userId: string, name: string, arg: string): Promise<void> {
@@ -399,6 +411,12 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
   const ask = parseJudge(text);
   if ((ask && ask.title.length >= 4) || (msg.forward_origin && text.length >= 15)) {
     await sendReply(cfg, chatId, await judgeReply(db, owner.id, cfg.appUrl, { text, urls: [], ...ask }));
+    return {};
+  }
+  // "no quiero ver peluches".
+  const unwanted = parseBlockRequest(text);
+  if (unwanted) {
+    await sendReply(cfg, chatId, await blockReply(db, owner.id, unwanted));
     return {};
   }
   // "avísame si sale una freidora bajo 40.000".
