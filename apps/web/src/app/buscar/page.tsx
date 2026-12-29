@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, explainError, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
+import { CATALOG_STORES, dropKnownFromGoogle, EXTENSION_STORES, explainError, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, ExternalLink, SearchX } from "lucide-react";
@@ -71,7 +71,8 @@ export default async function BuscarPage({ searchParams }: { searchParams: Promi
   const days = storeDaysFor(user?.id);
   const captured = user ? await capturedResults(user.id, q) : [];
   const capturedIds = new Set(captured.map((c) => c.storeId));
-  const extIds = new Set(EXTENSION_STORES.map((s) => s.id));
+  // Las de catálogo guardado ya se buscan enteras sin la extensión.
+  const extIds = new Set(EXTENSION_STORES.map((s) => s.id).filter((id) => !CATALOG_STORES.some((c) => c.id === id)));
 
   const links: StoreLink[] = stores
     .filter((s) => s.enabled && s.searchMode === "link" && s.searchUrlTemplate)
