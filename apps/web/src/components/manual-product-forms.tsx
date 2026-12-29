@@ -68,7 +68,7 @@ export function AddLinkForm({ productId }: { productId: string }) {
         <Label htmlFor="add-link" className="sr-only">
           Link de otra tienda
         </Label>
-        <Input id="add-link" name="links" type="url" placeholder="https://… (ficha del producto en otra tienda)" required className="flex-1" />
+        <Input id="add-link" name="links" type="url" placeholder="https://… (ficha del producto en otra tienda)" required className="sm:flex-1" />
         <Button type="submit" disabled={pending}>
           {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
           Agregar tienda
@@ -97,7 +97,7 @@ export function RenameProductForm({ productId, name }: { productId: string; name
         <Label htmlFor="rename" className="sr-only">
           Nombre
         </Label>
-        <Input id="rename" name="name" defaultValue={name} maxLength={120} required className="flex-1" />
+        <Input id="rename" name="name" defaultValue={name} maxLength={120} required className="sm:flex-1" />
         <Button type="submit" size="sm" disabled={pending}>
           Guardar
         </Button>

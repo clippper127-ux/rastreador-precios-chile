@@ -6,18 +6,22 @@ import { isStale, timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { WatchCard as WatchCardData } from "@/lib/watches";
 import { Sparkline } from "./sparkline";
+import { UnwatchButton } from "./unwatch-button";
 import { VerdictBadge } from "./verdict";
 
-export function WatchCard({ card }: { card: WatchCardData }) {
+const BOX = "rounded-xl border bg-card shadow-soft transition-[box-shadow,transform] hover:-translate-y-0.5 hover:shadow-lift";
+
+/** `canUnwatch`: con "Dejar de seguir" al pie (en las listas no: ahí la X solo la saca de la lista). */
+export function WatchCard({ card, canUnwatch = false }: { card: WatchCardData; canUnwatch?: boolean }) {
   const trend = card.changePct == null ? "flat" : card.changePct < 0 ? "down" : "up";
   const best = card.best;
   const allOut = !card.pending && card.listings.every((l) => l.bestNoCard == null);
   const showCard = card.bestWithCard != null && card.bestNoCard != null && card.bestWithCard < card.bestNoCard;
 
-  return (
+  const link = (
     <Link
       href={`/producto/${card.productId}`}
-      className="group flex flex-col rounded-xl border bg-card p-4 shadow-soft transition-[box-shadow,transform] hover:-translate-y-0.5 hover:shadow-lift sm:p-5"
+      className={cn("group flex flex-1 flex-col p-4 sm:p-5", canUnwatch ? "rounded-t-xl" : BOX)}
     >
       <div className="flex gap-4">
         <div className="relative size-16 shrink-0 overflow-hidden rounded-lg bg-muted">
@@ -93,5 +97,14 @@ export function WatchCard({ card }: { card: WatchCardData }) {
         )}
       </div>
     </Link>
+  );
+  if (!canUnwatch) return link;
+  return (
+    <div className={cn("flex flex-col", BOX)}>
+      {link}
+      <div className="border-t px-4 py-1 sm:px-5">
+        <UnwatchButton productId={card.productId} name={card.name} />
+      </div>
+    </div>
   );
 }

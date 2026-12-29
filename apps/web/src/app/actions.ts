@@ -72,6 +72,12 @@ export async function addSite(rawUrl: string): Promise<TrackResult> {
 
 /** Dejar de seguir. Archiva el listing si ya nadie lo sigue (el worker deja de revisarlo). */
 export async function unwatch(productId: string): Promise<void> {
+  await unwatchHere(productId);
+  redirect("/seguimientos");
+}
+
+/** Lo mismo, sin salir de la página (el botón de cada tarjeta). */
+export async function unwatchHere(productId: string): Promise<void> {
   const user = await getUser();
   if (!user) redirect("/login");
   const d = db();
@@ -91,7 +97,6 @@ export async function unwatch(productId: string): Promise<void> {
     `);
   });
   revalidatePath("/seguimientos");
-  redirect("/seguimientos");
 }
 
 function clpFromForm(v: FormDataEntryValue | null): number | undefined {

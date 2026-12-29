@@ -43,7 +43,7 @@ export function TrackUrlForm({ id = "track-url" }: { id?: string }) {
           placeholder="https://www.falabella.com/falabella-cl/product/…"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? `${id}-error` : undefined}
-          className="flex-1"
+          className="sm:flex-1"
         />
         <Button type="submit" disabled={pending || !url.trim()}>
           {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Link2 aria-hidden />}

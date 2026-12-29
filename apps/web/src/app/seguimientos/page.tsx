@@ -76,7 +76,7 @@ export default async function SeguimientosPage() {
       </section>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {cards.map((card) => (
-          <WatchCard key={card.watchId} card={card} />
+          <WatchCard key={card.watchId} card={card} canUnwatch />
         ))}
       </div>
     </>
