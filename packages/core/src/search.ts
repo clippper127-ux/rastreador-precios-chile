@@ -194,18 +194,32 @@ const SYNONYMS: Record<string, string> = {
   infantil: "nino",
   junior: "nino",
   kid: "nino",
+  juvenil: "joven",
 };
 
 /** Para quién es: si lo buscas para hombre, no se muestra lo de mujer o niño (sí lo unisex o de adulto). */
 const GENDERS = new Set(["hombre", "mujer", "nino"]);
 const FOR_ADULTS = new Set(["unisex", "adulto"]);
+/** Edades: no van en GENDERS porque al buscarlas sí se exigen en el título ("shampoo bebé" no es cualquier shampoo). */
+const AGES = new Set(["joven", "bebe"]);
+const isAudience = (w: string) => GENDERS.has(w) || AGES.has(w);
 
-function genderOk(want: string | undefined, words: string[]): boolean {
+function genderOk({ gender: want, tokens }: ParsedQuery, words: string[]): boolean {
   if (!want) return true;
-  const g = words.filter((w) => GENDERS.has(w) || FOR_ADULTS.has(w));
-  // Si el título no dice para quién es, no se descarta.
-  if (!g.length || g.includes(want)) return true;
-  return want !== "nino" && g.some((w) => FOR_ADULTS.has(w));
+  const g = words.filter((w) => isAudience(w) || FOR_ADULTS.has(w));
+  // Si el título no dice para quién es, no se descarta. Si también buscaste la edad ("bebé niña"), vale con ella.
+  if (!g.length || g.includes(want) || g.some((w) => AGES.has(w) && tokens.includes(w))) return true;
+  // Lo de joven son tallas de niño grande; lo de bebé es otra cosa.
+  if (want === "nino") return g.includes("joven");
+  return g.some((w) => FOR_ADULTS.has(w)) && !g.some((w) => AGES.has(w) || w === "nino");
+}
+
+/** ¿Los dos títulos dicen para quién son y no coinciden? "Mujer" y "Joven" no son la misma zapatilla. */
+function otherAudience(a: Set<string>, b: Set<string>): boolean {
+  if ([a, b].some((t) => t.has("unisex"))) return false;
+  const of = (t: Set<string>) => [...t].filter(isAudience).map((w) => (w === "joven" ? "nino" : w));
+  const [x, y] = [of(a), of(b)];
+  return x.length > 0 && y.length > 0 && !x.some((w) => y.includes(w));
 }
 
 /** Tokens con dígitos: modelos, capacidades y tallas (lo que distingue productos parecidos). */
@@ -239,7 +253,7 @@ export function parseQuery(q: string): ParsedQuery {
 export function relevance(query: ParsedQuery, title: string): number {
   if (!query.tokens.length) return 0;
   const words = tokenize(title);
-  if (!genderOk(query.gender, words)) return 0;
+  if (!genderOk(query, words)) return 0;
   const t = new Set(words);
   const joined = [...t].join(" ");
   if (query.models.some((m) => !t.has(m) && (isMeasureToken(m) || !joined.includes(m)))) return 0;
@@ -341,7 +355,7 @@ export function matchesQuery(query: ParsedQuery, title: string, brand?: string, 
   if (!query.tokens.length) return false;
   // La marca va al final: así "Funda Sony…" sigue teniendo el accesorio antes de lo buscado.
   const words = [...tokenize(`${title} ${brand ?? ""}`), ...tvSeries(title)];
-  if (!genderOk(query.gender, [...words, ...tokenize(keywords.join(" "))])) return false;
+  if (!genderOk(query, [...words, ...tokenize(keywords.join(" "))])) return false;
   const positions = query.tokens.map((q) => hasWord(query, q, words));
   const missing = query.tokens.filter((q, i) => positions[i]! < 0 && !OPTIONAL.has(q));
   const kindOmitted = missing.length === 1 && KINDS.has(missing[0]!) && query.tokens.length >= 3 && !words.some((w) => KINDS.has(w));
@@ -419,6 +433,7 @@ export function sameProduct(a: SearchResult, b: SearchResult): boolean {
 
   const ta = new Set(tokenize(`${a.brand ?? ""} ${tvTitle(a.title)}`));
   const tb = new Set(tokenize(`${b.brand ?? ""} ${tvTitle(b.title)}`));
+  if (otherAudience(ta, tb)) return false;
   const ma = modelTokens([...ta]);
   const mb = modelTokens([...tb]);
   // Una tele Mini LED, OLED o QLED no es la LED común, salvo que compartan el código del modelo ("m70h").
@@ -470,7 +485,7 @@ export function collapseSimilar(results: SearchResult[]): SearchResult[] {
   const price = (r: SearchResult) => bestPriceNoCard(r) ?? bestPriceWithCard(r) ?? Infinity;
   // Solo marketplaces (o vendedores terceros): en tiendas con catálogo propio cada ficha es una variante real.
   const repeats = (r: SearchResult) => MARKETPLACES.has(r.storeId) || r.sellerType === "third_party";
-  const genderOf = (t: Set<string>) => [...t].filter((w) => GENDERS.has(w)).sort().join(",");
+  const genderOf = (t: Set<string>) => [...t].filter(isAudience).sort().join(",");
   const kept: { r: SearchResult; tokens: Set<string>; codes: string[]; at: number }[] = [];
   const indexed = results.map((r, at) => ({ r, at })).sort((a, b) => price(a.r) - price(b.r));
   for (const { r, at } of indexed) {

@@ -49,11 +49,14 @@ export async function searchStoreCatalog(db: Database, storeId: string, q: Parse
   const words = [...new Set(q.tokens)].slice(0, 12);
   if (!words.length) return [];
   const hits = sql<number>`(${sql.join(words.map((w) => sql`(${t.search} like ${`% ${w}%`})::int`), sql` + `)})`;
+  // Primero lo que dice ser para quien se busca: si no, los 60 cupos se llenan con lo de otros.
+  const audience = q.gender === "nino" ? ["nino", "joven"] : q.gender ? [q.gender, "unisex"] : [];
+  const fits = audience.length ? [desc(sql`(${sql.join(audience.map((w) => sql`${t.search} like ${`% ${w} %`}`), sql` or `)})`)] : [];
   const rows = await db
     .select({ url: t.url, title: t.title, sku: t.sku, imageUrl: t.imageUrl, priceNormal: t.priceNormal, priceOffer: t.priceOffer, inStock: t.inStock, checkedAt: t.checkedAt })
     .from(t)
     .where(and(eq(t.storeId, storeId), gte(t.checkedAt, sql`now() - interval '2 days'`), sql`${hits} >= ${Math.ceil(words.length * 0.6)}`))
-    .orderBy(desc(hits), t.url)
+    .orderBy(desc(hits), ...fits, t.url)
     .limit(60);
   return rows.map((r) => ({
     storeId,
