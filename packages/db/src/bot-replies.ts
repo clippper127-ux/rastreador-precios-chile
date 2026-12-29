@@ -3,7 +3,6 @@ import {
   containsAnyWord,
   chileToday,
   dealCard,
-  dealCategories,
   dealId,
   DEAL_CATEGORIES,
   DEAL_CATEGORY_IDS,
@@ -22,7 +21,7 @@ import {
   splitServices,
   mergeHunt,
   mergePromos,
-  muteWords,
+  muteOptions,
   type DealCategory,
   type DealId,
   type HuntItem,
@@ -556,14 +555,12 @@ export async function voteReply(db: Database, userId: string, postId: string, vo
   const post = await db.query.dealPosts.findFirst({ where: eq(schema.dealPosts.id, id) });
   const card = post ? dealCard({ text: post.text, previewTitle: post.previewTitle, links: post.links }) : undefined;
   const ch = post ? await db.query.dealChannels.findFirst({ where: eq(schema.dealChannels.id, post.channelId) }) : undefined;
-  const cats = post ? dealCategories(post.text).slice(0, 2) : [];
-  const words = card ? muteWords(card.title || post!.text) : [];
+  const options = post ? muteOptions(card?.title || post.text.slice(0, 200)) : [];
   const fits = (b: BotButton) => Buffer.byteLength(b.data ?? "") <= 64;
   return {
-    html: "👎 Anotado: menos como esa. ¿Quieres quitar algo del todo?",
+    html: "👎 Anotado: menos como esa. ¿Quieres quitar algo del todo?\n\nSi es otra cosa, escríbeme, por ejemplo: <i>no quiero ver peluches</i>.",
     buttons: [
-      ...cats.map((c) => [{ text: `🚫 Nada de ${DEAL_CATEGORIES[c].label}`, data: `nocat:${c}` }]),
-      ...words.map((w) => [{ text: `🚫 Nada con "${w}"`, data: `nopal:${w}` }]),
+      ...options.map((o) => [{ text: `🚫 ${o.label}`, data: o.cat ? `nocat:${o.cat}` : `nopal:${o.words!.join(",")}` }]),
       ...(ch ? [[{ text: `🔕 Silenciar ${short(ch.title ?? ch.handle ?? "este canal", 30)}`, data: `nocanal:${id}` }]] : []),
       [{ text: "🎯 Elegir mis categorías", data: "gustos" }],
     ].filter((row) => row.every(fits)),
@@ -632,7 +629,7 @@ export async function muteReply(db: Database, userId: string, what: string, arg:
       .where(eq(p.id, userId));
     return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
   }
-  if (what === "nopal") return blockReply(db, userId, [cleanTerm(arg, 30).toLowerCase()]);
+  if (what === "nopal") return blockReply(db, userId, arg.split(",").map((w) => cleanTerm(w, 30).toLowerCase()));
   if (what === "sipal") return unblockReply(db, userId, [arg]);
   if (what === "nocanal" && /^\d{1,15}$/.test(arg)) {
     const post = await db.query.dealPosts.findFirst({ where: eq(schema.dealPosts.id, Number(arg)), columns: { channelId: true } });

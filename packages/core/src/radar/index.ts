@@ -195,6 +195,7 @@ export function matchDeal(
 export * from "./hot";
 
 export * from "./categories";
+export * from "./mute";
 export * from "./coupons";
 export * from "./topics";
 export * from "./card";

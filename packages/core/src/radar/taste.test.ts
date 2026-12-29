@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTaste, dealId, isRepeatDeal, muteWords, sameDeal, tasteScore } from "./taste";
+import { buildTaste, dealId, isRepeatDeal, sameDeal, tasteScore } from "./taste";
 
 const deal = (text: string, url?: string, prices: number[] = []) => dealId({ text, storeLinks: url ? [{ url }] : [], links: [], prices });
 
@@ -36,5 +36,4 @@ describe("gustos", () => {
     expect(tasteScore("Sábanas king", taste).score).toBe(-2);
   });
   it("sin votos ni seguidos no cambia nada", () => expect(tasteScore("Sábanas king", buildTaste([], [])).score).toBe(0));
-  it("palabras para silenciar", () => expect(muteWords("🔥 Falabella oferta Crocs clásicas negras $9.990")).toEqual(["crocs", "clasicas"]));
 });

@@ -101,13 +101,6 @@ export function tasteScore(text: string, taste: Taste, strict = true): { score: 
   return { score, reasons };
 }
 
-/** Las primeras palabras del producto (suelen ser tipo y marca), para ofrecer "nada con X". */
-export function muteWords(text: string, max = 2): string[] {
-  return [...foldText(text.replace(/https?:\/\/\S+/g, " ")).replace(/[^a-z0-9ñ]+/g, " ").split(" ")]
-    .filter((w, i, all) => w.length >= 4 && !/\d/.test(w) && !STOP.has(w) && !CHAT_STOP.has(w) && all.indexOf(w) === i)
-    .slice(0, max);
-}
-
 export interface CategoryTaste {
   cat: DealCategory;
   up: number;

@@ -131,7 +131,7 @@ try {
   const id = JSON.stringify(out[0]?.body.reply_markup ?? "").match(/no:(\d+)/)?.[1];
   const no = await press(`no:${id}`);
   const opts = JSON.stringify(calls.at(-1)?.body.reply_markup ?? "");
-  check("👎 ofrece silenciar", no.includes("menos como esa") && opts.includes("nocat:belleza") && opts.includes("nocanal:"), opts);
+  check("👎 ofrece silenciar", no.includes("menos como esa") && opts.includes("nocat:belleza") && opts.includes("nopal:labial") && !opts.includes("maybelline") && opts.includes("nocanal:"), opts);
   await post("ERROR DE PRECIO Labial Maybelline Superstay mate rojo intenso a $900");
   check("Algo parecido a lo rechazado no llega", (await deliver()).length === 0, texts());
   await press("nocat:belleza");
