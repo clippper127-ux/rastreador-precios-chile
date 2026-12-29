@@ -53,8 +53,10 @@ const API = (token: string, method: string) => `https://api.telegram.org/bot${to
 
 async function tg<T>(token: string, method: string, body?: unknown): Promise<T> {
   // Cortes de red momentáneos ("fetch failed"): hasta 3 intentos. Los errores que responde Telegram no se reintentan.
-  let res: Response | undefined;
+  // Si pide esperar unos segundos ("Too Many Requests"), se espera lo que dice y se repite.
+  let json: { ok: boolean; result: T; description?: string; parameters?: { retry_after?: number } };
   for (let attempt = 1; ; attempt++) {
+    let res: Response;
     try {
       res = await fetch(API(token, method), {
         method: body ? "POST" : "GET",
@@ -62,15 +64,17 @@ async function tg<T>(token: string, method: string, body?: unknown): Promise<T> 
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20_000),
       });
-      break;
     } catch (err) {
       if (attempt >= 3) throw err;
       await new Promise((r) => setTimeout(r, attempt * 2_000));
+      continue;
     }
+    json = (await res.json()) as typeof json;
+    if (json.ok) return json.result;
+    const pause = json.parameters?.retry_after;
+    if (!pause || pause > 15 || attempt >= 3) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
+    await new Promise((r) => setTimeout(r, (pause + 1) * 1_000));
   }
-  const json = (await res.json()) as { ok: boolean; result: T; description?: string };
-  if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
-  return json.result;
 }
 
 let cachedUsername: string | undefined;

@@ -1,3 +1,4 @@
+import { explainError } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { LIMITS } from "@rastreador/db/usage";
 import { eq } from "drizzle-orm";
@@ -10,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { db } from "@/lib/db";
-import { getSystemStatus, type StoreStatusRow } from "@/lib/status";
+import { getProblems, getSystemStatus, type StoreStatusRow } from "@/lib/status";
 import { requireUser } from "@/lib/supabase/server";
 import { isStale, timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,7 @@ export default async function EstadoPage() {
   const user = await requireUser("/estado");
   const me = await db().query.profiles.findFirst({ where: eq(schema.profiles.id, user.id), columns: { isAdmin: true } });
   const isAdmin = !!me?.isAdmin;
-  const s = await getSystemStatus();
+  const [s, problems] = await Promise.all([getSystemStatus(), getProblems(user.id)]);
   const lastRun = s.runs[0];
   const workerStale = !lastRun || isStale(lastRun.startedAt, 8);
 
@@ -67,6 +68,38 @@ export default async function EstadoPage() {
             : "El worker todavía no ha corrido. Corre pnpm worker:once o activa el workflow en GitHub Actions."}
         </p>
       )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Errores de ahora</CardTitle>
+          <CardDescription>Qué pasó y qué hacer con cada uno.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!problems.length ? (
+            <p className="flex items-center gap-2 text-sm">
+              <CheckCircle2 aria-hidden className="size-4 text-deal" /> Todo funciona. No tienes nada que arreglar.
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y text-sm">
+              {problems.map((p) => (
+                <li key={p.key} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
+                  <p className="flex flex-wrap items-center gap-2 font-medium">
+                    {p.name} <Badge variant={p.yours ? "caution" : "outline"}>{p.yours ? "Te toca a ti" : "Se reintenta solo"}</Badge>
+                  </p>
+                  <p>{p.what}</p>
+                  <p className="text-muted-foreground">{p.todo}</p>
+                  <p className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+                    <a href={p.href} {...(p.href.startsWith("http") && { target: "_blank", rel: "noopener noreferrer" })} className="inline-flex min-h-11 items-center text-sm font-medium text-brand underline-offset-4 hover:underline">
+                      {p.action}
+                    </a>
+                    <span className="break-all">Detalle técnico: {p.raw}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <section aria-label="Uso de planes gratis" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Meter label="Base de datos (Supabase)" value={s.usage.dbMb} max={s.usage.dbLimitMb} unit="MB" icon={Database} />
@@ -116,8 +149,8 @@ export default async function EstadoPage() {
                   <td className="px-4 py-3 sm:px-6">
                     <p className="font-medium">{st.name}</p>
                     {st.lastError && st.status !== "ok" && (
-                      <p className="mt-0.5 max-w-[260px] truncate text-xs text-danger" title={st.lastError}>
-                        {st.lastError}
+                      <p className="mt-0.5 max-w-[260px] text-xs text-danger" title={st.lastError}>
+                        {explainError(st.lastError, "store").what}
                       </p>
                     )}
                     {st.blockedUntil && st.blockedUntil > new Date() && (
@@ -273,7 +306,7 @@ export default async function EstadoPage() {
                 <li key={c.id} className="flex items-center justify-between gap-3 py-2">
                   <span className="truncate">{c.title ?? c.id}</span>
                   <span className={cn("shrink-0 text-xs", c.lastError ? "text-danger" : "text-muted-foreground")}>
-                    {c.lastError ? `Error: ${c.lastError}` : `Revisado ${timeAgo(c.lastCheckedAt)}`}
+                    {c.lastError ? explainError(c.lastError, "channel").what : `Revisado ${timeAgo(c.lastCheckedAt)}`}
                   </span>
                 </li>
               ))}

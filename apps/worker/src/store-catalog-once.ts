@@ -2,7 +2,7 @@
 /// <reference lib="dom.iterable" />
 import { CATALOG_STORES, isAllowed, parseRobots, readTile, type CatalogTile } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
-import { saveStoreItems } from "@rastreador/db/store-catalog";
+import { markCatalog, saveStoreItems } from "@rastreador/db/store-catalog";
 import { saveTraffic } from "@rastreador/db/usage";
 import { chromium, type Page } from "playwright-core";
 import { env } from "./env";
@@ -43,6 +43,7 @@ async function main() {
   if (!s) throw new Error(`Tienda: ${CATALOG_STORES.map((x) => x.id).join(", ")}`);
   const db = createDb(env.databaseUrl, { max: 2 });
   const browser = await chromium.launch({ channel: "chrome" });
+  let problem: string | null = "Se detuvo antes de terminar";
   try {
     const robots = await fetch(`${s.origin}/robots.txt`, { headers: { "user-agent": env.userAgent }, signal: AbortSignal.timeout(20_000) });
     if (!robots.ok) throw new Error(`robots.txt: HTTP ${robots.status}`);
@@ -52,7 +53,7 @@ async function main() {
     await ctx.route("**/*", (r) => (ADS.test(new URL(r.request().url()).hostname) || ["image", "media", "font"].includes(r.request().resourceType()) ? r.abort() : r.continue()));
     const page = await ctx.newPage();
     const seen = new Set<string>();
-    let [fails, unread] = [0, 0];
+    let [fails, unread, last] = [0, 0, ""];
     for (let n = 0; n < MAX_PAGES && fails < MAX_FAILS; n++) {
       const u = new URL(s.page(n));
       if (!isAllowed(rules, u.pathname + u.search)) throw new Error("su robots.txt no permite el listado");
@@ -69,14 +70,21 @@ async function main() {
         if (!(await page.locator(`a[href$="currentPage=${n + 1}"]`).count())) break;
       } catch (err) {
         fails++;
-        console.log(`  página ${n + 1}: ${(err as Error).message.split("\n")[0]!.slice(0, 80)}`);
+        last = (err as Error).message.split("\n")[0]!.slice(0, 80);
+        console.log(`  página ${n + 1}: ${last}`);
       }
       await wait(GAP_MS);
     }
     console.log(`${s.name}: ${seen.size} productos guardados, ${unread} sin precio legible`);
-    if (!seen.size || fails >= MAX_FAILS) process.exitCode = 1;
+    problem = fails >= MAX_FAILS ? last : seen.size ? null : "La página no trae productos";
+    if (problem) process.exitCode = 1;
+  } catch (err) {
+    problem = (err as Error).message;
+    throw err;
   } finally {
     await browser.close();
+    // Queda en "Estado del sistema", con su explicación.
+    await markCatalog(db, s.id, problem);
     await saveTraffic(db, "catalogos");
     await db.$client.end();
   }

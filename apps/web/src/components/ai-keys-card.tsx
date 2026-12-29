@@ -1,6 +1,6 @@
 "use client";
 
-import { AI_PROVIDER_INFO } from "@rastreador/core";
+import { AI_PROVIDER_INFO, explainError } from "@rastreador/core";
 import {
   ArrowDown,
   ArrowUp,
@@ -79,7 +79,7 @@ export function AiKeysCard({ keys, paused }: { keys: AiKeyView[]; paused: boolea
                     {k.model ? `Modelo ${k.model} · ` : ""}
                     {k.lastError ? (
                       <span className="text-caution inline-flex items-center gap-1">
-                        <TriangleAlert aria-hidden className="size-3" /> Último intento falló: {k.lastError}
+                        <TriangleAlert aria-hidden className="size-3" /> {explainError(k.lastError, "key").what} {explainError(k.lastError, "key").todo}
                       </span>
                     ) : k.lastOkAt ? (
                       <span className="text-deal inline-flex items-center gap-1">

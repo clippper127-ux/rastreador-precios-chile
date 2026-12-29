@@ -73,7 +73,7 @@ import { takeRateLimit } from "./rate-limit";
  * Se guardan los mensajes, se cruzan con lo que sigue cada usuario y sus palabras clave, y se avisa.
  */
 
-const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+const UA = process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 
 export async function fetchChannelPage(handle: string): Promise<{ title?: string; posts: RawPost[] }> {
   const res = await fetch(`https://t.me/s/${handle}`, {

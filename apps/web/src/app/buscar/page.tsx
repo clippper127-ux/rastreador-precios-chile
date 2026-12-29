@@ -1,4 +1,4 @@
-import { dropKnownFromGoogle, EXTENSION_STORES, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
+import { dropKnownFromGoogle, EXTENSION_STORES, explainError, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, ExternalLink, SearchX } from "lucide-react";
@@ -242,7 +242,7 @@ async function Results({
         <ul className="flex flex-col gap-1 rounded-xl bg-caution-soft p-3 text-sm text-caution">
           {issues.map((s) => (
             <li key={s.storeId}>
-              {s.storeName}: {s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto" : "no le respondió a la app"}.{" "}
+              {s.storeName}: {s.status === "limited" ? "muchas búsquedas seguidas, intenta en un minuto." : s.status === "blocked" ? "no permite que la app busque en su página." : explainError(s.detail, "store").what}{" "}
               {s.url && (
                 <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-4">
                   Buscar en {s.storeName}

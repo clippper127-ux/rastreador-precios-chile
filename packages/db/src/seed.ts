@@ -62,7 +62,7 @@ const seed: Store[] = [
     minCheckIntervalMin: 360,
     maxRequestsPerMin: 6,
     enabled: true,
-    notes: "App Angular: el precio llega por una API interna (no se usa). Se lee con la extensión al abrir la ficha.",
+    notes: "App Angular: la ficha va por la extensión; para buscar se lee su listado público cada 6 horas (store-catalog). Se lee con la extensión al abrir la ficha.",
   },
   {
     id: "lapolar",

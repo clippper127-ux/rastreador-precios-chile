@@ -24,7 +24,7 @@ import { ensureTracked, recordCapture, takeRateLimit } from "./track";
  * - respeta robots.txt; máx. 3 MB, 10 s; User-Agent honesto; máx. 5 sitios nuevos por hora por usuario.
  */
 
-const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+const UA = process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 const MAX_BYTES = 3_000_000;
 
 async function assertPublicHttps(url: URL): Promise<void> {

@@ -28,6 +28,7 @@ export * from "./pharmacy";
 export * from "./site-search";
 export * from "./pharmacy-catalog";
 export * from "./store-catalog";
+export * from "./error-help";
 export * from "./pharmacy-benefits";
 export * from "./pharmacy-finds";
 export * from "./medicine-suggest";

@@ -18,7 +18,7 @@ import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
 /** `addSite`: el link es de una tienda que no conocemos; la web ofrece "Agregar este sitio". */
 export type TrackResult = { error: string; addSite?: string } | undefined;
 
-const SOLOTODO_UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+const SOLOTODO_UA = process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 
 const SUPPORTED = [...adapters.map((a) => a.name), ...EXTENSION_STORES.map((s) => s.name)].join(", ");
 const REASONS: Record<string, string> = {

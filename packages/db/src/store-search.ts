@@ -33,7 +33,7 @@ import { searchStoreCatalog } from "./store-catalog";
  * máximo 6 búsquedas/min por tienda entre todos los usuarios. SoloTodo y Google Shopping suman el resto.
  */
 
-const UA = process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+const UA = process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
 const CACHE_MS = 30 * 60_000;
 /** Tope de tiendas agregadas por búsqueda, para que siga siendo rápida. */
 const MAX_ADDED = 20;

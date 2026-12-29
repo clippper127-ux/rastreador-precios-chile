@@ -12,6 +12,6 @@ export const env = {
   resendApiKey: process.env.RESEND_API_KEY || undefined,
   resendFrom: process.env.RESEND_FROM || undefined,
   runner: (process.env.GITHUB_ACTIONS === "true" ? "gha" : "local") as "gha" | "local",
-  /** User-Agent honesto: dice quién eres y para qué. */
-  userAgent: process.env.WORKER_USER_AGENT ?? "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)",
+  /** User-Agent honesto: dice quién eres y para qué. Con `||`: en GitHub, una variable sin definir llega vacía. */
+  userAgent: process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)",
 };

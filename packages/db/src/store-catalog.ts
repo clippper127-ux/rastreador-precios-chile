@@ -31,6 +31,15 @@ export async function saveStoreItems(db: Database, items: SearchResult[]): Promi
     });
 }
 
+/** Cómo terminó la última lectura (`null`: bien), para mostrarlo en Estado. */
+export async function markCatalog(db: Database, storeId: string, error: string | null): Promise<void> {
+  const now = new Date();
+  await db
+    .update(schema.stores)
+    .set(error ? { status: "degraded", lastErrorAt: now, lastError: error.slice(0, 200) } : { status: "ok", lastSuccessAt: now, lastError: null })
+    .where(eq(schema.stores.id, storeId));
+}
+
 /**
  * Productos del catálogo que nombran casi todo lo buscado, vistos en los últimos 2 días (lo que ya no aparece en la tienda
  * deja de mostrarse). El detalle de qué calza y qué no lo decide `groupResults`, igual que con las demás tiendas.
