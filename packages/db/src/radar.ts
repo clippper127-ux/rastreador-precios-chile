@@ -34,6 +34,7 @@ import {
   hotGate,
   hotScore,
   isGeneric,
+  isPriceGlitch,
   isRepeatDeal,
   formatCLP,
   isOdum,
@@ -742,7 +743,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       continue;
     }
     // ¿Otra tienda lo vende más barato ahora? Entonces no es oferta. Lo que sigue o pidió llega igual.
-    if (!match.productIds.length && !match.reasons.some((r) => r.startsWith("Pediste")) && id.price && Date.now() < stockUntil) {
+    if (!match.productIds.length && !match.reasons.some((r) => r.startsWith("Pediste")) && !isPriceGlitch(post) && id.price && Date.now() < stockUntil) {
       const title = dealCard({ text: post.text, previewTitle: post.previewTitle, links: post.links }).title;
       if (title && !marketSeen.has(post.id))
         marketSeen.set(post.id, !!(await (opts.cheaperElsewhere ?? cheaperElsewhere)(db, { title, price: id.price, url: (post.storeLinks as { url: string }[])[0]?.url }).catch(() => undefined)));
@@ -1182,14 +1183,18 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       })
       // Solo mensajes con link para comprar: sin link es una conversación (o el aviso no te sirve para comprar).
       .filter((c) => (c.p.links.length > 0 || (c.p.storeLinks as unknown[]).length > 0) && c.score >= level.minScore)
-      .filter((c) => !blockedByFilters(c.p.text, filtersOf(profile)).blocked)
+      // Un error de precio evidente pasa aunque no sea de sus categorías; lo que bloqueó, no.
+      .filter((c) => !blockedByFilters(c.p.text, { ...filtersOf(profile), ...(isPriceGlitch(c.p) && { include: [] }) }).blocked)
       .sort((a, b) => b.score - a.score);
 
     for (const c of candidates) {
-      if (c.p.fingerprint && seen.has(c.p.fingerprint)) continue;
+      const glitch = isPriceGlitch(c.p);
+      // El mismo link ya avisado a precio normal no frena el error de precio (lo repetido se mira más abajo, con el precio).
+      if (!glitch && c.p.fingerprint && seen.has(c.p.fingerprint)) continue;
       const ageMin = (Date.now() - c.p.postedAt.getTime()) / 60_000;
       const inChannel = channel1h.get(c.p.channelId) ?? 0;
-      if (!hotGate({ ageMin, score: c.score, bornScore: c.born, level, used24h: own.used, used6h: own.used6h, channel1h: inChannel })) continue;
+      // Duran minutos: no esperan cupo, con un máximo para que una tienda completa a $1 no llene el chat.
+      if (glitch ? ageMin > FRESH_MIN || own.used >= level.dailyCap + 15 : !hotGate({ ageMin, score: c.score, bornScore: c.born, level, used24h: own.used, used6h: own.used6h, channel1h: inChannel })) continue;
       const id = idOf(c.p);
       own.notified ??= await recentlyNotified(db, sub.userId);
       if (isRepeatDeal(id, own.notified)) continue;

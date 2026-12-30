@@ -44,14 +44,15 @@ export function parseImageDeal(json: unknown): ImageDeal | null {
   const j = json as Record<string, unknown>;
   if (j.oferta !== true) return null;
   const product = str(j.producto, 90);
-  const now = int(j.precio_ahora);
+  // "$1" en una foto vale solo si también dice cuánto costaba antes.
+  const now = int(j.precio_ahora) ?? (int(j.precio_antes) && typeof j.precio_ahora === "number" && j.precio_ahora >= 1 ? Math.round(j.precio_ahora) : undefined);
   if (!product || now == null) return null;
   let before = int(j.precio_antes);
   if (before != null && before <= now) before = undefined;
   const pctRaw = typeof j.descuento === "number" ? Math.round(j.descuento) : Number(String(j.descuento ?? "").replace(/[^\d]/g, "")) || undefined;
   // Con precio antes y ahora, el % sale de esos precios: la IA a veces lee otro % de la imagen
   // (caso real: "$15.990 → $14.990 (63%)"). El % de la IA solo se usa si no hay precio antes.
-  const pct = before ? Math.round((1 - now / before) * 100) : pctRaw != null && pctRaw > 0 && pctRaw < 100 ? pctRaw : undefined;
+  const pct = before ? Math.min(99, Math.round((1 - now / before) * 100)) : pctRaw != null && pctRaw > 0 && pctRaw < 100 ? pctRaw : undefined;
   return { product, brand: str(j.marca, 40), store: str(j.tienda, 40), now, before, pct, coupon: str(j.cupon, 30) };
 }
 

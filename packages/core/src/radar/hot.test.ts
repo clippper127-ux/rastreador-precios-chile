@@ -1,3 +1,4 @@
+import { dealCard } from "./card";
 import { describe, expect, it } from "vitest";
 import { analyzeDealText } from "./index";
 import { chatBuzz, dealFingerprint, hotScore, isGeneric, HOT_LEVELS, isLinkAsk, linkAsksByPost } from "./hot";
@@ -227,5 +228,33 @@ describe("productos genéricos", () => {
     expect(isGeneric("🔥 GENERICO Tetera 1.7 L")).toBe(true);
     expect(isGeneric("#Lider\nGenérico Tetera")).toBe(true);
     expect(isGeneric("Remedios (genéricos) con 20%")).toBe(false);
+  });
+});
+
+describe("televisor a $1 (caso real, 2026-12-29)", () => {
+  const text = '🤖 🐰#Falabella ✨💰 Dscto. 99%\nLED LG 65" UHD 65UA8050 / Ultra HD 4K / Smart TV | 🔍\n\n$439.990 ->  $1 (99%) \n\nHistorial 📊 \n$439.990 - 20/12/2026\n$449.990 - 28/11/2026\n\nVER PRODUCTO 👀';
+  const a = analyzeDealText(text);
+  const today = new Date("2026-12-29T15:00:00Z");
+  const input = { text, prices: a.prices, discountPct: a.discountPct, flags: a.flags, hasLink: true, today };
+  it("lee $1 y lo destaca con holgura", () => {
+    expect(a.prices).toEqual([439990, 1, 449990]);
+    expect(dealCard({ text })).toMatchObject({ now: 1, before: 439990, pct: 99 });
+    const r = hotScore(input);
+    // Con los gustos en contra (−8 como máximo) sigue sobre el umbral.
+    expect(r.score - 8).toBeGreaterThanOrEqual(HOT_LEVELS[2].minScore);
+    expect(r.reasons[0]).toContain("error de precio");
+  });
+  it("otras formas de decirlo", () => {
+    expect(analyzeDealText("Smart TV Samsung a $1 en Paris").prices).toEqual([1]);
+    expect(analyzeDealText("tele por 1 peso, corran").prices).toEqual([1]);
+    expect(analyzeDealText("de $299.990 a un peso").prices).toEqual([299990, 1]);
+  });
+  it.each(["cupón de $10 mil", "a $5 lucas", "a $20 x cuota", "despacho desde $2.990", "100 pesos menos", "a $15% off", "pagas a $3 cuotas"])("no inventa precios: «%s»", (t) =>
+    expect(analyzeDealText(t).prices.every((p) => p >= 100)).toBe(true),
+  );
+  it("una cosa chica a $39 no es noticia", () => {
+    const t = "🔥 Rank 💥 Cable USB corto. 🔎\n$3.790 -> $39 (98,97%)\nPrecio histórico 📉\n20/12/2026 $3.790\n01/11/2026 $3.790";
+    const b = analyzeDealText(t);
+    expect(hotScore({ text: t, prices: b.prices, discountPct: b.discountPct, flags: b.flags, hasLink: true, today }).score).toBeLessThan(4);
   });
 });

@@ -169,6 +169,17 @@ export function isGeneric(text: string): boolean {
   return /(?:^|[^\p{L}\p{N}\s.,;:()"'-])\s*(?:marca\s*:?\s*)?gen[eé]ric[oa]s?(?!\p{L})/imu.test(text);
 }
 
+/**
+ * Error de precio evidente: algo de $30.000 o más al 5 % de su valor o menos (un televisor a $1). Dura minutos, así que
+ * pasa aunque no sea de sus categorías ni se parezca a sus gustos. Las palabras y categorías bloqueadas sí se respetan.
+ */
+export function isPriceGlitch(p: { text: string; prices: number[] }): boolean {
+  const card = dealCard({ text: p.text });
+  const now = card.now ?? (p.prices.length ? Math.min(...p.prices) : undefined);
+  const before = card.before ?? datedHistory(p.text).reduce((m, h) => Math.max(m, h.price), 0);
+  return now != null && before >= 30_000 && now <= before * 0.05;
+}
+
 export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
   if (CHANNEL_AD.test(p.text)) return { score: 0, reasons: ["publicidad del canal"] };
   let score = 0;
@@ -285,6 +296,14 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
       score += 3;
       reasons.push("bajo su mínimo histórico");
     }
+  }
+
+  if (isPriceGlitch(p)) {
+    score = Math.max(score, 0) + 8;
+    reasons.unshift("casi seguro un error de precio");
+  } else if (lowest != null && lowest < 100) {
+    // "$3.790 -> $39": el porcentaje es enorme, pero es una cosa chica.
+    score = Math.min(score, 3);
   }
 
   return { score, reasons };

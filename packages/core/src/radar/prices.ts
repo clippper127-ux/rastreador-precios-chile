@@ -60,7 +60,8 @@ export function priceCard(p: PricePost): PriceCard {
   // El nombre solo identifica si es largo: "Zapatilla Mujer" son mil productos distintos.
   const words = card.title ? [...productWords(card.title)] : [];
   if (store && words.length >= 4) keys.push(hash53(`t:${store.toLowerCase()}|${words.sort().join(" ")}`));
-  return { store, title: card.title, now: card.now != null && card.now >= MIN_PRICE ? card.now : undefined, before: card.before, keys };
+  return { store, title: card.title, // Bajo el mínimo solo si dice cuánto costaba ("$439.990 -> $1"). Al historial no entra: lo filtra pricePoints.
+    now: card.now != null && (card.now >= MIN_PRICE || (card.before ?? 0) >= MIN_PRICE) ? card.now : undefined, before: card.before, keys };
 }
 
 /** Día de Chile, "2026-12-24". */

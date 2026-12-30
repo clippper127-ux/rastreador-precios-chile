@@ -148,7 +148,7 @@ export function dealCard(input: { text: string; previewTitle?: string | null; li
     }
   }
   if (card.before != null && card.now != null) {
-    if (card.before > card.now) card.pct = Math.round((1 - card.now / card.before) * 100);
+    if (card.before > card.now) card.pct = Math.min(99, Math.round((1 - card.now / card.before) * 100));
     else delete card.before;
   }
   return card;

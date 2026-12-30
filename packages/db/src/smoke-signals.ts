@@ -76,6 +76,24 @@ async function run(db: Database) {
   await again(false);
   check("Más barata en otra tienda: no avisa; si no, avisa", none === 0 && sent.length === 1, { none, sent });
 
+  // Televisor a $1: mismo link ya avisado, solo quiere calzado y el cupo del día lleno. Igual llega.
+  await db.execute(sql`update profiles set radar_cats_include = '{calzado}' where id = ${userId}`);
+  const tele = (price: string) => `🤖 🐰#Falabella ✨💰 Dscto. 99%\nLED LG 65" UHD 65UA8050 / Ultra HD 4K / Smart TV | 🔍\n\n$439.990 ->  ${price} (99%)\n\nHistorial 📊\n$439.990 - 20/12/2026\n$449.990 - 28/11/2026`;
+  const normal = await row((await say(tele("$399.990"), { links: ["https://prueba.cl/producto/65ua8050"] })).id);
+  await db.insert(schema.dealMatches).values({ userId, postId: normal.id, reasons: ["🔥 Oferta destacada: prueba"], hot: true, notifiedAt: new Date(), sentAt: new Date() }).onConflictDoNothing();
+  sent.length = 0;
+  await say(tele("$1"), { links: ["https://prueba.cl/producto/65ua8050"] });
+  await scoreHotPosts(db);
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  check("Televisor a $1: llega aunque el link ya se haya avisado", sent.length === 1 && sent[0]!.includes("<b>$1</b>") && sent[0]!.includes("error de precio"), sent);
+  await db.execute(sql`update profiles set radar_block_words = '{tv}' where id = ${userId}`);
+  sent.length = 0;
+  await say(tele("$1").replaceAll("65", "75"), { links: ["https://prueba.cl/producto/75ua8050"] });
+  await scoreHotPosts(db);
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  check("Televisor a $1 con la palabra bloqueada: no llega", sent.length === 0, sent);
+  await db.execute(sql`update profiles set radar_block_words = '{}', radar_cats_include = '{}' where id = ${userId}`);
+
   // Pedido
   const asked = await requestReply(db, userId, { query: "Freidora", maxPrice: 25000 });
   check("Pedido: confirma y muestra lo que ya salió", asked.html.includes("freidora bajo $25.000") && asked.html.includes("$20.000"), asked.html);

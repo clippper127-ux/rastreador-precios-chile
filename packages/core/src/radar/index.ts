@@ -108,9 +108,15 @@ export interface DealAnalysis {
 export function analyzeDealText(fullText: string): DealAnalysis {
   // Los links no se leen: "%E2%84%A2" (™ codificado) no es un 84 % ni "/123990/" un precio.
   const text = fullText.replace(/https?:\/\/\S+/gi, " ");
-  const prices = [...text.matchAll(/\$\s?(\d{1,3}(?:\.\d{3})+|\d{3,})(?!\d)|(\d{1,3}(?:\.\d{3})+)\s*(?:clp|pesos)/gi)]
-    .map((m) => toCLP(m[1] ?? m[2]))
-    .filter((p): p is CLP => p != null && p >= 100 && p < 100_000_000);
+  // Errores de precio de verdad: "$439.990 -> $1", "TV a $1", "por 1 peso". Un número tan chico solo vale después de una
+  // flecha, "a" o "por" (así "$10 mil" o "$2 x cuota" no se leen como precio).
+  const prices = [
+    ...text.matchAll(
+      /\$\s?(\d{1,3}(?:\.\d{3})+|\d{3,})(?!\d)|(\d{1,3}(?:\.\d{3})+)\s*(?:clp|pesos)|(?:->|→|➡️?|🔀|(?<!\p{L})(?:a|por|solo))\s*\$\s?(\d{1,2})(?![\d.,]|\s*(?:mil|lucas?|k|m|usd|d[oó]lares|%|x|cuotas?)(?!\p{L}))|(?<!\p{L})(?:a|por|solo)\s+(1|un)\s+peso(?!s|\p{L})/giu,
+    ),
+  ]
+    .map((m) => (m[3] ? Number(m[3]) : m[4] ? 1 : toCLP(m[1] ?? m[2])))
+    .filter((p): p is CLP => p != null && p >= (p < 100 ? 1 : 100) && p < 100_000_000);
   // "60.95%" o "74,92%" es 61 % y 75 % (antes se leía el 95 y el 92 de los decimales).
   const PCT = /(?<![\d.,])(\d{1,2}(?:[.,]\d{1,2})?)\s?%/g;
   const num = (s: string) => Math.round(Number(s.replace(",", ".")));
