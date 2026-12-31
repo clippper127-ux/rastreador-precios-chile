@@ -15,6 +15,9 @@ overrides:
   # ESLint trae cross-spawn 7.0.x: inyección de comandos/argumentos en Windows (Dependabot #8, #9, #10).
   "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2"
   # typescript-eslint trae minimatch 11.0.9: caché del matcher (Dependabot #11). No toca minimatch 3.
-  "minimatch@>=11.0.6 <11.0.10": "^11.0.11"
+  "minimatch@>=11.0.0 <11.0.25": "^11.0.25"
   # telegram (gramjs) trae domutils 2: consumo excesivo de CPU con HTML muy anidado (Dependabot, dic 2026).
   "domutils@<4.1.0": "^4.1.0"
+  # ESLint trae js-yaml 4.1 y typescript-eslint un minimatch con fallas de consumo de CPU (Dependabot, dic 2026). Solo desarrollo.
+  "js-yaml@>=4.0.0 <4.3.3": "^4.3.3"
+  "@isaacs/nonrecursive-glob-match@<1.1.11": "^1.1.11"
