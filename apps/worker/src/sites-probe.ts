@@ -33,10 +33,10 @@ try {
     select p.id::int as id, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
       p.store_links as "storeLinks", p.price_now as "priceNow", to_json(p.price_keys) as "priceKeys", p.reactions, p.replies, p.bad_reactions as bad, p.views, p.forwards, p.posted_at as "postedAt", p.live_state as live,
       m.hot, to_json(m.reasons) as reasons, m.sent_at is not null as sent, m.vote, m.user_id is not null as matched, m.notified_at is not null as notified,
-      extract(epoch from m.sent_at - p.posted_at)/60 as delay
+      (extract(epoch from m.sent_at - p.posted_at)/60)::float8 as delay
     from deal_posts p join deal_subscriptions s on s.channel_id=p.channel_id and s.user_id=${u.id} and s.enabled
     left join deal_matches m on m.post_id=p.id and m.user_id=${u.id}
-    where p.posted_at > now()-interval '7 days' and (cardinality(p.links)>0 or jsonb_array_length(p.store_links)>0) order by p.posted_at desc limit 6000`)).map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
+    where p.posted_at > now()-interval '7 days' and (cardinality(p.links)>0 or jsonb_array_length(p.store_links)>0) order by (m.user_id is null), p.posted_at desc limit 6000`)).map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
   const hist = new Map<number, OwnHistory>();
   for (let i = 0; i < rows.length; i += 400) for (const [k, x] of await ownHistory(db, rows.slice(i, i + 400) as never)) hist.set(k, x);
   const taste = await tasteOf(db, u.id, u.kw);
@@ -52,11 +52,18 @@ try {
     console.log(`# == ${name}: ${xs.length}`);
     if (!xs.length) return;
     console.log(`#   motivos ${tally(xs.flatMap((x) => (x.p.reasons ?? x.r.reasons).flatMap((y) => y.replace(/^🔥 Oferta destacada: /, "").split(" · ")).map(clean)))}`);
+    const save = (x: (typeof sc)[number]) => {
+      const now = x.p.priceNow;
+      const known = historyEntries(hist.get(x.p.id)).map((h) => h.price);
+      return now == null || !known.length ? null : { clp: Math.min(...known) - now, pct: Math.round((1 - now / Math.min(...known)) * 100) };
+    };
+    const sv = xs.map(save);
+    console.log(`#   ahorro real contra su mínimo ${tally(sv.map((v) => (!v ? "sin dato" : v.clp <= 0 ? "ninguno" : v.clp < 2000 ? "<2 mil" : v.clp < 5000 ? "2-5 mil" : v.clp < 15000 ? "5-15 mil" : ">15 mil")))} · en % ${tally(sv.map((v) => (!v ? "sin dato" : v.pct <= 0 ? "0" : v.pct < 15 ? "<15" : v.pct < 30 ? "15-29" : v.pct < 50 ? "30-49" : "50+")))}`);
     console.log(`#   precio ${tally(xs.map((x) => band(x.p.priceNow)))}`);
     console.log(`#   puntaje hoy ${tally(xs.map((x) => (x.score < level.minScore ? "bajo el mínimo" : x.score < level.minScore + 3 ? "justo" : "alto")))} · sin categoría reconocida ${xs.filter((x) => !x.cat.length).length} · genéricos ${xs.filter((x) => x.gen).length} · bloqueadas hoy ${xs.filter((x) => x.why).length} (${tally(xs.filter((x) => x.why).map((x) => x.why))})`);
     console.log(`#   gusto ${tally(xs.map((x) => String(x.t)))} · estado ${tally(xs.map((x) => x.p.live ?? "sin saber"))} · con historial propio ${xs.filter((x) => hist.has(x.p.id)).length} · sin precio anterior ${xs.filter((x) => x.p.prices.length < 2).length}`);
   };
-  console.log(`# mensajes con link: ${rows.length}`);
+  console.log(`# mensajes con link: ${rows.length}, los no elegidos cubren ${((Date.now() - Math.min(...rows.filter((x) => !x.matched).map((x) => x.postedAt.getTime()))) / 86_400_000).toFixed(1)} días`);
   desc("enviadas", sent);
   desc("  con 👍", sent.filter((x) => x.p.vote === 1));
   desc("  con 👎", sent.filter((x) => x.p.vote === -1));
