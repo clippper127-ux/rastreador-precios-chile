@@ -5,6 +5,7 @@ import { createDb, schema } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { backfillBinsOnce, ingestReaderChat, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, readerChatStates, scoreHotPosts } from "@rastreador/db/radar";
 import { saveTraffic } from "@rastreador/db/usage";
+import { notifyProductCoupons } from "@rastreador/db/product-coupons";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
@@ -92,6 +93,7 @@ async function main() {
       try {
         const hot = await scoreHotPosts(db);
         const sent = await notifyDealMatches(db, env.appUrl, transport, { photoFor });
+        await notifyProductCoupons(db, env.appUrl, transport).catch((err: Error) => log("Cupones de lo que sigue:", err.message));
         await notifyNewBins(db, env.appUrl, transport).catch((err: Error) => log("Aviso de BIN:", err.message));
         if (hot || sent) log(`destacadas: ${hot} · avisos enviados: ${sent}`);
       } catch (err) {

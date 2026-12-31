@@ -626,6 +626,14 @@ export async function unblockReply(db: Database, userId: string, words: string[]
   return blockListReply(db, userId, `${intro}\n\n`);
 }
 
+/** Enciende o apaga los avisos de cupones para lo que sigue. */
+export async function couponAlertsReply(db: Database, userId: string, on: boolean): Promise<BotReply> {
+  await db.update(schema.profiles).set({ couponAlerts: on }).where(eq(schema.profiles.id, userId));
+  return on
+    ? { html: "🎟️ Listo: te aviso cuando salga un cupón que sirva para algo que sigues." }
+    : { html: "🔕 Ya no te aviso de cupones para lo que sigues. En Radar los puedes ver igual.", buttons: [[{ text: "🎟️ Volver a avisarme", data: "cupseg:on" }]] };
+}
+
 export async function muteReply(db: Database, userId: string, what: string, arg: string): Promise<BotReply | null> {
   const p = schema.profiles;
   if (what === "nocat" && isCategory(arg)) {
@@ -635,6 +643,7 @@ export async function muteReply(db: Database, userId: string, what: string, arg:
       .where(eq(p.id, userId));
     return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
   }
+  if (what === "cupseg") return couponAlertsReply(db, userId, arg !== "off");
   if (what === "nopal") return blockReply(db, userId, arg.split(",").map((w) => cleanTerm(w, 30).toLowerCase()));
   if (what === "sipal") return unblockReply(db, userId, [arg]);
   if (what === "nocanal" && /^\d{1,15}$/.test(arg)) {

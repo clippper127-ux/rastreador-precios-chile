@@ -99,6 +99,9 @@ export const profiles = pgTable("profiles", {
   /** Bancos de los que quiere aviso cuando aparece un BIN nuevo ("*" = todos, vacío = sin avisos) y hasta cuál ya se avisó. */
   binBanks: text("bin_banks").array().notNull().default(sql`'{}'::text[]`),
   binAlertLastId: bigint("bin_alert_last_id", { mode: "number" }).notNull().default(0),
+  /** Aviso cuando un canal publica un cupón que sirve para algo que sigue, y hasta cuál ya se revisó. */
+  couponAlerts: boolean("coupon_alerts").notNull().default(true),
+  couponAlertLastId: bigint("coupon_alert_last_id", { mode: "number" }).notNull().default(0),
   /** Pregunta del bot en espera de respuesta: "target:<productId>:<ms>" (ver telegram.ts). */
   botPending: text("bot_pending"),
   /** Hash SHA-256 del token de la extensión; el token en claro solo se muestra una vez. */

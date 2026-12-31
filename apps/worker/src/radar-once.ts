@@ -2,6 +2,7 @@ import { createDb } from "@rastreador/db";
 import { httpTransport } from "@rastreador/db/alerts";
 import { backfillBinsOnce, fixBrandStoresOnce, notifyDealMatches, notifyNewBins, pollPublicChannels, radarWanted, scoreHotPosts } from "@rastreador/db/radar";
 import { saveTraffic } from "@rastreador/db/usage";
+import { notifyProductCoupons } from "@rastreador/db/product-coupons";
 import { backfillPrices } from "@rastreador/db/prices";
 import { readPostImages } from "@rastreador/db/image-reader";
 import { summarizeHotTopics } from "@rastreador/db/summaries";
@@ -68,6 +69,8 @@ async function main() {
     if (prices) console.log(`Historial de precios: ${prices} precios recuperados de mensajes anteriores`);
     const stores = await fixBrandStoresOnce(db).catch((err: Error) => (console.warn("Tiendas:", err.message.slice(0, 160)), 0));
     if (stores) console.log(`Tiendas corregidas (eran marcas): ${stores}`);
+    const cupones = await notifyProductCoupons(db, env.appUrl, transport).catch((err: Error) => (console.warn("Cupones de lo que sigue:", err.message.slice(0, 160)), 0));
+    if (cupones) console.log(`Avisos de cupones para productos seguidos: ${cupones}`);
     const binAlerts = await notifyNewBins(db, env.appUrl, transport).catch(() => 0);
     if (binAlerts) console.log(`Avisos de BIN nuevos: ${binAlerts}`);
     console.log(`Radar: ${polled.channels} canales, ${polled.newPosts} mensajes nuevos, ${polled.errors} errores · cuenta dedicada: ${reader.chats} grupos, ${reader.newPosts} mensajes nuevos, ${reader.errors} errores · bot: ${bot.processed} · imágenes leídas: ${images.read} (${images.offers} ofertas) · destacadas: ${hot} · resúmenes: ${talks.summarized} (${talks.sent} avisados) · avisos: ${notified}`);

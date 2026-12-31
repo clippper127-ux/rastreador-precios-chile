@@ -1,5 +1,6 @@
 import { CATALOG_STORES, EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { productCoupons } from "@rastreador/db/product-coupons";
 import { inArray } from "drizzle-orm";
 import { ArrowLeft, Check, Clock, ExternalLink, Loader2, Trash2, TriangleAlert } from "lucide-react";
 import type { Metadata } from "next";
@@ -18,6 +19,7 @@ import { ManualPriceForm } from "@/components/manual-price-form";
 import { AddLinkForm, RenameProductForm } from "@/components/manual-product-forms";
 import { PriceBlock } from "@/components/price-block";
 import { VerdictPanel } from "@/components/verdict";
+import { CouponLine } from "@/components/coupon-line";
 import { RefreshWhileNew } from "@/components/refresh-while-new";
 import { PriceHistoryChart } from "@/components/price-history-chart";
 import { Badge } from "@/components/ui/badge";
@@ -62,7 +64,8 @@ export default async function ProductoPage({
   if (!p) notFound();
 
   const pending = p.listings.every((l) => l.pending);
-  const lists = await getLists(user.id);
+  const [lists, allCoupons] = await Promise.all([getLists(user.id), productCoupons(db(), user.id).catch(() => [])]);
+  const coupons = allCoupons.filter((c) => c.products.some((x) => x.id === p.productId));
   const enoughData = (p.stats?.coverageDays ?? 0) >= MIN_COVERAGE_DAYS_FOR_VERDICT;
 
   // Para "¿Tienes este mismo producto en otra tarjeta?": las demás tarjetas, las parecidas primero.
@@ -203,6 +206,22 @@ export default async function ProductoPage({
           <HistorySources p={p} loading={!!nuevo && !p.historyTried} />
         </CardContent>
       </Card>
+
+      {coupons.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Cupones que pueden servir</CardTitle>
+            <CardDescription>Publicados en tus canales en los últimos 3 días. Revisa las condiciones antes de pagar.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col divide-y">
+            {coupons.slice(0, 5).map((c) => (
+              <div key={c.id} className="py-3 first:pt-0 last:pb-0">
+                <CouponLine c={c} />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Por tienda */}
       <Card>

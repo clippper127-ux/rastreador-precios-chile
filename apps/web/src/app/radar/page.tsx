@@ -5,6 +5,7 @@ import Link from "next/link";
 import { removeDealRequest, removeSource, toggleSource } from "@/app/radar-actions";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { CouponLine } from "@/components/coupon-line";
 import { RadarTabs } from "@/components/radar-tabs";
 import { AddChannelForm, CheckNowButton, RadarPrefsForm, RequestForm } from "@/components/radar-forms";
 import { TrackLinkButton } from "@/components/track-link-button";
@@ -215,6 +216,33 @@ export default async function RadarPage({ searchParams }: { searchParams: Promis
 
         {/* Fuentes y preferencias */}
         <aside className="order-1 flex flex-col gap-4 lg:order-2">
+          {r.productCoupons.length > 0 && (
+            <Card id="cupones-seguidos">
+              <CardHeader>
+                <CardTitle className="text-base">Cupones para lo que sigues</CardTitle>
+                <CardDescription>De tus canales, últimos 3 días. Pueden servir: revisa las condiciones.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ul className="flex flex-col divide-y">
+                  {r.productCoupons.slice(0, 8).map((c) => (
+                    <li key={c.id} className="py-3 first:pt-0 last:pb-0">
+                      <CouponLine c={c} />
+                      <ul className="mt-1 text-sm">
+                        {c.products.slice(0, 3).map((p) => (
+                          <li key={p.id}>
+                            <Link href={`/producto/${p.id}`} className="line-clamp-1 text-brand hover:underline">
+                              {p.name}
+                            </Link>
+                          </li>
+                        ))}
+                        {c.products.length > 3 && <li className="text-muted-foreground">y {c.products.length - 3} más</li>}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          )}
           <Card id="pedidos">
             <CardHeader>
               <CardTitle className="text-base">Avísame si sale…</CardTitle>

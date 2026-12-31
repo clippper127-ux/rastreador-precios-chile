@@ -217,6 +217,10 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   cada 3 horas `.github/workflows/farmacias-portadas.yml` (`pnpm --filter @rastreador/worker pharmacies:fronts [farmacia]`): cada
   imagen pasa una sola vez por la IA y queda en `pharmacy_banners`; el Club Cruz Verde se lee como texto. Salcobrand marca en cada
   ficha si el producto tiene convenio Fonasa o Mi Salcobrand (`programs`), pero no publica ese precio.
+- **Seguir un producto** (`packages/db/src/product-history.ts`): "Seguir producto" sigue todas las tiendas sin elegirlas. Al agregarlo se
+  busca su historial en SoloTodo (la tienda seguida y otras) y en tus canales. Knasta bloquea programas: solo va el link.
+- **Cupones para lo que sigues** (`packages/db/src/product-coupons.ts`): si tus canales publican un cupón de una tienda donde sigues
+  algo y puede servirle, te avisa el bot y se ve en Radar y en la página del producto.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si
   el tráfico, la base o las búsquedas de Google se acercan al límite gratis. Se ve en `/estado`.
 - **Historial propio** (`deal_prices`): el precio más bajo de cada producto por día según tus canales. Confirma o descarta

@@ -253,6 +253,13 @@
       "when": 1798727652471,
       "tag": "0035_historial_otras_fuentes",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798728163422,
+      "tag": "0036_cupones_seguidos",
+      "breakpoints": true
     }
   ]
 }

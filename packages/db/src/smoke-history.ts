@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createDb, type Database } from "./client";
 import { bringHistory, historyPass, referenceHistory, saveRefs } from "./product-history";
+import type { Transport } from "./alerts";
 import { savePrices } from "./prices";
+import { notifyProductCoupons } from "./product-coupons";
 import { saveCoupons } from "./radar";
 import * as schema from "./schema";
 import { ensureTracked, recordCapture } from "./track";
@@ -65,6 +67,33 @@ async function run(db: Database) {
   check("Repetir no duplica", again.own === 0 && count.length === 4 && calls > before, { again, n: count.length });
   const pass = await historyPass(db, fake, 1);
   check("El worker no repite los ya buscados", pass.products <= 1, pass);
+
+  // Cupones para lo que sigue
+  const chat = 800_000_000 + n;
+  const canal = `c:smoke_seguido_${n}`;
+  await db.insert(schema.dealChannels).values({ id: canal, kind: "channel", handle: `smokes_${n}`, title: "Prueba" });
+  await db.insert(schema.dealSubscriptions).values({ userId, channelId: canal });
+  const [mx] = (await db.execute(sql`select coalesce(max(id), 0)::int as m from deal_coupons`)) as unknown as { m: number }[];
+  await db.execute(sql`update profiles set telegram_chat_id = ${chat}, coupon_alert_last_id = ${mx!.m} where id = ${userId}`);
+  const got: string[] = [];
+  const tr = { telegram: async () => {}, email: async () => {}, telegramRich: async (c: number, h: string) => void (c === chat && got.push(h)) } as unknown as Transport;
+  let ext = 1;
+  const publish = async (t: string) => {
+    const [q] = await db.insert(schema.dealPosts).values({ channelId: canal, externalId: ext++, postedAt: new Date(), text: t }).returning();
+    await saveCoupons(db, q!.id, canal, t, []);
+  };
+  check("Sin cupones nuevos no avisa", (await notifyProductCoupons(db, "https://app.test", tr)) === 0);
+  await publish(`Paris: cupón ZZSI${n} 15% de descuento en toda la tienda`);
+  await publish(`Paris: cupón ZZZAPA${n} 20% de descuento en zapatillas`);
+  await publish(`Falabella: cupón ZZOTRA${n} 20% de descuento`);
+  await notifyProductCoupons(db, "https://app.test", tr);
+  check("Avisa solo el que sirve para el producto y la tienda", got.length === 1 && got[0]!.includes(`ZZSI${n}`) && !got[0]!.includes("ZZZAPA") && !got[0]!.includes("ZZOTRA") && got[0]!.includes("WH-CH720N"), got);
+  await notifyProductCoupons(db, "https://app.test", tr);
+  check("No lo repite", got.length === 1, got);
+  await db.execute(sql`update profiles set coupon_alerts = false where id = ${userId}`);
+  await publish(`Paris: cupón ZZNO${n} 30% de descuento`);
+  await notifyProductCoupons(db, "https://app.test", tr);
+  check("Apagado no avisa", got.length === 1, got);
 
   // Cupón en un mensaje viejo (fijado o editado)
   const channel = `c:smoke_cupon_${n}`;

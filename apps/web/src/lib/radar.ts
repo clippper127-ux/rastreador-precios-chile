@@ -1,6 +1,7 @@
 import "server-only";
 import { DEAL_CATEGORIES, dealCategories, llmAvailable, llmProviders } from "@rastreador/core";
 import { listAiKeys } from "@rastreador/db/ai-keys";
+import { productCoupons } from "@rastreador/db/product-coupons";
 import { listRequests, requestText } from "@rastreador/db/requests";
 import { recentSummaries } from "@rastreador/db/summaries";
 import { containsAnyWord } from "@rastreador/core";
@@ -43,6 +44,7 @@ export async function getRadar(userId: string, source?: string) {
     listAiKeys(d, userId),
     recentSummaries(d, userId),
     listRequests(d, userId),
+    productCoupons(d, userId).catch(() => []),
     d.select({ id: schema.botState.id }).from(schema.botState).where(and(or(eq(schema.botState.id, "ai_ready"), like(schema.botState.id, "ai:%")), gte(schema.botState.updatedAt, week))),
   ]);
   rest.catch(() => {}); // Si falla, el error sale en el await de más abajo.
@@ -118,7 +120,7 @@ export async function getRadar(userId: string, source?: string) {
     categories: dealCategories(post.text).map((c) => DEAL_CATEGORIES[c].label),
   }));
 
-  const [profile, aiKeys, summaries, requests, aiState] = await rest;
+  const [profile, aiKeys, summaries, requests, productCouponList, aiState] = await rest;
   // Palabras que no quiere ver (/bloquear en el bot, o Preferencias).
   const blocked = profile?.radarBlockWords ?? [];
   const posts = allPosts.filter((p) => !containsAnyWord(p.text, blocked));
@@ -128,6 +130,7 @@ export async function getRadar(userId: string, source?: string) {
     sources,
     only,
     posts,
+    productCoupons: productCouponList,
     requests: requests.map((r) => ({ id: r.id, text: requestText(r) })),
     keywords: profile?.radarKeywords ?? [],
     priceErrors: profile?.radarPriceErrors ?? true,
