@@ -303,7 +303,9 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
   }
 
   // Si ya estuvo a ese precio (o menos) hace días, es su precio normal, no un error.
-  if (isPriceGlitch(p) && !(check && check.realPct <= 0)) {
+  const nowPrice = dealCard({ text: p.text }).now ?? lowest;
+  const usual = (check && check.realPct <= 0) || (nowPrice != null && p.known?.some((h) => h.price <= nowPrice));
+  if (isPriceGlitch(p) && !usual) {
     score = Math.max(score, 0) + 8;
     reasons.unshift("casi seguro un error de precio");
   } else if (lowest != null && lowest < 100) {

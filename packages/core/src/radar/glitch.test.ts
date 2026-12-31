@@ -17,6 +17,8 @@ describe("error de precio evidente", () => {
     const known = [{ at: daysAgo(40), price: 2990 }, { at: daysAgo(20), price: 3490 }];
     expect(hotScore(p).score).toBeGreaterThanOrEqual(8);
     expect(hotScore({ ...p, known }).score).toBeLessThan(5);
+    expect(hotScore({ ...p, known: [known[0]!] }).reasons.join()).not.toContain("casi seguro");
+    expect(hotScore({ ...p, known: [{ at: daysAgo(40), price: 79990 }] }).reasons.join()).toContain("casi seguro");
   });
 });
 
