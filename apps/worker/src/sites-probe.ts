@@ -106,6 +106,8 @@ try {
   }
   const fixed = lost.filter((x) => x.glitch && !x.why);
   console.log(`# errores evidentes no enviados, sin filtro, por antigüedad: ${tally(fixed.map((x) => `hace ${Math.floor((Date.now() - x.p.postedAt.getTime()) / 21_600_000) * 6} h`))}`);
+  const g = sc.filter((x) => x.glitch);
+  console.log(`# errores de precio detectados ${g.length}, siguen sumando ${g.filter((x) => x.r.reasons.some((y) => y.includes("casi seguro"))).length}, a menos de $100: ${g.filter((x) => (x.p.priceNow ?? 999) < 100).length} (siguen ${g.filter((x) => (x.p.priceNow ?? 999) < 100 && x.score >= 5).length})`);
   const [last] = await q(sql`select count(*) filter (where sent_at>now()-interval '24 hours')::int as h24, count(*) filter (where notified_at is null and created_at > now()-interval '2 days')::int as pendientes from deal_matches where user_id=${u.id}`);
   console.log(`# ${JSON.stringify(last)}`);
 } finally {

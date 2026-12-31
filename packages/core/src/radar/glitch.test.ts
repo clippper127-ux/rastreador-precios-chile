@@ -12,6 +12,12 @@ describe("error de precio evidente", () => {
   it("un precio anterior inventado no es un error", () => {
     expect(isPriceGlitch({ text: "Smartwatch\n$4.990.000 -> $129.990", prices: [4990000, 129990] })).toBe(false);
   });
+  it("si ya estuvo a ese precio en el historial propio, no suma", () => {
+    const p = { text: "Freidora\n$89.990 -> $2.990", prices: [89990, 2990], discountPct: 97, flags: [], today };
+    const known = [{ at: daysAgo(40), price: 2990 }, { at: daysAgo(20), price: 3490 }];
+    expect(hotScore(p).score).toBeGreaterThanOrEqual(8);
+    expect(hotScore({ ...p, known }).score).toBeLessThan(5);
+  });
 });
 
 describe("ahorro comprobado", () => {
