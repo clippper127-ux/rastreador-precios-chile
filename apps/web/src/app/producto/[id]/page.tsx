@@ -1,4 +1,4 @@
-import { CATALOG_STORES, EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates } from "@rastreador/core";
+import { CATALOG_STORES, EXTENSION_STORES, formatCLP, MIN_COVERAGE_DAYS_FOR_VERDICT, rankJoinCandidates, storeHref } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { productCoupons } from "@rastreador/db/product-coupons";
 import { inArray } from "drizzle-orm";
@@ -366,7 +366,7 @@ function StoreRow({ listing: l, fake, split }: { listing: ListingView; fake?: st
           </div>
         )}
         <Button asChild variant="outline" size="sm">
-          <a href={l.url} target="_blank" rel="noopener noreferrer">
+          <a href={storeHref(l.url)} target="_blank" rel="noopener noreferrer">
             {stale ? "Abrir para actualizar" : "Ver en tienda"}
             <ExternalLink aria-hidden />
           </a>

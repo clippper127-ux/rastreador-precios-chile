@@ -1,5 +1,5 @@
 import { foldText } from "../search";
-import { dealCategories } from "./categories";
+import { dealCategories, type DealCategory } from "./categories";
 import type { OwnHistory } from "./prices";
 import { parseClp } from "./requests";
 
@@ -59,6 +59,24 @@ export interface StoreCoupon {
 
 const key = (s: string) => foldText(s).replace(/\.(cl|com)$/, "").replace(/[^a-z0-9]/g, "");
 
+/** Lo que el propio código dice que cubre: "SUPLEMENTOS20" no es para una licuadora. */
+const CODE_SAYS: [RegExp, DealCategory[]][] = [
+  [/suplement|creatin|protein|vitamin|farmacia|salud/, ["salud"]],
+  [/belleza|beauty|perfum|makeup|maquill|skincare/, ["belleza"]],
+  [/zapat|calzado|sneaker/, ["calzado"]],
+  [/(?<!co)moda|ropa|vestuario|jeans|polera/, ["ropa", "ropa_interior", "calzado", "accesorios"]],
+  [/juguet|lego/, ["juguetes"]],
+  [/mascota|perro|gato/, ["mascotas"]],
+  [/^bebe|panal/, ["bebe"]],
+  [/libro/, ["libros"]],
+  [/vinos?(?![a-z])|cerveza|licor/, ["supermercado"]],
+  [/deporte|sport(?!ing)|bici/, ["deporte", "calzado", "ropa"]],
+  [/tecno|celular|notebook|gamer|^tv(?![a-z])/, ["tecnologia"]],
+  [/electro/, ["electrohogar", "tecnologia"]],
+  [/mueble|colchon|deco(?![a-z])/, ["hogar"]],
+];
+const codeCategories = (code: string) => CODE_SAYS.filter(([re]) => re.test(foldText(code))).flatMap(([, cats]) => cats);
+
 /**
  * Cupón de esa tienda que podría servir para el producto. Se descarta si pide una compra mínima mayor, o si es de
  * otra categoría ("20% en calzado" para un televisor). Aun así tiene condiciones: se muestra como "puede servir".
@@ -69,7 +87,7 @@ export function couponFor(product: { title: string; price?: number | null; store
     // Sin saber qué da (o si es de otra tienda) no se sugiere.
     if (!c.benefit || !/\d/.test(c.benefit) || key(c.store) !== key(product.store)) return false;
     if (c.minPurchase && product.price && c.minPurchase > product.price) return false;
-    const wants = dealCategories(c.benefit ?? "");
+    const wants = [...dealCategories(c.benefit ?? ""), ...codeCategories(c.code)];
     return !wants.length || wants.some((x) => cats.includes(x));
   });
 }

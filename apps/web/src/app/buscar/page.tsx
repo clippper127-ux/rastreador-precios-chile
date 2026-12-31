@@ -1,4 +1,4 @@
-import { CATALOG_STORES, dropKnownFromGoogle, EXTENSION_STORES, explainError, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
+import { CATALOG_STORES, dropKnownFromGoogle, EXTENSION_STORES, explainError, GOOGLE_PREFIX, isGoogleResult, isSiteStore, isWellKnownStore, OPEN_SHOPS, eanFromQuery, formatCLP, groupResults, missingWords, mixStores, parseListingUrl, productSites, storeCounts, storeHref, styleCodes, variantChoices, withoutOneWord, type ResultGroup, type SearchResult, type StoreCoupon, type StoreDay, bestDay, couponFor, dayFits, daysForSearch, sameStore } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { activeCoupons } from "@rastreador/db/judge";
 import { Barcode, ExternalLink, SearchX } from "lucide-react";
@@ -386,7 +386,7 @@ async function Results({
 function StoreRow({ store, title, url, price }: { store: string; title: string; url: string; price?: number }) {
   return (
     <li>
-      <a href={url} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 py-2 text-sm hover:text-brand">
+      <a href={storeHref(url)} target="_blank" rel="noopener noreferrer" className="flex min-h-11 items-center gap-3 py-2 text-sm hover:text-brand">
         <span className="min-w-0 flex-1">
           <span className="font-medium">{store}</span>
           <span className="block truncate text-xs text-muted-foreground">{title}</span>

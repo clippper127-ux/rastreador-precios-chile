@@ -1,4 +1,4 @@
-import { formatCLP } from "@rastreador/core";
+import { formatCLP, storeHref } from "@rastreador/core";
 import { CircleCheck, CircleHelp, CircleX, ExternalLink, MessagesSquare, Search, Send, ShoppingCart, ThumbsUp, TrendingUp } from "lucide-react";
 import type { Metadata } from "next";
 import Form from "next/form";
@@ -258,7 +258,7 @@ function DealItem({ d }: { d: SentDeal }) {
         <span className="flex flex-wrap items-center gap-2">
           {d.buyUrl && (
             <Button asChild size="sm">
-              <a href={d.buyUrl} target="_blank" rel="noopener noreferrer">
+              <a href={storeHref(d.buyUrl)} target="_blank" rel="noopener noreferrer">
                 <ShoppingCart aria-hidden />
                 {d.store ? `Ver en ${d.store}` : "Ver oferta"}
                 <span className="sr-only"> (se abre en otra pestaña)</span>

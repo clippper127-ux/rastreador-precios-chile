@@ -1,4 +1,4 @@
-import { formatCLP, type BasketPick } from "@rastreador/core";
+import { formatCLP, storeHref, type BasketPick } from "@rastreador/core";
 import { compareShopping, groceryName, listShopping, type StoreLookup } from "@rastreador/db/shopping";
 import { searchOneStore } from "@rastreador/db/store-search";
 import { ArrowLeft, ExternalLink, Scale, ShoppingBasket, Trophy, X } from "lucide-react";
@@ -162,7 +162,7 @@ async function Compared({ items }: { items: { name: string; qty: number }[] }) {
 function Pick({ store, pick, best }: { store: string; pick: BasketPick; best: boolean }) {
   return (
     <li>
-      <a href={pick.url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 py-2 text-sm hover:text-brand">
+      <a href={storeHref(pick.url)} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between gap-3 py-2 text-sm hover:text-brand">
         <span className="min-w-0">
           <span className="font-medium">{store}</span>
           <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">

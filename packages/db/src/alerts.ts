@@ -4,6 +4,7 @@ import {
   evaluateAlerts,
   formatAlertText,
   type PriceState,
+  storeHref,
 } from "@rastreador/core";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./client";
@@ -247,7 +248,7 @@ export async function deliverPendingAlerts(
       priceCard: withCard != null && noCard != null && withCard < noCard ? withCard : undefined,
       cardName: g.card_name,
       productUrl: `${cfg.appUrl.replace(/\/+$/, "")}/producto/${g.product_id}`,
-      storeUrl: g.url,
+      storeUrl: storeHref(g.url),
       extras: await storeExtras(db, g.user_id, g.store_name).catch(() => []),
     });
 

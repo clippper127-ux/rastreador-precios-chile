@@ -1,7 +1,7 @@
 "use client";
 
 import type { Seen } from "@rastreador/db/seen";
-import { cleanBenefit, seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText, verdictText } from "@rastreador/core";
+import { cleanBenefit, seenVerdict, isGoogleResult, formatCLP, formatUnitPrice, measureLabel, parseListingUrl, storeHref, unitPriceFromTitle, type ResultGroup, type StoreCoupon, type StoreDay, dayText, verdictText } from "@rastreador/core";
 import { CalendarDays, CreditCard, ExternalLink, History, Link2, Loader2, Plus, Store, Ticket, TrendingDown, X } from "lucide-react";
 import { useState, useTransition } from "react";
 import { findGoogleStores, followGroup } from "@/app/actions";
@@ -180,7 +180,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
       </div>
       {live && (
         <a
-          href={live.url}
+          href={storeHref(live.url)}
           target="_blank"
           rel="noopener noreferrer"
           className="flex items-center justify-between gap-3 border-t bg-deal-soft px-4 py-3 text-sm font-medium text-deal sm:px-5"
@@ -238,7 +238,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                     <ul className="mt-1 divide-y">
                       {[...i.others].sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity)).map((o) => (
                         <li key={o.url}>
-                          <a href={o.url} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-2 py-1 hover:text-brand">
+                          <a href={storeHref(o.url)} target="_blank" rel="noopener noreferrer" className="flex min-h-9 items-center gap-2 py-1 hover:text-brand">
                             <span className="line-clamp-2 min-w-0 flex-1">{o.title}</span>
                             <span className="tabular font-semibold">{formatCLP(o.price)}</span>
                           </a>
@@ -287,7 +287,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
                 {i.priceCard != null && <p className="tabular text-xs text-card-price">{formatCLP(i.priceCard)} tarjeta</p>}
               </div>
               <a
-                href={i.url}
+                href={storeHref(i.url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`Abrir en ${storeNames[i.storeId] ?? i.storeId}`}
@@ -322,7 +322,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
             {e.price != null && (
               <>
                 <p className="tabular text-sm font-semibold">{formatCLP(e.price)}</p>
-                <a href={e.url} target="_blank" rel="noopener noreferrer" aria-label={`Abrir en ${e.storeName}`} className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                <a href={storeHref(e.url)} target="_blank" rel="noopener noreferrer" aria-label={`Abrir en ${e.storeName}`} className="grid size-8 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
                   <ExternalLink aria-hidden className="size-4" />
                 </a>
               </>

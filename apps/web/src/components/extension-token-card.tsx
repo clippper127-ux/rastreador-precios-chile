@@ -6,6 +6,7 @@ import { createExtensionToken, deleteExtensionToken } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { copyText } from "@/lib/copy";
 
 export function ExtensionTokenCard({ hasToken, apiUrl }: { hasToken: boolean; apiUrl: string }) {
   const [token, setToken] = useState<string | null>(null);
@@ -22,13 +23,10 @@ export function ExtensionTokenCard({ hasToken, apiUrl }: { hasToken: boolean; ap
 
   async function copy() {
     if (!token) return;
-    try {
-      await navigator.clipboard.writeText(token);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* el input queda seleccionable para copiar a mano */
-    }
+    // Si no se puede, el campo queda seleccionable para copiar a mano.
+    if (!(await copyText(token))) return;
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   return (

@@ -32,6 +32,7 @@ import {
   type CardTier,
   type DealRequest,
   type CardType,
+  storeHref,
 } from "@rastreador/core";
 import { activeCoupons, judgeDeal, type Judged } from "./judge";
 import { addShopping, compareShopping, groceryName, listShopping, shoppingLookup } from "./shopping";
@@ -61,7 +62,7 @@ export interface BotReply {
 }
 
 export const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const link = (url: string | null | undefined, text: string) => (url && /^https?:\/\//i.test(url) ? `<a href="${escHtml(url)}">${escHtml(text)}</a>` : escHtml(text));
+const link = (url: string | null | undefined, text: string) => (url && /^https?:\/\//i.test(url) ? `<a href="${escHtml(storeHref(url))}">${escHtml(text)}</a>` : escHtml(text));
 const short = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
 const base = (appUrl: string) => appUrl.replace(/\/+$/, "");
 /** Telegram rechaza botones con links que no sean públicos (http://localhost en desarrollo). */

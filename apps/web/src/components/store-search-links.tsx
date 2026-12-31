@@ -4,6 +4,7 @@ import { Check, Copy, ExternalLink, Loader2, Minus, Store, X } from "lucide-reac
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/copy";
 
 export interface StoreLink {
   id: string;
@@ -113,12 +114,8 @@ export function RetailSearch({ links, query }: { links: StoreLink[]; query: stri
 
   const [copied, setCopied] = useState(false);
   async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(location.href);
-      setCopied(true);
-    } catch {
-      /* sin permiso para copiar: queda la dirección del navegador */
-    }
+    // Si no se puede, queda la dirección del navegador.
+    if (await copyText(location.href)) setCopied(true);
   }
 
   function toggleAuto(on: boolean) {

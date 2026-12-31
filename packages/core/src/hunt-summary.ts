@@ -24,7 +24,10 @@ export const isConfirmed = (c: HuntCoupon) => c.sources.some((s) => s.works === 
 
 /** Lo que da el código, si el texto de verdad lo dice (los mensajes dejan restos como ")", "💛" o ", te queda en:"). */
 export function cleanBenefit(text?: string): string | undefined {
-  const t = text?.replace(/^[^\p{L}\d$]+/u, "").trim();
+  const t = text?.replace(/^[^\p{L}\d$]+/u, "")
+    // "(20% off pagando con CMR)": al quitar el primer paréntesis sobra el del final.
+    .replace(/^([^()]*)\)/, "$1")
+    .trim();
   // "o $53.363 llevando 2 con cupón OTRO10" habla de otro cupón.
   if (!t || /queda en|^o \$|con cup[oó]n/i.test(t) || !/\d\s?%|\$\s?\d|gratis|\d\s?x\s?\d|cuotas|descuento|dcto/i.test(t)) return undefined;
   return t.charAt(0).toUpperCase() + t.slice(1);

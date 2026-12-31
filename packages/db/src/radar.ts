@@ -56,6 +56,7 @@ import {
   type Interest,
   type RawPost,
   type Taste,
+  storeHref,
 } from "@rastreador/core";
 import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import type { Transport } from "./alerts";
@@ -613,7 +614,8 @@ export interface DealAlertInput {
 /** Aviso corto: qué producto, a qué precio, dónde comprarlo y por qué te aviso. Devuelve HTML de Telegram y texto plano (correo). */
 export function dealAlert(o: DealAlertInput): { html: string; plain: string } {
   const store = o.storeLinks[0]?.storeName ?? detectStore(o.text, o.links);
-  const buy = o.storeLinks[0]?.url ?? buyLinks(o.links, [])[0];
+  const link = o.storeLinks[0]?.url ?? buyLinks(o.links, [])[0];
+  const buy = link && storeHref(link);
   const card = dealCard({ text: o.text, previewTitle: o.previewTitle, links: [...o.storeLinks.map((l) => l.url), ...o.links], store });
   const coupons = extractCoupons(o.text);
 

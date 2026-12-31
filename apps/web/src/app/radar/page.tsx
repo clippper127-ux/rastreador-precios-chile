@@ -1,4 +1,4 @@
-import { formatCLP, isOdumHandle, postUrl } from "@rastreador/core";
+import { formatCLP, isOdumHandle, postUrl, storeHref } from "@rastreador/core";
 import { AlertTriangle, ExternalLink, MessagesSquare, PauseCircle, Radio, Tag, Trash2, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -201,7 +201,7 @@ export default async function RadarPage({ searchParams }: { searchParams: Promis
                   <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
                     {p.storeLinks.map((l) => (
                       <li key={l.url} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                        <a href={l.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1.5 font-medium hover:text-brand">
+                        <a href={storeHref(l.url)} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-1.5 font-medium hover:text-brand">
                           {l.storeName} <ExternalLink aria-hidden className="size-3.5 shrink-0" />
                         </a>
                         <TrackLinkButton url={l.url} />

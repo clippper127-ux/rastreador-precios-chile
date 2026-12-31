@@ -93,6 +93,11 @@ it("cupón de la tienda: compra mínima y categoría", () => {
   const tv = { title: "Smart TV Samsung 55 pulgadas", price: 300000, store: "Falabella.com" };
   expect(couponFor(tv, [c("ZAPA20", "20% en zapatillas"), c("MIN500", "10%", 500000), c("TODO10", "10% en toda la tienda")])?.code).toBe("TODO10");
   expect(couponFor(tv, [c("OTRA", "10%", null, "Paris")])).toBeUndefined();
+  // La categoría puede venir solo en el código.
+  const blender = { title: "Licuadora Somela Pb260 Nutriexpert", price: 27990, store: "Falabella" };
+  expect(couponFor(blender, [c("SUPLEMENTOS20", "20% off pagando con CMR")])).toBeUndefined();
+  expect(couponFor(blender, [c("ELECTRO15", "15%")])?.code).toBe("ELECTRO15");
+  expect(couponFor({ title: "Creatina suplemento 1 kg", price: 45000, store: "Falabella" }, [c("SUPLEMENTOS20", "20% off")])?.code).toBe("SUPLEMENTOS20");
 });
 
 describe("buscadores nuevos (formato real, 2026-12-24)", () => {
