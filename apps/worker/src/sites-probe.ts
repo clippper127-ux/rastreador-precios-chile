@@ -1,49 +1,83 @@
-import { solotodoSearch } from "@rastreador/core";
-import { createDb, schema, type Database } from "@rastreador/db";
-import { bringHistory, referenceHistory } from "@rastreador/db/product-history";
+import { blockedByFilters, dealCategories, historyEntries, type OwnHistory, dealId, isRepeatDeal, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
+import { createDb } from "@rastreador/db";
+import { ownHistory } from "@rastreador/db/prices";
+import { tasteOf } from "@rastreador/db/radar";
 import { sql } from "drizzle-orm";
 import { env } from "./env";
 
 /*
- * Diagnóstico del historial previo con SoloTodo real (`pnpm --filter @rastreador/worker sites:probe`): productos públicos
- * de ejemplo, en una transacción que se revierte (no guarda nada). Los registros son públicos: nada de lo que sigue alguien.
+ * Diagnóstico de los avisos de los últimos 7 días (`pnpm --filter @rastreador/worker sites:probe`). Los registros son públicos:
+ * solo totales por tipo, nunca textos, títulos, links, canales, palabras ni categorías que eligió una persona.
  */
-const db = createDb(env.databaseUrl, { max: 1 });
-const ctx = {
-  fetch: (u: string, i?: RequestInit) =>
-    fetch(u, { ...i, headers: { "user-agent": env.userAgent, ...(i?.headers as Record<string, string>) }, signal: AbortSignal.timeout(15_000) }),
-};
-class Revert extends Error {}
+const db = createDb(env.databaseUrl, { max: 2 });
+type Row = Record<string, unknown>;
+const q = async <T = Row>(s: ReturnType<typeof sql>) => (await db.execute(s)) as unknown as T[];
+const tally = (xs: string[]) =>
+  Object.entries(xs.reduce<Record<string, number>>((o, x) => ((o[x] = (o[x] ?? 0) + 1), o), {})).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${k}: ${n}`).join(" · ");
+const clean = (r: string) => r.replace(/".*"/g, '"…"').replace(/\$?[\d.,/]+/g, "N").replace(/^Coincide.*|^Pediste.*|^Baj.*/i, (m) => m.split(" ")[0]!).slice(0, 55);
+const band = (n: number | null) => (n == null ? "sin precio" : n < 1000 ? "<1 mil" : n < 5000 ? "1-5 mil" : n < 20000 ? "5-20 mil" : n < 100000 ? "20-100 mil" : ">100 mil");
+interface P { id: number; priceKeys: number[]; text: string; prices: number[]; discountPct: number | null; flags: string[]; preview: string | null; links: string[]; storeLinks: { url: string; storeName: string }[]; priceNow: number | null; reactions: number; replies: number; bad: number; views: number; forwards: number; postedAt: Date; live: string | null; hot: boolean | null; reasons: string[] | null; sent: boolean; vote: number | null; matched: boolean; notified: boolean; delay: number | null }
 
 try {
-  for (const q of ["audifonos sony wh-ch720n", "smart tv samsung 55 u8000", "notebook lenovo ideapad slim 3"]) {
-    const offers = (await solotodoSearch(q, ctx, 6)).filter((o) => o.sellerType !== "third_party");
-    // Como si se pegara el link de UNA tienda, sin su id de SoloTodo.
-    const pick = offers.find((o) => o.storeId === "hites" || o.storeId === "abcdin") ?? offers[0];
-    if (!pick) {
-      console.log(`# ${q}: sin ofertas`);
-      continue;
-    }
-    await db
-      .transaction(async (tx) => {
-        const t = tx as unknown as Database;
-        const [p] = await t.insert(schema.products).values({ canonicalName: pick.title }).returning();
-        const [l] = await t.insert(schema.listings).values({ productId: p!.id, storeId: pick.storeId, url: pick.url, title: pick.title }).onConflictDoNothing().returning();
-        if (!l) throw new Revert();
-        const ms = Date.now();
-        const r = await bringHistory(t, p!.id, ctx);
-        const [s] = (await t.execute(
-          sql`select count(*)::int as n, min(observed_at)::date::text as desde, min(price_normal) as minimo from price_snapshots where listing_id = ${l.id}`,
-        )) as unknown as Record<string, unknown>[];
-        const refs = await referenceHistory(t, p!.id, [{ url: l.url, title: l.title, storeName: pick.storeId }]);
-        const others = refs.map((x) => `${x.name}: ${x.points.length} desde ${x.points[0]?.day}, mín $${Math.min(...x.points.map((y) => y.price))}`).join(" | ");
-        console.log(`# ${pick.title.slice(0, 60)} en ${pick.storeId}: ${JSON.stringify(r)} en ${Date.now() - ms} ms · propio ${JSON.stringify(s)} · otras ${others || "ninguna"}`);
-        throw new Revert();
-      })
-      .catch((e: Error) => {
-        if (!(e instanceof Revert)) console.log(`# ${q}: error ${e.message.slice(0, 160)}`);
-      });
-  }
+  const [u] = await q<{ id: string; lvl: number; inc: string[]; exc: string[]; bw: string[]; hw: string[]; kw: string[] }>(sql`
+    select id, radar_hot_level as lvl, to_json(radar_cats_include) as inc, to_json(radar_cats_exclude) as exc, to_json(radar_block_words) as bw, to_json(radar_hot_words) as hw, to_json(radar_keywords) as kw
+    from profiles where telegram_chat_id is not null order by (select count(*) from deal_subscriptions s where s.user_id = profiles.id) desc limit 1`);
+  if (!u) throw new Error("sin perfil");
+  const level = HOT_LEVELS[(u.lvl || 2) as 1 | 2 | 3];
+  console.log(`# nivel ${u.lvl} (mín ${level.minScore}, tope ${level.dailyCap}) · incluye ${u.inc.length} · excluye ${u.exc.length} · bloqueadas ${u.bw.length} · destacadas ${u.hw.length} · buscadas ${u.kw.length}`);
+  const [v] = await q(sql`select count(*) filter (where vote=1)::int as si, count(*) filter (where vote=-1)::int as no, count(*) filter (where sent_at is not null)::int as enviadas from deal_matches where user_id=${u.id}`);
+  console.log(`# votos de siempre ${JSON.stringify(v)}`);
+  const days = await q<{ d: string; n: number }>(sql`select to_char(sent_at at time zone 'America/Santiago','MM-DD') as d, count(*)::int as n from deal_matches where user_id=${u.id} and sent_at > now()-interval '7 days' group by 1 order by 1`);
+  console.log(`# enviadas por día: ${days.map((x) => `${x.d}=${x.n}`).join(" ")}`);
+  const rows = (await q<P>(sql`
+    select p.id::int as id, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
+      p.store_links as "storeLinks", p.price_now as "priceNow", to_json(p.price_keys) as "priceKeys", p.reactions, p.replies, p.bad_reactions as bad, p.views, p.forwards, p.posted_at as "postedAt", p.live_state as live,
+      m.hot, to_json(m.reasons) as reasons, m.sent_at is not null as sent, m.vote, m.user_id is not null as matched, m.notified_at is not null as notified,
+      extract(epoch from m.sent_at - p.posted_at)/60 as delay
+    from deal_posts p join deal_subscriptions s on s.channel_id=p.channel_id and s.user_id=${u.id} and s.enabled
+    left join deal_matches m on m.post_id=p.id and m.user_id=${u.id}
+    where p.posted_at > now()-interval '7 days' and (cardinality(p.links)>0 or jsonb_array_length(p.store_links)>0) order by p.posted_at desc limit 6000`)).map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
+  const hist = new Map<number, OwnHistory>();
+  for (let i = 0; i < rows.length; i += 400) for (const [k, x] of await ownHistory(db, rows.slice(i, i + 400) as never)) hist.set(k, x);
+  const taste = await tasteOf(db, u.id, u.kw);
+  const f = { include: u.inc, exclude: u.exc, blockWords: u.bw } as never;
+  const sc = rows.map((p) => {
+    const r = hotScore({ ...p, badReactions: p.bad, hasLink: true, known: historyEntries(hist.get(p.id)) } as never, u.hw);
+    const t = tasteScore(p.text, taste, !u.inc.length);
+    const b = blockedByFilters(p.text, f);
+    return { p, r, raw: r.score, t: t.score, score: r.score > 0 ? r.score + t.score : r.score, why: b.blocked ? (b.why!.startsWith('"') ? "palabra bloqueada" : b.why === "fuera de tus categorías" ? "fuera de categorías" : "categoría excluida") : "", glitch: isPriceGlitch(p), gen: isGeneric(p.text), cat: dealCategories(p.text) };
+  });
+  const sent = sc.filter((x) => x.p.sent);
+  const desc = (name: string, xs: typeof sc) => {
+    console.log(`# == ${name}: ${xs.length}`);
+    if (!xs.length) return;
+    console.log(`#   motivos ${tally(xs.flatMap((x) => (x.p.reasons ?? x.r.reasons).flatMap((y) => y.replace(/^🔥 Oferta destacada: /, "").split(" · ")).map(clean)))}`);
+    console.log(`#   precio ${tally(xs.map((x) => band(x.p.priceNow)))}`);
+    console.log(`#   puntaje hoy ${tally(xs.map((x) => (x.score < level.minScore ? "bajo el mínimo" : x.score < level.minScore + 3 ? "justo" : "alto")))} · sin categoría reconocida ${xs.filter((x) => !x.cat.length).length} · genéricos ${xs.filter((x) => x.gen).length} · bloqueadas hoy ${xs.filter((x) => x.why).length} (${tally(xs.filter((x) => x.why).map((x) => x.why))})`);
+    console.log(`#   gusto ${tally(xs.map((x) => String(x.t)))} · estado ${tally(xs.map((x) => x.p.live ?? "sin saber"))} · con historial propio ${xs.filter((x) => hist.has(x.p.id)).length} · sin precio anterior ${xs.filter((x) => x.p.prices.length < 2).length}`);
+  };
+  console.log(`# mensajes con link: ${rows.length}`);
+  desc("enviadas", sent);
+  desc("  con 👍", sent.filter((x) => x.p.vote === 1));
+  desc("  con 👎", sent.filter((x) => x.p.vote === -1));
+  desc("  destacadas (no pedidas)", sent.filter((x) => x.p.hot));
+  desc("  no destacadas", sent.filter((x) => !x.p.hot));
+  const ds = sent.map((x) => x.p.delay!).sort((a, b) => a - b);
+  console.log(`# demora min: mediana ${ds[ds.length >> 1]?.toFixed(1)} · p90 ${ds[Math.floor(ds.length * 0.9)]?.toFixed(1)}`);
+  desc("elegidas pero frenadas al final (repetida, agotada, más barata afuera)", sc.filter((x) => x.p.matched && x.p.notified && !x.p.sent));
+  const idOf = (p: P) => dealId({ text: p.text, previewTitle: p.preview, storeLinks: p.storeLinks, links: p.links, prices: p.prices });
+  const known = sc.filter((x) => x.p.matched).map((x) => idOf(x.p));
+  const all = sc.filter((x) => !x.p.matched);
+  const rep = new Set(all.filter((x) => (x.score >= level.minScore - 1 || x.glitch) && isRepeatDeal(idOf(x.p), known)).map((x) => x.p.id));
+  console.log(`# no elegidas pero repetidas de una ya elegida: ${rep.size}`);
+  const lost = all.filter((x) => !rep.has(x.p.id));
+  desc("no elegidas con puntaje suficiente y sin filtro", lost.filter((x) => x.score >= level.minScore && !x.why));
+  desc("no elegidas con puntaje suficiente, frenadas por filtro", lost.filter((x) => x.score >= level.minScore && x.why && !x.glitch));
+  desc("frenadas solo por el gusto", lost.filter((x) => x.raw >= level.minScore && x.score < level.minScore && !x.why));
+  desc("errores de precio evidentes no enviados", lost.filter((x) => x.glitch));
+  desc("quedaron a 1 punto", lost.filter((x) => x.score === level.minScore - 1 && !x.why));
+  const [last] = await q(sql`select count(*) filter (where sent_at>now()-interval '24 hours')::int as h24, count(*) filter (where notified_at is null and created_at > now()-interval '2 days')::int as pendientes from deal_matches where user_id=${u.id}`);
+  console.log(`# ${JSON.stringify(last)}`);
 } finally {
   await db.$client.end();
 }
