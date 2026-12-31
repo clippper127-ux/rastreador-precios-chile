@@ -1178,7 +1178,7 @@ export async function scoreHotPosts(db: Database): Promise<number> {
         };
         const r = hotScore({ ...base, reactions: p.reactions, replies: p.replies, badReactions: p.badReactions, forwards: p.forwards, views: p.views, forwardRate: rates.get(p.channelId), viewsRatio: viewsRatio(p, posts), buzz: buzz.get(p.id), linkAsks: asks.get(p.id) }, profile.radarHotWords);
         const born = hotScore(base, profile.radarHotWords).score;
-        const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length);
+        const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length, r.saved);
         return { p, born: born > 0 ? born + t.score : born, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
       })
       // Solo mensajes con link para comprar: sin link es una conversación (o el aviso no te sirve para comprar).

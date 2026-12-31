@@ -62,6 +62,9 @@ export function isRepeatDeal(d: DealId, earlier: DealId[]): boolean {
   return earlier.some((e) => sameDeal(d, e) && !(d.price != null && e.price != null && d.price <= e.price * 0.95));
 }
 
+/** Ahorro comprobado, en pesos, que interesa aunque no sea de lo suyo. */
+export const BIG_SAVING = 30_000;
+
 export interface TasteVote {
   text: string;
   vote: number;
@@ -82,9 +85,10 @@ export function buildTaste(votes: TasteVote[], interests: string[]): Taste {
  * Cuánto sube o baja el puntaje de una oferta según los gustos (−8 a +3).
  * - Parecida a algo con 👎: −4. Parecida a algo con 👍: +2.
  * - Categoría con 2 o más 👎 que 👍: −3. Con 2 o más 👍 que 👎: +1.
- * - Nada que ver con lo que sigue o le gusta: −2 (`strict`: la persona no eligió categorías a mano).
+ * - Nada que ver con lo que sigue o le gusta: −2 (`strict`: la persona no eligió categorías a mano), salvo que ahorre
+ *   mucho de verdad (`saved`, ver HotResult): con pocos votos ese castigo escondía casi todo lo bueno.
  */
-export function tasteScore(text: string, taste: Taste, strict = true): { score: number; reasons: string[] } {
+export function tasteScore(text: string, taste: Taste, strict = true, saved = 0): { score: number; reasons: string[] } {
   const words = productWords(text);
   const cats = dealCategories(text);
   let score = 0;
@@ -97,7 +101,7 @@ export function tasteScore(text: string, taste: Taste, strict = true): { score: 
   const nets = cats.map((c) => taste.votes.filter((v) => v.cats.includes(c)).reduce((n, v) => n + v.vote, 0));
   if (nets.some((n) => n <= -2)) score -= 3;
   else if (nets.some((n) => n >= 2)) score += 1;
-  if (strict && taste.affinity.size && !cats.some((c) => taste.affinity.has(c))) score -= 2;
+  if (strict && taste.affinity.size && !cats.some((c) => taste.affinity.has(c)) && saved < BIG_SAVING) score -= 2;
   return { score, reasons };
 }
 

@@ -1,4 +1,4 @@
-import { blockedByFilters, dealCategories, historyEntries, type OwnHistory, dealId, isRepeatDeal, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
+import { blockedByFilters, dealCategories, historyEntries, hotGate, type OwnHistory, dealId, isRepeatDeal, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
 import { ownHistory } from "@rastreador/db/prices";
 import { tasteOf } from "@rastreador/db/radar";
@@ -16,7 +16,7 @@ const tally = (xs: string[]) =>
   Object.entries(xs.reduce<Record<string, number>>((o, x) => ((o[x] = (o[x] ?? 0) + 1), o), {})).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${k}: ${n}`).join(" · ");
 const clean = (r: string) => r.replace(/".*"/g, '"…"').replace(/\$?[\d.,/]+/g, "N").replace(/^Coincide.*|^Pediste.*|^Baj.*/i, (m) => m.split(" ")[0]!).slice(0, 55);
 const band = (n: number | null) => (n == null ? "sin precio" : n < 1000 ? "<1 mil" : n < 5000 ? "1-5 mil" : n < 20000 ? "5-20 mil" : n < 100000 ? "20-100 mil" : ">100 mil");
-interface P { id: number; priceKeys: number[]; text: string; prices: number[]; discountPct: number | null; flags: string[]; preview: string | null; links: string[]; storeLinks: { url: string; storeName: string }[]; priceNow: number | null; reactions: number; replies: number; bad: number; views: number; forwards: number; postedAt: Date; live: string | null; hot: boolean | null; reasons: string[] | null; sent: boolean; vote: number | null; matched: boolean; notified: boolean; delay: number | null }
+interface P { id: number; priceKeys: number[]; ch: string; text: string; prices: number[]; discountPct: number | null; flags: string[]; preview: string | null; links: string[]; storeLinks: { url: string; storeName: string }[]; priceNow: number | null; reactions: number; replies: number; bad: number; views: number; forwards: number; postedAt: Date; live: string | null; hot: boolean | null; reasons: string[] | null; sent: boolean; vote: number | null; matched: boolean; notified: boolean; delay: number | null }
 
 try {
   const [u] = await q<{ id: string; lvl: number; inc: string[]; exc: string[]; bw: string[]; hw: string[]; kw: string[] }>(sql`
@@ -30,7 +30,7 @@ try {
   const days = await q<{ d: string; n: number }>(sql`select to_char(sent_at at time zone 'America/Santiago','MM-DD') as d, count(*)::int as n from deal_matches where user_id=${u.id} and sent_at > now()-interval '7 days' group by 1 order by 1`);
   console.log(`# enviadas por día: ${days.map((x) => `${x.d}=${x.n}`).join(" ")}`);
   const rows = (await q<P>(sql`
-    select p.id::int as id, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
+    select p.id::int as id, p.channel_id as ch, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
       p.store_links as "storeLinks", p.price_now as "priceNow", to_json(p.price_keys) as "priceKeys", p.reactions, p.replies, p.bad_reactions as bad, p.views, p.forwards, p.posted_at as "postedAt", p.live_state as live,
       m.hot, to_json(m.reasons) as reasons, m.sent_at is not null as sent, m.vote, m.user_id is not null as matched, m.notified_at is not null as notified,
       (extract(epoch from m.sent_at - p.posted_at)/60)::float8 as delay
@@ -42,7 +42,7 @@ try {
   const taste = await tasteOf(db, u.id, u.kw);
   const f = { include: u.inc, exclude: u.exc, blockWords: u.bw } as never;
   const sc = rows.map((p) => {
-    const r = hotScore({ ...p, badReactions: p.bad, hasLink: true, known: historyEntries(hist.get(p.id)) } as never, u.hw);
+    const r = hotScore({ ...p, badReactions: p.bad, hasLink: true, today: p.postedAt, known: historyEntries(hist.get(p.id)) } as never, u.hw);
     const t = tasteScore(p.text, taste, !u.inc.length);
     const b = blockedByFilters(p.text, f);
     return { p, r, raw: r.score, t: t.score, score: r.score > 0 ? r.score + t.score : r.score, why: b.blocked ? (b.why!.startsWith('"') ? "palabra bloqueada" : b.why === "fuera de tus categorías" ? "fuera de categorías" : "categoría excluida") : "", glitch: isPriceGlitch(p), gen: isGeneric(p.text), cat: dealCategories(p.text) };
@@ -83,6 +83,29 @@ try {
   desc("frenadas solo por el gusto", lost.filter((x) => x.raw >= level.minScore && x.score < level.minScore && !x.why));
   desc("errores de precio evidentes no enviados", lost.filter((x) => x.glitch));
   desc("quedaron a 1 punto", lost.filter((x) => x.score === level.minScore - 1 && !x.why));
+  // Simulación: qué habría salido con cada umbral de ahorro, pasando por los mismos topes, repetidas y bloqueos.
+  const win = sc.filter((x) => Date.now() - x.p.postedAt.getTime() < 2.8 * 86_400_000).sort((a, b) => a.p.postedAt.getTime() - b.p.postedAt.getTime());
+  for (const min of [Infinity, 50_000, 30_000, 20_000, 15_000]) {
+    const out: { at: number; ch: string; x: (typeof sc)[number]; score: number }[] = [];
+    const ids: ReturnType<typeof idOf>[] = [];
+    let able = 0;
+    for (const x of win) {
+      if (x.why) continue;
+      const score = x.raw > 0 ? x.raw + tasteScore(x.p.text, taste, !u.inc.length, (x.r.saved ?? 0) >= min ? Infinity : 0).score : x.raw;
+      if (score < level.minScore) continue;
+      const id = idOf(x.p);
+      if (isRepeatDeal(id, ids)) continue;
+      able++;
+      const at = x.p.postedAt.getTime();
+      const n = (h: number, ch?: string) => out.filter((o) => at - o.at < h * 3_600_000 && (!ch || o.ch === ch)).length;
+      if (!x.glitch && !hotGate({ ageMin: 2, score, bornScore: score, level, used24h: n(24), used6h: n(6), channel1h: n(1, x.p.ch) })) continue;
+      ids.push(id);
+      out.push({ at, ch: x.p.ch, x, score });
+    }
+    desc(`SIMULACIÓN ahorro >= ${min}: aptas ${able}, saldrían ${(out.length / 2.8).toFixed(1)} al día`, out.map((o) => o.x));
+  }
+  const fixed = lost.filter((x) => x.glitch && !x.why);
+  console.log(`# errores evidentes no enviados, sin filtro, por antigüedad: ${tally(fixed.map((x) => `hace ${Math.floor((Date.now() - x.p.postedAt.getTime()) / 21_600_000) * 6} h`))}`);
   const [last] = await q(sql`select count(*) filter (where sent_at>now()-interval '24 hours')::int as h24, count(*) filter (where notified_at is null and created_at > now()-interval '2 days')::int as pendientes from deal_matches where user_id=${u.id}`);
   console.log(`# ${JSON.stringify(last)}`);
 } finally {

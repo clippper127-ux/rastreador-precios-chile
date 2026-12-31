@@ -110,6 +110,8 @@ export interface HotInput {
 export interface HotResult {
   score: number;
   reasons: string[];
+  /** Pesos que ahorra de verdad contra su precio más bajo comprobado (sin historial o genérico: no se sabe). */
+  saved?: number;
 }
 
 function wordHits(text: string, words: string[]): string[] {
@@ -306,7 +308,8 @@ export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
     score = Math.min(score, 3);
   }
 
-  return { score, reasons };
+  const saved = !generic && !inflated && check && check.realPct > 0 ? check.refMin - check.now : undefined;
+  return { score, reasons, ...(saved && { saved }) };
 }
 
 /** Huella para no avisar la misma oferta repetida en varios grupos: primer link de tienda o el inicio del texto. */
