@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildTaste, dealId, isRepeatDeal, sameDeal, tasteScore } from "./taste";
+import { BIG_SAVING, buildTaste, dealId, isRepeatDeal, sameDeal, tasteScore } from "./taste";
 
 const deal = (text: string, url?: string, prices: number[] = []) => dealId({ text, storeLinks: url ? [{ url }] : [], links: [], prices });
 
@@ -34,6 +34,10 @@ describe("gustos", () => {
     expect(tasteScore("Audífonos Sony inalámbricos WH", taste).score).toBeGreaterThan(0);
     expect(tasteScore("Monitor LG 27", taste).score).toBe(0);
     expect(tasteScore("Sábanas king", taste).score).toBe(-2);
+    // Ahorro grande y comprobado: pasa aunque no sea de lo suyo; lo que rechazó sigue restando.
+    expect(tasteScore("Sábanas king", taste, true, BIG_SAVING).score).toBe(0);
+    expect(tasteScore("Sábanas king", taste, true, BIG_SAVING - 1).score).toBe(-2);
+    expect(tasteScore("Perfume Carolina Herrera", taste, true, 100_000).score).toBeLessThanOrEqual(-3);
   });
   it("sin votos ni seguidos no cambia nada", () => expect(tasteScore("Sábanas king", buildTaste([], [])).score).toBe(0));
 });

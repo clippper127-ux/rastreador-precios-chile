@@ -179,7 +179,9 @@ export function isPriceGlitch(p: { text: string; prices: number[] }): boolean {
   const card = dealCard({ text: p.text });
   const now = card.now ?? (p.prices.length ? Math.min(...p.prices) : undefined);
   const before = card.before ?? datedHistory(p.text).reduce((m, h) => Math.max(m, h.price), 0);
-  return now != null && before >= 30_000 && now <= before * 0.05;
+  if (now == null || before < 30_000 || now > before * 0.05) return false;
+  // "$4.990.000 → $129.990" casi siempre es un precio anterior inventado; y si ya estuvo a ese precio, no es un error.
+  return now < 50_000 && (historyCheck(p.text)?.realPct ?? 1) > 0;
 }
 
 export function hotScore(p: HotInput, extraWords: string[] = []): HotResult {
