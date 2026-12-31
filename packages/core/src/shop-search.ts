@@ -1,7 +1,7 @@
 import { createShopifyAdapter } from "./adapters/shopify";
 import { siteStoreId } from "./adapters/generic";
 import { AdapterError, looksBlocked, type AdapterContext } from "./adapter";
-import { EXTENSION_STORES, falabellaFromSearchItem, isInternationalItem } from "./capture";
+import { EXTENSION_STORES, falabellaFromNextData, falabellaFromSearchItem, isInternationalItem } from "./capture";
 import { failure, type LlmProvider } from "./llm";
 import { toCLP } from "./price";
 import type { DealCategory } from "./radar/categories";
@@ -39,11 +39,20 @@ export function parseFalabellaSearch(html: string, storeId: "falabella" | "sodim
   const store = EXTENSION_STORES.find((s) => s.id === storeId)!;
   const raw = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
   if (!raw) return [];
-  let results: unknown;
+  let data: { props?: { pageProps?: { results?: unknown; productData?: { id?: string; slug?: string; isOutOfStock?: boolean; internationalShipping?: { applicable?: boolean } } } } };
   try {
-    results = (JSON.parse(raw) as { props?: { pageProps?: { results?: unknown } } }).props?.pageProps?.results;
+    data = JSON.parse(raw) as typeof data;
   } catch {
     return [];
+  }
+  const results = data.props?.pageProps?.results;
+  // Si la búsqueda calza con un solo producto, Falabella salta directo a su ficha (que además sí dice si hay stock).
+  const pd = data.props?.pageProps?.productData;
+  if (!results && storeId === "falabella" && pd?.id && /^\d+$/.test(pd.id)) {
+    const url = `https://www.falabella.com/falabella-cl/product/${pd.id}${pd.slug && /^[\w-]+$/.test(pd.slug) ? `/${pd.slug}` : ""}`;
+    const c = falabellaFromNextData(data, url, store);
+    if (!c || (c.priceNormal == null && c.priceOffer == null && c.priceCard == null)) return [];
+    return [{ ...c, ...(pd.isOutOfStock === true && { stockStatus: "out_of_stock" as const }), url: normalizeListingUrl(url), storeId, ...(pd.internationalShipping?.applicable === true && { international: true }) }];
   }
   if (!Array.isArray(results)) return [];
   const out: SearchResult[] = [];

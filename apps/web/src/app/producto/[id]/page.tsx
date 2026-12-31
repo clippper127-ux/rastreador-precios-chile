@@ -36,7 +36,7 @@ const STOCK: Record<string, { label: string; variant: "deal" | "danger" | "cauti
   preorder: { label: "Preventa", variant: "caution" },
   out_of_stock: { label: "Sin stock", variant: "danger" },
   discontinued: { label: "Descontinuado", variant: "danger" },
-  unknown: { label: "Stock desconocido", variant: "outline" },
+  unknown: { label: "Stock sin confirmar", variant: "outline" },
 };
 
 const SOURCE: Record<string, string> = {
@@ -343,6 +343,7 @@ function StoreRow({ listing: l, fake, split }: { listing: ListingView; fake?: st
           ) : (
             <>
               <Badge variant={stock.variant}>{stock.label}</Badge>
+              {l.stockStatus === "unknown" && <span>{viaExtension ? "Se confirma al abrir la ficha con la extensión ·" : "La tienda no lo informa ·"}</span>}
               {fake && (
                 <Badge variant="caution" title={fake}>
                   <TriangleAlert aria-hidden /> Descuento dudoso

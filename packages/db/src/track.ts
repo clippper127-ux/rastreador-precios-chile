@@ -140,6 +140,8 @@ export async function recordCapture(
   const listing = await db.query.listings.findFirst({ where: eq(schema.listings.id, listingId) });
   if (!listing) return { changed: false };
 
+  // Los listados de algunas tiendas (Falabella) no dicen si hay stock. Si ya se había confirmado que hay, se mantiene.
+  if (cap.stockStatus === "unknown" && listing.stockStatus === "in_stock") cap = { ...cap, stockStatus: "in_stock" };
   const prev = {
     priceNormal: listing.priceNormal ?? undefined,
     priceOffer: listing.priceOffer ?? undefined,

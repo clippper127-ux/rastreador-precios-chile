@@ -124,3 +124,17 @@ it("ficha de Google: links directos de tiendas chilenas, limpios y por precio", 
 it("ficha de Falabella con «prod» (la que enlaza Google) se puede seguir", () => {
   expect(parseListingUrl("https://www.falabella.com/falabella-cl/product/prod103942535/Audifonos")).toMatchObject({ ok: true, storeId: "falabella" });
 });
+
+describe("Falabella salta a la ficha cuando hay un solo resultado", () => {
+  const ficha = (pd: object, purchaseable = true) =>
+    `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+      props: { pageProps: { productData: { id: "155599873", slug: "licuadora-somela", name: "Licuadora", brandName: "SOMELA", primaryVariantId: "155599874", isOutOfStock: false, internationalShipping: { applicable: false }, variants: [{ id: "155599874", name: "Licuadora Somela PB260", isPurchaseable: purchaseable, prices: [{ type: "internetPrice", price: ["27.990"] }, { type: "normalPrice", price: ["34.990"], crossed: true }] }], ...pd } } },
+    })}</script>`;
+  it("la lee como un resultado, con su stock", () =>
+    expect(parseFalabellaSearch(ficha({}))).toMatchObject([{ storeId: "falabella", url: "https://falabella.com/falabella-cl/product/155599873/licuadora-somela", title: "Licuadora Somela PB260", priceNormal: 34990, priceOffer: 27990, stockStatus: "in_stock" }]));
+  it("sin stock e internacional", () => {
+    expect(parseFalabellaSearch(ficha({ isOutOfStock: true }))[0]?.stockStatus).toBe("out_of_stock");
+    expect(parseFalabellaSearch(ficha({}, false))[0]?.stockStatus).toBe("out_of_stock");
+    expect(parseFalabellaSearch(ficha({ internationalShipping: { applicable: true } }))[0]?.international).toBe(true);
+  });
+});
