@@ -6,7 +6,9 @@ import {
   dealId,
   DEAL_CATEGORIES,
   DEAL_CATEGORY_IDS,
+  COUPON_FRESH_DAYS,
   couponFor,
+  isStaleCoupon,
   detectStore,
   type StoreCoupon,
   onlyAsBrand,
@@ -238,7 +240,7 @@ export async function couponsReply(db: Database, userId: string, appUrl: string,
           and(
             inArray(schema.dealCoupons.channelId, ids),
             isNull(schema.dealCoupons.expiredAt),
-            gte(schema.dealCoupons.lastSeenAt, new Date(Date.now() - 14 * 86_400_000)),
+            gte(schema.dealCoupons.lastSeenAt, new Date(Date.now() - COUPON_FRESH_DAYS * 86_400_000)),
             matches(term, [schema.dealCoupons.code, schema.dealCoupons.store, schema.dealCoupons.benefit]),
           ),
         )
@@ -251,7 +253,7 @@ export async function couponsReply(db: Database, userId: string, appUrl: string,
   if (!rows.length)
     return {
       count: 0,
-      html: `🎟️ No hay cupones ${term ? `de "${escHtml(term)}" ` : ""}en tus canales en los últimos 14 días.${term ? "" : "\nPrueba /buscar y el nombre de una tienda."}`,
+      html: `🎟️ No hay cupones ${term ? `de "${escHtml(term)}" ` : ""}en tus canales en los últimos ${COUPON_FRESH_DAYS} días.${term ? "" : "\nPrueba /buscar y el nombre de una tienda."}`,
       buttons,
     };
   const blocks = rows.map(({ c, ch, ext }) => {
@@ -396,7 +398,10 @@ const dayMonth = (d: string) => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7
 
 /** Resultado de una búsqueda para leer en el chat: de qué tienda es, qué da cada descuento, en qué aplica y hasta cuándo. */
 export function huntReplyFrom(items: HuntItem[], term: string, url: string, done: boolean, today = chileToday(), product = ""): BotReply {
-  const coupons = mergeHunt(items, today).filter((c) => c.status !== "vencido");
+  const all = mergeHunt(items, today).filter((c) => c.status !== "vencido");
+  // Los de hace más de una semana no se mandan: casi nunca funcionan. En la app quedan como dudosos.
+  const coupons = all.filter((c) => !isStaleCoupon(c, today));
+  const old = all.length - coupons.length;
   const { usable, services } = splitServices(mergePromos(items, today), product);
   const live = (p: HuntPromo) => p.status === "vigente" || p.status === "proxima";
   const promos = usable.filter(live);
@@ -442,6 +447,7 @@ export function huntReplyFrom(items: HuntItem[], term: string, url: string, done
   blocks.unshift(found ? `<b>Descuentos en ${store}</b>${what}` : `No encontré descuentos vigentes en <b>${store}</b>${what}.`);
   const apart = services.filter(live).length;
   if (apart) blocks.push(`Hay ${apart} más solo para servicios: no ${apart === 1 ? "sirve" : "sirven"} para comprar “${escHtml(product)}”.`);
+  if (old) blocks.push(`<i>Dejé fuera ${old === 1 ? "1 código" : `${old} códigos`} de hace más de una semana o sin fecha.</i>`);
   if (found) blocks.push("<i>Confírmalos antes de pagar.</i>");
   if (!done) blocks.push("<i>Sigo revisando Telegram y otras fuentes: te escribo si aparece algo más.</i>");
   return { html: joinBlocks(blocks), buttons: urlButton("Ver detalle en la app", url) };
@@ -482,7 +488,7 @@ export async function finishedHuntReply(db: Database, hunt: typeof schema.coupon
   const known = hunt.auto ? await knownCodes(db, hunt.userId, hunt.id) : new Set(hunt.sentCodes);
   const fresh = new Set(
     mergeHunt(items, today)
-      .filter((c) => !known.has(c.code) && c.status !== "vencido" && (!hunt.auto || (c.status === "vigente" && c.confidence !== "baja")))
+      .filter((c) => !known.has(c.code) && c.status !== "vencido" && !isStaleCoupon(c, today) && (!hunt.auto || (c.status === "vigente" && c.confidence !== "baja")))
       .map((c) => c.code),
   );
   if (!fresh.size) return null;

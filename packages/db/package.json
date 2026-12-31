@@ -24,6 +24,7 @@
     "./usage": "./src/usage.ts",
     "./seen": "./src/seen.ts",
     "./market": "./src/market.ts",
+    "./product-history": "./src/product-history.ts",
     "./prices": "./src/prices.ts",
     "./requests": "./src/requests.ts",
     "./falabella": "./src/falabella.ts",

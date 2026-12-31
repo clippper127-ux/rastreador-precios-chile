@@ -10,6 +10,7 @@ import {
   type StockStatus,
 } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { referenceHistory, type RefSeries } from "@rastreador/db/product-history";
 import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "./db";
 import { computeInsights, saleEvents, toTimed, type Insights } from "./insights";
@@ -230,6 +231,10 @@ export interface ProductDetail {
   bestWithCard?: number;
   best?: ListingView;
   insights: Insights;
+  /** Historial de otras fuentes (SoloTodo en otras tiendas, canales, más bajo registrado). */
+  references: RefSeries[];
+  /** Ya se buscó su historial previo. */
+  historyTried: boolean;
 }
 
 /** Detalle de un producto que sigo. Devuelve null si no es mío (404). */
@@ -252,13 +257,11 @@ export async function getProductDetail(userId: string, productId: string): Promi
   const listings = links.map((l) => toView(l.listing, stores));
   const ids = listings.map((l) => l.id);
 
-  const snaps = ids.length
-    ? await d
-        .select()
-        .from(schema.priceSnapshots)
-        .where(inArray(schema.priceSnapshots.listingId, ids))
-        .orderBy(asc(schema.priceSnapshots.observedAt))
-    : [];
+  const [snaps, references] = await Promise.all([
+    ids.length ? d.select().from(schema.priceSnapshots).where(inArray(schema.priceSnapshots.listingId, ids)).orderBy(asc(schema.priceSnapshots.observedAt)) : [],
+    // Es un extra: si falla, el producto se ve igual.
+    referenceHistory(d, productId, links.map((l) => ({ url: l.listing.url, title: l.listing.title, storeName: stores.get(l.listing.storeId)?.name ?? l.listing.storeId }))).catch(() => []),
+  ]);
 
   const history: HistoryPoint[] = snaps.map((s) => {
     const p = { priceNormal: s.priceNormal ?? undefined, priceOffer: s.priceOffer ?? undefined, priceCard: s.priceCard ?? undefined };
@@ -317,6 +320,8 @@ export async function getProductDetail(userId: string, productId: string): Promi
     bestWithCard: minBy(listings, (l) => l.bestWithCard)?.bestWithCard,
     best,
     insights,
+    references,
+    historyTried: row.product.historyTriedAt != null,
   };
 }
 

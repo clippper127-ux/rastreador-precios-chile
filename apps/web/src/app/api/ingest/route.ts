@@ -1,7 +1,8 @@
 import { bestPriceNoCard, parseListingUrl, sanitizeCapture } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { bringHistory } from "@rastreador/db/product-history";
 import { and, asc, eq, gte } from "drizzle-orm";
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { userIdFromToken } from "@/lib/extension-token";
 import { deliverSoon } from "@/lib/notify";
@@ -63,6 +64,7 @@ export async function POST(request: NextRequest) {
     const ids = await ensureTracked(d, userId, parsed, capture);
     listing = await d.query.listings.findFirst({ where: eq(schema.listings.id, ids.listingId) });
     followed = true;
+    after(() => bringHistory(d, ids.productId).catch(() => {}));
   }
   const { changed } = await recordCapture(d, listing!.id, capture, "extension", userId);
   if (changed) deliverSoon();

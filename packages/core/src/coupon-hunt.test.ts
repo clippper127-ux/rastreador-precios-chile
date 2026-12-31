@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { HUNT_ANGLES, chileToday, huntPrompt, huntTarget, mergeHunt, normalizeCode, parseHuntAnswer, type HuntCandidate } from "./coupon-hunt";
+import {
+  HUNT_ANGLES,
+  chileToday,
+  huntPrompt,
+  huntTarget,
+  mergeHunt,
+  normalizeCode,
+  parseHuntAnswer,
+  type HuntCandidate,
+  isStaleCoupon,
+  type HuntItem,
+} from "./coupon-hunt";
 
 const TODAY = "2026-12-19";
 
@@ -223,5 +234,18 @@ describe("campañas con tarjetas y bancos", () => {
     expect(p).toContain('"cupones"');
     expect(p).toContain('}],"campanas":[{');
     expect(p.trimEnd().endsWith("}]}")).toBe(true);
+  });
+});
+
+describe("cupones viejos", () => {
+  const c = (code: string, date?: string, extra: object = {}): HuntItem => ({ code, store: "Paris", source: { kind: "telegram", title: "Canal", date, works: null }, ...extra }) as HuntItem;
+  const today = "2026-12-31";
+  it("de hace 15 días y sin vigencia no es vigente aunque salga en varias fuentes", () => {
+    const [r] = mergeHunt([c("VIEJO15", "2026-12-16"), { ...c("VIEJO15", "2026-12-16"), source: { kind: "oficial", title: "Paris", url: "https://www.paris.cl/x", date: "2026-12-15", works: null } } as HuntItem], today);
+    expect([r!.status, r!.confidence, isStaleCoupon(r!, today)]).toEqual(["dudoso", "baja", true]);
+  });
+  it("con vigencia escrita sigue valiendo; reciente también; sin fecha no", () => {
+    const by = Object.fromEntries(mergeHunt([c("NAVIDAD", "2026-12-10", { validUntil: "2027-01-05" }), c("NUEVO", "2026-12-30"), c("SINFECHA")], today).map((x) => [x.code, isStaleCoupon(x, today)]));
+    expect(by).toEqual({ NAVIDAD: false, NUEVO: false, SINFECHA: true });
   });
 });

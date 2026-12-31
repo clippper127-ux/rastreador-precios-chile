@@ -18,13 +18,14 @@ import { ManualPriceForm } from "@/components/manual-price-form";
 import { AddLinkForm, RenameProductForm } from "@/components/manual-product-forms";
 import { PriceBlock } from "@/components/price-block";
 import { VerdictPanel } from "@/components/verdict";
+import { RefreshWhileNew } from "@/components/refresh-while-new";
 import { PriceHistoryChart } from "@/components/price-history-chart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { requireUser } from "@/lib/supabase/server";
 import { isStale, timeAgo } from "@/lib/time";
-import { getProductDetail, type ListingView } from "@/lib/watches";
+import { getProductDetail, type ListingView, type ProductDetail } from "@/lib/watches";
 
 export const metadata: Metadata = { title: "Producto" };
 
@@ -106,6 +107,8 @@ export default async function ProductoPage({
         </div>
       )}
 
+      {nuevo && !p.historyTried && <RefreshWhileNew />}
+
       {(unida || separada) && (
         <div role="status" className="flex gap-3 rounded-xl bg-deal-soft p-4 text-sm text-deal">
           <Check aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -180,20 +183,24 @@ export default async function ProductoPage({
       <Card>
         <CardHeader>
           <CardTitle>Historial de precio</CardTitle>
-          <CardDescription>Cada línea es una tienda. Solo guardamos un punto cuando el precio o el stock cambian.</CardDescription>
+          <CardDescription>Cada línea es una tienda. Las punteadas son de otras fuentes: sirven para comparar, no activan avisos.</CardDescription>
         </CardHeader>
         <CardContent>
           <PriceHistoryChart
-            listings={p.listings.map((l) => ({
-              id: l.id,
-              storeName: l.storeName,
-              lastCheckedAt: l.lastCheckedAt?.getTime() ?? null,
-              current: { noCard: l.bestNoCard, withCard: l.bestWithCard },
-            }))}
-            points={p.history}
+            listings={[
+              ...p.listings.map((l) => ({
+                id: l.id,
+                storeName: l.storeName,
+                lastCheckedAt: l.lastCheckedAt?.getTime() ?? null,
+                current: { noCard: l.bestNoCard, withCard: l.bestWithCard },
+              })),
+              ...p.references.map((r) => ({ id: r.id, storeName: r.name, lastCheckedAt: null, reference: true })),
+            ]}
+            points={[...p.history, ...p.references.flatMap((r) => r.points.map((x) => ({ t: Date.parse(`${x.day}T12:00:00-03:00`), listingId: r.id, noCard: x.price, withCard: x.price })))]}
             allTimeMin={p.allTimeMin?.price}
             targetPrice={p.targetPrice}
           />
+          <HistorySources p={p} loading={!!nuevo && !p.historyTried} />
         </CardContent>
       </Card>
 
@@ -252,6 +259,39 @@ export default async function ProductoPage({
           </CardContent>
         </Card>
       </section>
+    </div>
+  );
+}
+
+/** De dónde viene el historial, y el mínimo que tuvo fuera de las tiendas que sigues. */
+function HistorySources({ p, loading }: { p: ProductDetail; loading: boolean }) {
+  const all = p.references.flatMap((r) => r.points.map((x) => ({ ...x, name: r.name })));
+  const min = all.length ? all.reduce((a, b) => (b.price < a.price ? b : a)) : undefined;
+  const first = [...p.history.map((h) => h.t), ...all.map((x) => Date.parse(x.day))].reduce((a, b) => Math.min(a, b), Infinity);
+  const date = (t: number) => new Date(t).toLocaleDateString("es-CL", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return (
+    <div className="mt-4 flex flex-col gap-2 border-t pt-4 text-sm">
+      {loading && (
+        <p role="status" className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 aria-hidden className="size-4 animate-spin" />
+          Buscando su historial en SoloTodo y en tus canales… aparece solo.
+        </p>
+      )}
+      {min && (
+        <p>
+          En otras fuentes estuvo a <strong className="tabular font-semibold">{formatCLP(min.price)}</strong> el {date(Date.parse(min.day))} · {min.name}
+        </p>
+      )}
+      {Number.isFinite(first) && <p className="text-muted-foreground">Hay precios desde el {date(first)}.</p>}
+      {!loading && !p.references.length && p.history.length < 2 && <p className="text-muted-foreground">No encontré precios anteriores de este producto. Se irá armando desde hoy.</p>}
+      <a
+        href={`https://knasta.cl/results?q=${encodeURIComponent(p.name.split(/\s+/).slice(0, 8).join(" "))}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex w-fit items-center gap-1 text-brand hover:underline"
+      >
+        Buscar su historial en Knasta <ExternalLink aria-hidden className="size-3.5" />
+      </a>
     </div>
   );
 }

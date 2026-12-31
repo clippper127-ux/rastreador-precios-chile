@@ -196,6 +196,8 @@ export const products = pgTable(
     imageUrl: text("image_url"),
     unitQty: numeric("unit_qty"),
     unit: text("unit"),
+    /** Última vez que se buscó su historial en otras fuentes (product-history.ts). */
+    historyTriedAt: ts("history_tried_at"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("products_ean_uq").on(t.ean).where(sql`${t.ean} is not null`)],
@@ -252,6 +254,25 @@ export const listings = pgTable(
     index("listings_product_idx").on(t.productId),
     index("listings_queue_idx").on(t.nextCheckAt).where(sql`${t.status} = 'active'`),
   ],
+);
+
+/**
+ * Precios pasados del mismo producto en OTRAS fuentes: tiendas que la persona no sigue (SoloTodo) o el más bajo
+ * registrado (Apify). Solo de referencia: se muestran en el gráfico, no disparan alertas.
+ */
+export const priceRefs = pgTable(
+  "price_refs",
+  {
+    productId: uuid("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "cascade" }),
+    source: text("source").$type<"solotodo" | "registro">().notNull(),
+    /** Nombre de la tienda. */
+    store: text("store").notNull(),
+    day: date("day").notNull(),
+    price: integer("price").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.productId, t.source, t.store, t.day] })],
 );
 
 /** Historial: solo se inserta cuando cambia el precio o el stock. */

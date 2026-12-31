@@ -386,7 +386,7 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
       .returning({ id: schema.dealPosts.id });
     if (rows[0]) {
       inserted.push(rows[0].id);
-      await saveCoupons(db, rows[0].id, channelId, p.text, buy);
+      await saveCoupons(db, rows[0].id, channelId, p.text, buy, p.postedAt);
       await saveBinVerdict(db, channelId, p).catch(() => false);
       if (a.prices.length) priced.push(card);
     }
@@ -1001,7 +1001,7 @@ async function applyEdits(db: Database, channelId: string, posts: RawPost[]): Pr
     const full = { ...row, text: post.text };
     await db.update(d).set(cardColumns(full)).where(eq(d.id, id));
     await savePrices(db, [full]);
-    await saveCoupons(db, id, channelId, post.text, row.links);
+    await saveCoupons(db, id, channelId, post.text, row.links, row.postedAt);
   }
 }
 
@@ -1250,7 +1250,7 @@ export async function savePinned(db: Database, chatId: number, posts: RawPost[])
 // ─── Cupones ──────────────────────────────────────────────────────────────────
 
 /** Guarda los cupones del mensaje (uno por código y tienda; si se repite, se actualiza cuándo se vio). */
-export async function saveCoupons(db: Database, postId: number, channelId: string, text: string, links: string[]): Promise<number> {
+export async function saveCoupons(db: Database, postId: number, channelId: string, text: string, links: string[], at = new Date()): Promise<number> {
   // BIN de descuentos bancarios ("tarjetas que empiecen con 4567 89") del mismo mensaje.
   await saveBins(db, postId, channelId, text, links).catch(() => 0);
   // "KARY10 ya no funciona": si el mensaje dice que un código conocido murió, se marca como no disponible.
@@ -1277,25 +1277,26 @@ export async function saveCoupons(db: Database, postId: number, channelId: strin
       // Sin tienda en este mensaje, pero el código ya se conoce con tienda: se actualiza ese.
       const known = await db
         .update(schema.dealCoupons)
-        .set({ lastSeenAt: new Date() })
+        .set({ lastSeenAt: sql`greatest(${schema.dealCoupons.lastSeenAt}, ${at.toISOString()}::timestamptz)` })
         .where(and(eq(schema.dealCoupons.code, c.code), sql`${schema.dealCoupons.storeKey} <> ''`))
         .returning({ id: schema.dealCoupons.id });
       if (known.length) continue;
     }
     await db
       .insert(schema.dealCoupons)
-      .values({ code: c.code, store, storeKey: store ?? "", benefit: c.benefit ?? null, minPurchase: c.minPurchase ?? null, postId, channelId })
+      .values({ code: c.code, store, storeKey: store ?? "", benefit: c.benefit ?? null, minPurchase: c.minPurchase ?? null, postId, channelId, firstSeenAt: at, lastSeenAt: at })
       .onConflictDoUpdate({
         target: [schema.dealCoupons.code, schema.dealCoupons.storeKey],
         set: {
-          lastSeenAt: new Date(),
-          postId,
-          channelId,
+          // Un mensaje viejo (fijado o editado) no vuelve "reciente" al cupón.
+          lastSeenAt: sql`greatest(${schema.dealCoupons.lastSeenAt}, excluded.last_seen_at)`,
+          postId: sql`case when excluded.last_seen_at >= ${schema.dealCoupons.lastSeenAt} then excluded.post_id else ${schema.dealCoupons.postId} end`,
+          channelId: sql`case when excluded.last_seen_at >= ${schema.dealCoupons.lastSeenAt} then excluded.channel_id else ${schema.dealCoupons.channelId} end`,
           benefit: sql`coalesce(excluded.benefit, ${schema.dealCoupons.benefit})`,
           minPurchase: sql`coalesce(excluded.min_purchase, ${schema.dealCoupons.minPurchase})`,
           // Publicado de nuevo 12 h después de marcarse como no disponible: vuelve (suelen reactivarse).
-          expiredAt: sql`case when ${schema.dealCoupons.expiredAt} < now() - interval '12 hours' then null else ${schema.dealCoupons.expiredAt} end`,
-          expiredReason: sql`case when ${schema.dealCoupons.expiredAt} < now() - interval '12 hours' then null else ${schema.dealCoupons.expiredReason} end`,
+          expiredAt: sql`case when ${schema.dealCoupons.expiredAt} < excluded.last_seen_at - interval '12 hours' then null else ${schema.dealCoupons.expiredAt} end`,
+          expiredReason: sql`case when ${schema.dealCoupons.expiredAt} < excluded.last_seen_at - interval '12 hours' then null else ${schema.dealCoupons.expiredReason} end`,
         },
       });
   }
@@ -1503,11 +1504,11 @@ export async function backfillBinsOnce(db: Database): Promise<number> {
 /** Recorre mensajes ya guardados (para llenar la pestaña con lo de los últimos días). */
 export async function backfillCoupons(db: Database, days = 14): Promise<number> {
   const posts = await db
-    .select({ id: schema.dealPosts.id, channelId: schema.dealPosts.channelId, text: schema.dealPosts.text, links: schema.dealPosts.links })
+    .select({ id: schema.dealPosts.id, channelId: schema.dealPosts.channelId, text: schema.dealPosts.text, links: schema.dealPosts.links, postedAt: schema.dealPosts.postedAt })
     .from(schema.dealPosts)
     .where(gte(schema.dealPosts.postedAt, new Date(Date.now() - days * 86_400_000)))
     .orderBy(schema.dealPosts.postedAt);
   let n = 0;
-  for (const p of posts) n += await saveCoupons(db, p.id, p.channelId, p.text, p.links);
+  for (const p of posts) n += await saveCoupons(db, p.id, p.channelId, p.text, p.links, p.postedAt);
   return n;
 }

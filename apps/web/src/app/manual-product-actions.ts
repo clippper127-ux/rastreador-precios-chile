@@ -2,9 +2,11 @@
 
 import { parseListingUrl, type ParsedListingUrl } from "@rastreador/core";
 import { schema } from "@rastreador/db";
+import { bringHistory } from "@rastreador/db/product-history";
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { db } from "@/lib/db";
 import { getUser } from "@/lib/supabase/server";
 import { ensureTracked } from "@/lib/track";
@@ -76,6 +78,8 @@ export async function createManualProduct(_prev: ManualProductResult, formData: 
     await d.delete(schema.watches).where(and(eq(schema.watches.userId, user.id), eq(schema.watches.productId, productId)));
     await d.delete(schema.products).where(eq(schema.products.id, productId));
   }
+  const target = kept.length ? productId : other;
+  if (target) after(() => bringHistory(db(), target).catch(() => undefined));
   revalidatePath("/seguimientos");
   redirect(`/producto/${kept.length ? productId : other}?nuevo=1`);
 }
@@ -101,6 +105,7 @@ export async function addLinkToProduct(productId: string, _prev: ManualProductRe
     const ids = await ensureTracked(d, user.id, ref, undefined, productId);
     if (ids.productId !== productId) elsewhere.push(ref.storeName);
   }
+  after(() => bringHistory(db(), productId).catch(() => undefined));
   revalidatePath(`/producto/${productId}`);
   revalidatePath("/seguimientos");
   if (elsewhere.length) {

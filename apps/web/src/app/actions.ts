@@ -3,11 +3,13 @@
 import { EXTENSION_STORES, OPEN_SHOPS, adapters, siteStoreId, normalizeListingUrl, parseListingUrl, sanitizeCapture, type GoogleStoreOffer, type StockStatus } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { addSiteAndTrack, siteStoreFor } from "@rastreador/db/sites";
-import { importSoloTodoHistory, linkSoloTodo } from "@rastreador/db/solotodo";
+import { bringHistory, saveRefs } from "@rastreador/db/product-history";
+import { linkSoloTodo } from "@rastreador/db/solotodo";
 import { resolveLink } from "@rastreador/db/telegram";
 import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { db } from "@/lib/db";
 import { issueExtensionToken, revokeExtensionToken } from "@/lib/extension-token";
 import { deliverSoon } from "@/lib/notify";
@@ -18,7 +20,8 @@ import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
 /** `addSite`: el link es de una tienda que no conocemos; la web ofrece "Agregar este sitio". */
 export type TrackResult = { error: string; addSite?: string } | undefined;
 
-const SOLOTODO_UA = process.env.WORKER_USER_AGENT || "RastreadorPreciosPersonal/0.1 (uso personal; seguimiento de precios)";
+/** Historial previo, después de responder: la página del producto se abre al tiro y se actualiza sola. */
+const historyLater = (productId: string) => after(() => bringHistory(db(), productId).catch((err: Error) => console.warn("Historial previo:", err.message.slice(0, 160))));
 
 const SUPPORTED = [...adapters.map((a) => a.name), ...EXTENSION_STORES.map((s) => s.name)].join(", ");
 const REASONS: Record<string, string> = {
@@ -56,6 +59,7 @@ export async function trackUrl(rawUrl: string): Promise<TrackResult> {
   if (!store?.enabled) return { error: `${parsed.storeName} todavía no está activa.` };
 
   const { productId } = await ensureTracked(d, user.id, parsed);
+  historyLater(productId);
   revalidatePath("/seguimientos");
   redirect(`/producto/${productId}?nuevo=1`);
 }
@@ -66,6 +70,7 @@ export async function addSite(rawUrl: string): Promise<TrackResult> {
   if (!user) redirect(`/login?next=/`);
   const r = await addSiteAndTrack(db(), user.id, rawUrl);
   if (!r.ok) return { error: r.error };
+  historyLater(r.productId);
   revalidatePath("/seguimientos");
   redirect(`/producto/${r.productId}?nuevo=1`);
 }
@@ -168,6 +173,8 @@ export interface FollowItem {
   seller?: string;
   sellerType?: string;
   solotodoEntityId?: number;
+  /** Precio más bajo registrado que mostró el buscador. */
+  history?: { minPrice?: number; minDate?: string };
   /** Precio que mostró Google (no lo leyó la extensión). */
   viaGoogle?: boolean;
 }
@@ -206,17 +213,8 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
     productId ??= ids.productId;
     const viaSoloTodo = Number.isInteger(it.solotodoEntityId) && (it.solotodoEntityId ?? 0) > 0;
     if (viaSoloTodo) await linkSoloTodo(d, [{ listingId: ids.listingId, entityId: it.solotodoEntityId! }]);
-    if (viaSoloTodo) {
-      // Historial previo desde SoloTodo, antes del primer precio propio (así el gráfico no parte vacío).
-      try {
-        await importSoloTodoHistory(d, ids.listingId, it.solotodoEntityId!, {
-          fetch: (u, init) =>
-            fetch(u, { ...init, headers: { "user-agent": SOLOTODO_UA, ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(8_000) }),
-        });
-      } catch {
-        /* el worker lo reintenta en la próxima pasada */
-      }
-    }
+    // El más bajo registrado que ya trajo el buscador (Apify): se guarda como referencia.
+    if (it.history?.minPrice && it.history.minDate) await saveRefs(d, ids.productId, [{ source: "registro", store: parsed.storeName, day: String(it.history.minDate), price: Number(it.history.minPrice) }]).catch(() => {});
     if (cap) await recordCapture(d, ids.listingId, cap, viaSoloTodo || it.viaGoogle ? "feed" : parsed.mode === "server" ? "server" : "extension", user.id);
   }
   if (!productId) {
@@ -233,6 +231,7 @@ export async function followGroup(items: FollowItem[]): Promise<TrackResult> {
     if (added?.ok) productId ??= added.productId;
   }
   if (!productId) return { error: "No pudimos seguir esas publicaciones." };
+  historyLater(productId);
   revalidatePath("/seguimientos");
   redirect(`/producto/${productId}?nuevo=1`);
 }

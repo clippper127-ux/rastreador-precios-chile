@@ -5,6 +5,7 @@ import { falabellaPass } from "@rastreador/db/falabella";
 import { refreshSentDeals } from "@rastreador/db/live-deals";
 import { checkCollectionBudgets } from "@rastreador/db/collections";
 import { notifyDealMatches, pollPublicChannels } from "@rastreador/db/radar";
+import { historyPass } from "@rastreador/db/product-history";
 import { soloTodoPass } from "@rastreador/db/solotodo";
 import { processTelegramUpdates } from "@rastreador/db/telegram";
 import { eq, sql } from "drizzle-orm";
@@ -31,6 +32,11 @@ async function main() {
     } catch (err) {
       console.warn("SoloTodo no disponible:", (err as Error).message);
     }
+
+    // Historial previo de productos recién seguidos (o de antes, si nunca se buscó).
+    const previo = await historyPass(db, {
+      fetch: (u, init) => fetch(u, { ...init, headers: { "user-agent": env.userAgent, ...(init?.headers as Record<string, string>) }, signal: AbortSignal.timeout(15_000) }),
+    }).catch((err: Error) => (console.warn("Historial previo:", err.message.slice(0, 160)), { products: 0, points: 0, errors: 1 }));
 
     // Productos de Falabella que SoloTodo no tiene (ropa, hogar…): precio desde su buscador.
     let falabella = { refreshed: 0, changed: 0, missing: 0, errors: 0 };
@@ -98,6 +104,7 @@ async function main() {
         (summary.blockedStores.length ? `, bloqueadas: ${summary.blockedStores.join(", ")}` : ""),
     );
     console.log(`  solotodo: ${solotodo.refreshed} actualizados, ${solotodo.resolved} enlazados, ${solotodo.history} puntos de historial, ${solotodo.changed} cambios, ${solotodo.errors} errores`);
+    console.log(`  historial previo: ${previo.products} productos, ${previo.points} puntos, ${previo.errors} errores`);
     console.log(`  falabella (buscador): ${falabella.refreshed} actualizados, ${falabella.changed} cambios, ${falabella.missing} no encontrados, ${falabella.errors} errores`);
     console.log(`  alertas: ${delivery.sent} enviadas, ${delivery.failed} fallidas · bot: ${bot.processed} mensajes · radar: ${radar.channels} canales, ${radar.newPosts} mensajes nuevos, ${radar.notified} avisos`);
     console.log(`  ofertas enviadas: ${live.checked} revisadas, ${live.alive} siguen, ${live.up} subieron, ${live.out} agotadas, ${live.unknown} sin confirmar`);

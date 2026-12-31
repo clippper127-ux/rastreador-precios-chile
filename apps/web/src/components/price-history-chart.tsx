@@ -19,6 +19,8 @@ export interface ChartListing {
   storeName: string;
   lastCheckedAt: number | null;
   current?: { noCard?: number; withCard?: number };
+  /** Otra fuente (no una tienda que sigues): línea punteada. */
+  reference?: boolean;
 }
 export interface ChartPoint {
   t: number;
@@ -83,7 +85,7 @@ export function PriceHistoryChart({
   allTimeMin?: number;
   targetPrice?: number | null;
 }) {
-  const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("30d");
+  const [range, setRange] = useState<(typeof RANGES)[number]["id"]>("90d");
   const [basis, setBasis] = useState<"noCard" | "withCard">("noCard");
 
   const data = useMemo(() => {
@@ -187,8 +189,10 @@ export function PriceHistoryChart({
                   name={l.storeName}
                   type="stepAfter"
                   stroke={SERIES[i % SERIES.length]}
-                  strokeWidth={2}
-                  dot={false}
+                  strokeWidth={l.reference ? 1.5 : 2}
+                  strokeDasharray={l.reference ? "4 3" : undefined}
+                  // Con un solo punto no hay línea que dibujar.
+                  dot={l.reference && points.filter((p) => p.listingId === l.id).length < 3 ? { r: 3 } : false}
                   connectNulls
                   isAnimationActive={false}
                 />

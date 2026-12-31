@@ -145,10 +145,18 @@ export async function soloTodoPass(
  * (no mezcla con datos propios) y sin generar avisos (son precios pasados). Una vez por publicación.
  */
 export async function importSoloTodoHistory(db: Database, listingId: string, entityId: number, ctx: AdapterContext, days = 365): Promise<number> {
-  const listing = await db.query.listings.findFirst({ where: eq(schema.listings.id, listingId) });
-  if (!listing || listing.solotodoHistoryAt) return 0;
+  // Se reserva primero: al agregar un producto pueden coincidir la web y el worker, y quedaría duplicado.
+  const [listing] = await db
+    .update(schema.listings)
+    .set({ solotodoHistoryAt: new Date() })
+    .where(and(eq(schema.listings.id, listingId), isNull(schema.listings.solotodoHistoryAt)))
+    .returning();
+  if (!listing) return 0;
   const stStore = Number(Object.entries(SOLOTODO_STORES).find(([, id]) => id === listing.storeId)?.[0] ?? 0);
-  const regs = await solotodoHistory(entityId, ctx, new Date(Date.now() - days * 86_400_000));
+  const regs = await solotodoHistory(entityId, ctx, new Date(Date.now() - days * 86_400_000)).catch(async (err: Error) => {
+    await db.update(schema.listings).set({ solotodoHistoryAt: null }).where(eq(schema.listings.id, listingId));
+    throw err;
+  });
   const [{ first } = { first: null }] = (await db.execute(
     sql`select min(observed_at) as first from price_snapshots where listing_id = ${listingId}`,
   )) as unknown as { first: string | Date | null }[];
@@ -167,7 +175,6 @@ export async function importSoloTodoHistory(db: Database, listingId: string, ent
       })),
     );
   }
-  await db.update(schema.listings).set({ solotodoHistoryAt: new Date() }).where(eq(schema.listings.id, listingId));
   return points.length;
 }
 

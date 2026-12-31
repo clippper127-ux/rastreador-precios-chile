@@ -12,19 +12,35 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
+interface ExtraRow {
+  url: string;
+  storeId: string;
+  storeName: string;
+  viaExtension: boolean;
+  price?: number;
+  unknownStore?: boolean;
+}
+
+/**
+ * Qué se sigue al tocar "Seguir producto": todas las tiendas que lo venden ellas mismas. Si solo hay vendedores
+ * externos (o está agotado en todas), las tres publicaciones más baratas, para que el botón siempre sirva.
+ */
+export function autoPick(group: ResultGroup): string[] {
+  const real = group.items.filter((i) => !isGoogleResult(i));
+  const cheap = (list: typeof real) => [...list].sort((a, b) => (a.bestNoCard ?? Infinity) - (b.bestNoCard ?? Infinity)).slice(0, 3);
+  const inStock = real.filter((i) => i.stockStatus !== "out_of_stock");
+  const own = inStock.filter((i) => i.sellerType !== "third_party");
+  return (own.length ? own.slice(0, 10) : cheap(inStock.length ? inStock : real)).map((i) => i.url);
+}
+
 export function ResultGroupCard({ group, storeNames, query, seen, coupons, days }: { group: ResultGroup; storeNames: Record<string, string>; query: string; seen?: Seen; coupons?: Record<string, StoreCoupon>; days?: Record<string, StoreDay> }) {
-  const [selected, setSelected] = useState<Set<string>>(
-    () =>
-      new Set(
-        group.items
-          .filter((i) => !isGoogleResult(i) && ((i.stockStatus !== "out_of_stock" && i.sellerType !== "third_party") || group.items.length === 1))
-          .map((i) => i.url),
-      ),
-  );
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(autoPick(group)));
+  /** Por defecto se sigue el producto entero; elegir tiendas es opcional. */
+  const [choosing, setChoosing] = useState(false);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   // Links agregados a mano (otra tienda donde viste el mismo producto).
-  const [extra, setExtra] = useState<{ url: string; storeId: string; storeName: string; viaExtension: boolean; price?: number; unknownStore?: boolean }[]>([]);
+  const [extra, setExtra] = useState<ExtraRow[]>([]);
   const [finding, startFinding] = useTransition();
   const [findError, setFindError] = useState<string | null>(null);
   const [found, setFound] = useState(false);
@@ -57,25 +73,30 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
     setAdding(false);
   };
   /** Google muestra su propia ficha: aquí se piden los links reales de las tiendas, que sí se pueden seguir. */
-  const findStores = (productUrl: string) =>
-    startFinding(async () => {
-      setFindError(null);
-      const r = await findGoogleStores(query, productUrl);
-      if (!r.stores) return setFindError(r.error ?? "No encontramos los links.");
-      const known = new Set([...group.items, ...extra].map((i) => i.url));
-      const rows = r.stores
-        .map((s) => ({ s, p: parseListingUrl(s.url) }))
-        .filter(({ s, p }) => !known.has(p.ok ? p.url : s.url))
-        .map(({ s, p }) =>
-          p.ok
-            ? { url: p.url, storeId: p.storeId, storeName: p.storeName, viaExtension: p.mode === "extension", price: s.price }
-            : { url: s.url, storeId: "", storeName: s.store, viaExtension: false, price: s.price, unknownStore: true },
-        );
-      setFound(true);
-      setExtra((e) => [...e, ...rows]);
-      const pick = rows.filter((x) => !x.unknownStore);
-      setSelected((s) => new Set([...s, ...(pick.length ? pick : rows.slice(0, 1)).map((x) => x.url)]));
-    });
+  const loadStores = async (productUrl: string): Promise<{ rows: ExtraRow[]; picked: string[] } | undefined> => {
+    setFindError(null);
+    const r = await findGoogleStores(query, productUrl);
+    if (!r.stores) {
+      setFindError(r.error ?? "No encontramos los links.");
+      return undefined;
+    }
+    const known = new Set([...group.items, ...extra].map((i) => i.url));
+    const rows = r.stores
+      .map((s) => ({ s, p: parseListingUrl(s.url) }))
+      .filter(({ s, p }) => !known.has(p.ok ? p.url : s.url))
+      .map(({ s, p }): ExtraRow =>
+        p.ok
+          ? { url: p.url, storeId: p.storeId, storeName: p.storeName, viaExtension: p.mode === "extension", price: s.price }
+          : { url: s.url, storeId: "", storeName: s.store, viaExtension: false, price: s.price, unknownStore: true },
+      );
+    const pick = rows.filter((x) => !x.unknownStore);
+    const picked = (pick.length ? pick : rows.slice(0, 1)).map((x) => x.url);
+    setFound(true);
+    setExtra((e) => [...e, ...rows]);
+    setSelected((s) => new Set([...s, ...picked]));
+    return { rows, picked };
+  };
+  const findStores = (productUrl: string) => startFinding(async () => void (await loadStores(productUrl)));
   const toggle = (url: string) =>
     setSelected((s) => {
       const n = new Set(s);
@@ -84,12 +105,23 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
       return n;
     });
 
+  const google = group.items.find(isGoogleResult);
   const follow = () =>
     start(async () => {
       setError(null);
+      let urls = selected;
+      let rows = extra;
+      // Solo salió en Google: primero hay que conseguir el link de las tiendas.
+      if (!urls.size && google) {
+        const got = await loadStores(google.url);
+        if (!got) return;
+        if (!got.picked.length) return setError("Google no dio el link directo de ninguna tienda para seguirlo.");
+        urls = new Set(got.picked);
+        rows = got.rows;
+      }
       const items = [
-        ...group.items.filter((i) => selected.has(i.url)),
-        ...extra.filter((e) => selected.has(e.url)).map((e) => ({
+        ...group.items.filter((i) => urls.has(i.url)),
+        ...rows.filter((e) => urls.has(e.url)).map((e) => ({
           url: e.url,
           title: group.title,
           brand: group.brand,
@@ -100,7 +132,6 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
       if (r?.error) setError(r.error);
     });
 
-  const google = group.items.find(isGoogleResult);
   // Con el mejor precio que se puede pagar hoy (con tarjeta, si es más bajo).
   const best = Math.min(group.bestNoCard ?? Infinity, group.bestWithCard ?? Infinity);
   const verdict = seenVerdict(Number.isFinite(best) ? best : undefined, seen);
@@ -167,7 +198,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
           const out = i.stockStatus === "out_of_stock";
           return (
             <li key={i.url} className={cn("flex items-center gap-3 px-4 py-3 sm:px-5", out && "opacity-60")}>
-              {isGoogleResult(i) ? (
+              {!choosing ? null : isGoogleResult(i) ? (
                 <span aria-hidden className="size-4 shrink-0" />
               ) : (
                 <input
@@ -269,6 +300,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
         })}
         {extra.map((e) => (
           <li key={e.url} className="flex items-center gap-3 px-4 py-3 sm:px-5">
+            {choosing && (
             <input
               type="checkbox"
               aria-label={`Seguir en ${e.storeName}`}
@@ -276,6 +308,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
               onChange={() => toggle(e.url)}
               className="size-4 shrink-0 accent-[var(--brand)]"
             />
+            )}
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">{e.storeName}</p>
               <p className="text-xs text-muted-foreground">
@@ -317,7 +350,7 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
         <div className="border-t px-4 py-3 sm:px-5">
           <Button type="button" size="sm" variant="outline" onClick={() => findStores(google.url)} disabled={finding}>
             {finding ? <Loader2 aria-hidden className="animate-spin" /> : <Store aria-hidden />}
-            {finding ? "Buscando los links…" : "Ver links directos para seguirlo"}
+            {finding ? "Buscando los links…" : "Ver links directos"}
           </Button>
           <p className="mt-1.5 text-xs text-muted-foreground">Usa 1 de tus búsquedas gratis de Google.</p>
           {findError && (
@@ -374,10 +407,15 @@ export function ResultGroupCard({ group, storeNames, query, seen, coupons, days 
       )}
 
       <div className="mt-auto flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:px-5">
-        <Button size="sm" onClick={follow} disabled={pending || selected.size === 0}>
+        <Button size="sm" onClick={follow} disabled={pending || (selected.size === 0 && (choosing || !google))}>
           {pending ? <Loader2 aria-hidden className="animate-spin" /> : <Plus aria-hidden />}
-          {selected.size > 1 ? `Seguir en ${selected.size} tiendas` : "Seguir precio"}
+          {!choosing ? "Seguir producto" : selected.size === 1 ? "Seguir en 1 tienda" : `Seguir en ${selected.size} tiendas`}
         </Button>
+        {group.items.length + extra.length > 1 && (
+          <Button type="button" size="sm" variant="ghost" aria-expanded={choosing} onClick={() => (choosing ? (setSelected(new Set([...autoPick(group), ...extra.map((e) => e.url)])), setChoosing(false)) : setChoosing(true))}>
+            {choosing ? "Seguir en todas" : "Elegir tiendas"}
+          </Button>
+        )}
         {!adding && (
           <Button type="button" size="sm" variant="ghost" onClick={() => setAdding(true)}>
             <Link2 aria-hidden />

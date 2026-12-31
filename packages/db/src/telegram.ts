@@ -36,6 +36,7 @@ import {
 } from "./bot-replies";
 import type { Database } from "./client";
 import { claimFinishedHunts } from "./coupon-hunt";
+import { bringHistory } from "./product-history";
 import * as schema from "./schema";
 import { disableGroupRadar, enableGroupRadar, ingestGroupMessage } from "./radar";
 import { ensureTracked, takeRateLimit } from "./track";
@@ -195,9 +196,10 @@ export async function resolveLink(url: string): Promise<string> {
 
 const SUPPORTED = [...adapters.map((a) => a.name), ...EXTENSION_STORES.map((s) => s.name)].join(", ");
 
-async function handleLinks(db: Database, userId: string, urls: string[], appUrl: string, target?: number): Promise<{ text: string; tracked: number; buttons: BotButton[][] }> {
+async function handleLinks(db: Database, userId: string, urls: string[], appUrl: string, target?: number): Promise<{ text: string; tracked: number; buttons: BotButton[][]; productIds: string[] }> {
   const lines: string[] = [];
   const buttons: BotButton[][] = [];
+  const productIds: string[] = [];
   let tracked = 0;
   for (const raw of urls) {
     const url = await resolveLink(raw);
@@ -214,11 +216,12 @@ async function handleLinks(db: Database, userId: string, urls: string[], appUrl:
     const { productId } = await ensureTracked(db, userId, parsed);
     const how = parsed.mode === "server" ? "el precio llega en la próxima revisión" : "abre la ficha con la extensión para traer el precio";
     tracked++;
+    productIds.push(productId);
     lines.push(`✅ Siguiendo en ${parsed.storeName} (${how}).\n${appUrl.replace(/\/+$/, "")}/producto/${productId}`);
     if (target) lines.push((await setTarget(db, userId, productId, target)).html);
     else buttons.push([{ text: `🎯 Precio objetivo${urls.length > 1 ? ` (${parsed.storeName})` : ""}`, data: `obj:${productId}` }]);
   }
-  return { text: lines.length ? lines.join("\n\n") : `No encontré links de tiendas que siga. Por ahora: ${SUPPORTED}.`, tracked, buttons };
+  return { text: lines.length ? lines.join("\n\n") : `No encontré links de tiendas que siga. Por ahora: ${SUPPORTED}.`, tracked, buttons, productIds };
 }
 
 /**
@@ -397,9 +400,17 @@ async function handlePrivateMessage(db: Database, cfg: BotConfig, msg: TgMessage
     // "¿conviene?" + link: solo la opinión. Un link solo, o una oferta reenviada: se sigue (si se puede) y se opina.
     const reply = ask ? undefined : await handleLinks(db, owner.id, urls, cfg.appUrl, target);
     if (reply?.tracked) await sendTelegram(cfg.token, chatId, reply.text, { buttons: reply.buttons });
-    if (target) return { tracked: reply?.tracked ?? 0 };
+    // El historial previo se busca al final, para no demorar la respuesta. Si no alcanza, lo trae el worker.
+    const history = async () => {
+      for (const id of reply?.productIds.slice(0, 2) ?? []) await bringHistory(db, id).catch(() => undefined);
+    };
+    if (target) {
+      await history();
+      return { tracked: reply?.tracked ?? 0 };
+    }
     const opinion = await judgeReply(db, owner.id, cfg.appUrl, { text: msg.text ?? msg.caption ?? "", urls, ...(ask?.price && { price: ask.price }), ...(ask && ask.title.length >= 8 && { title: ask.title }) });
     await sendReply(cfg, chatId, opinion);
+    await history();
     return { tracked: reply?.tracked ?? 0 };
   }
   const answer = await answerPending(db, owner.id, owner.botPending, text);

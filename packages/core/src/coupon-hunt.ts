@@ -384,6 +384,15 @@ export function mergeHunt(items: HuntItem[], today: string): HuntCoupon[] {
 const rank = (c: HuntCoupon) => (c.status === "vigente" ? 0 : c.status === "dudoso" ? 1 : 2);
 const pick = <T>(list: HuntCandidate[], f: (c: HuntCandidate) => T | undefined) => list.map(f).find((x) => x !== undefined && x !== "");
 
+/** Días que un código sigue siendo creíble si nadie dice hasta cuándo vale. En Chile suelen durar un par de días. */
+export const COUPON_FRESH_DAYS = 7;
+
+/** Sin vigencia escrita y sin nadie que lo haya visto esta semana (o sin fecha): lo más probable es que ya no sirva. */
+export function isStaleCoupon(c: Pick<HuntCoupon, "validUntil" | "lastSeen">, today: string): boolean {
+  if (c.validUntil) return c.validUntil < today;
+  return !c.lastSeen || daysBetween(c.lastSeen, today) > COUPON_FRESH_DAYS;
+}
+
 function scoreGroup(list: HuntCandidate[], today: string): HuntCoupon {
   // Fuentes únicas (la más reciente de cada sitio).
   const byKey = new Map<string, HuntSource>();
@@ -458,9 +467,9 @@ function scoreGroup(list: HuntCandidate[], today: string): HuntCoupon {
       score += 2;
       reasons.push(`vigente hasta el ${validUntil}`);
     }
-    status = score >= 4 ? "vigente" : "dudoso";
+    status = score >= 4 && !isStaleCoupon({ validUntil, lastSeen }, today) ? "vigente" : "dudoso";
   }
-  const confidence: HuntConfidence = status === "vencido" ? "baja" : score >= 9 ? "alta" : score >= 4 ? "media" : "baja";
+  const confidence: HuntConfidence = status === "vencido" || isStaleCoupon({ validUntil, lastSeen }, today) ? "baja" : score >= 9 ? "alta" : score >= 4 ? "media" : "baja";
   const best = list.find((c) => c.source.kind === "oficial") ?? list[0]!;
   return {
     code: best.code,
