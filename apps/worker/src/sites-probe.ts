@@ -70,6 +70,9 @@ try {
   for (const x of recent) console.log(`# hora ${x.h}: ${x.n} mensajes · privados ${x.priv} · perfumes ${x.perf} · elegidos ${x.elegidos} · avisados ${x.avisados} · sin procesar ${x.sin_procesar}`);
   const pv = sc.filter((x) => (x.p as unknown as { priv: string | null }).priv);
   console.log(`# perfumes reenviados de privado: ${pv.length} · avisados ${pv.filter((x) => x.p.sent).length} · con palabra bloqueada ${pv.filter((x) => x.why).length}`);
+  // Perfumes llegados después del arreglo (1 ene, 12:00 UTC): uno por uno, solo números.
+  for (const x of sc.filter((y) => y.p.postedAt.getTime() > Date.parse("2027-01-01T12:00:00Z")))
+    console.log(`# DESPUÉS: $${x.p.priceNow ?? "?"} · dcto ${x.p.discountPct ?? "-"} · precios ${x.p.prices.length} · propio ${x.raw} · gusto ${x.t} · ahorro ${x.r.saved ?? "-"} · bloqueo ${x.why ? "sí" : "no"} · link ${link(x) ? "sí" : "no"} · ${x.r.reasons.map(clean).join(", ")}`);
   const late = await q<{ min: number; n: number }>(sql`select (extract(epoch from p.created_at - p.posted_at)/60)::int / 15 * 15 as min, count(*)::int as n from deal_posts p where p.created_at > now() - interval '14 hours' and concat(p.text, ' ', p.preview_title) ~* ${TEMA} group by 1 order by 1 limit 12`);
   console.log(`# demora en leer los perfumes (min): ${late.map((x) => `${x.min}+: ${x.n}`).join(" · ")}`);
   const ids: ReturnType<typeof dealId>[] = [];
