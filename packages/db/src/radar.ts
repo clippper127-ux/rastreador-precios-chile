@@ -380,6 +380,7 @@ export async function storePosts(db: Database, channelId: string, posts: RawPost
         links: buy,
         fingerprint: dealFingerprint(p.text, links.map((l) => l.url)),
         replyTo: p.replyTo ?? null,
+        privateFrom: p.privateFrom ?? null,
         photo: p.photo ?? imageLink(p.links) ?? null,
         previewTitle: p.previewTitle ?? null,
       })
@@ -481,6 +482,14 @@ const REPEAT_DAYS = 7;
 /** Avisos al día que son solo "error de precio" (no algo que sigue ni sus palabras). */
 const PRICE_ERRORS_PER_DAY = 5;
 const PRICE_ERROR = "Posible error de precio";
+const FORWARDED = "Reenviado de";
+/** Reenviados que llegan de a uno por hora; los demás van juntos en un resumen, para no perder ninguno ni llenar el chat. */
+const FORWARDS_PER_HOUR = 8;
+const FORWARDS_PER_DIGEST = 12;
+
+/** Un reenviado que sirve para comprar: trae link, precio, descuento o cupón (no un saludo). */
+const isForwardedDeal = (p: Pick<typeof schema.dealPosts.$inferSelect, "text" | "links" | "storeLinks" | "prices" | "discountPct">) =>
+  p.links.length > 0 || (p.storeLinks as unknown[]).length > 0 || p.prices.length > 0 || p.discountPct != null || extractCoupons(p.text).length > 0;
 
 const idOf = (p: Pick<typeof schema.dealPosts.$inferSelect, "text" | "previewTitle" | "storeLinks" | "links" | "prices">): DealId =>
   dealId({ ...p, storeLinks: p.storeLinks as { url: string }[] });
@@ -529,6 +538,7 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
         pauseRadar: pf.pauseRadar,
         radarKeywords: pf.radarKeywords,
         radarPriceErrors: pf.radarPriceErrors,
+        forwardAlerts: pf.forwardAlerts,
         radarCatsInclude: pf.radarCatsInclude,
         radarCatsExclude: pf.radarCatsExclude,
         radarBlockWords: pf.radarBlockWords,
@@ -571,10 +581,12 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
         for (const q of wanted)
           if (q.userId === sub.userId && matchesRequest({ query: q.query, maxPrice: q.maxPrice ?? undefined }, { title: post.title, price: post.priceNow, store: post.store }))
             if (await takeRateLimit(db, `pedido:${q.id}`, 6, 86_400)) asked.push(`Pediste "${requestText(q)}"`);
-      if (!m && !asked.length) continue;
+      // Reenviado desde un grupo privado: se avisa siempre, sin mirar gustos, categorías ni topes (las palabras bloqueadas sí).
+      const forwarded = post.privateFrom && profile?.forwardAlerts && isForwardedDeal(post) ? [`${FORWARDED} ${post.privateFrom}`] : [];
+      if (!m && !asked.length && !forwarded.length) continue;
       const rows = await db
         .insert(schema.dealMatches)
-        .values({ userId: sub.userId, postId: post.id, reasons: [...asked, ...(m?.reasons ?? [])], productIds: m?.productIds ?? [] })
+        .values({ userId: sub.userId, postId: post.id, reasons: [...forwarded, ...asked, ...(m?.reasons ?? [])], productIds: m?.productIds ?? [] })
         .onConflictDoNothing()
         .returning({ postId: schema.dealMatches.postId });
       matched += rows.length;
@@ -706,6 +718,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
   const stockSeen = new Map<number, DealStock>();
   const marketSeen = new Map<number, boolean>();
   const ctx = new Map<string, { recent: DealId[]; taste: Taste }>();
+  const digests = new Map<number, { userId: string; postId: number; from: string; line: string }[]>();
   for (const { match, post, channel, profile } of rows) {
     let c = ctx.get(match.userId);
     if (!c) {
@@ -745,11 +758,19 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       continue;
     }
     // ¿Otra tienda lo vende más barato ahora? Entonces no es oferta. Lo que sigue o pidió llega igual.
-    if (!match.productIds.length && !match.reasons.some((r) => r.startsWith("Pediste")) && !isPriceGlitch(post) && id.price && Date.now() < stockUntil) {
+    const forward = match.reasons.some((r) => r.startsWith(FORWARDED));
+    if (!forward && !match.productIds.length && !match.reasons.some((r) => r.startsWith("Pediste")) && !isPriceGlitch(post) && id.price && Date.now() < stockUntil) {
       const title = dealCard({ text: post.text, previewTitle: post.previewTitle, links: post.links }).title;
       if (title && !marketSeen.has(post.id))
         marketSeen.set(post.id, !!(await (opts.cheaperElsewhere ?? cheaperElsewhere)(db, { title, price: id.price, url: (post.storeLinks as { url: string }[])[0]?.url }).catch(() => undefined)));
       if (marketSeen.get(post.id)) continue;
+    }
+    if (forward && profile?.telegramChatId && transport.telegramRich && !(await takeRateLimit(db, `reenviado:${match.userId}`, FORWARDS_PER_HOUR, 3_600))) {
+      const list = digests.get(profile.telegramChatId) ?? [];
+      list.push({ userId: match.userId, postId: post.id, from: post.privateFrom ?? "", line: forwardLine(post, originalMessageUrl(channel, post.externalId)) });
+      digests.set(profile.telegramChatId, list);
+      c.recent.push(id);
+      continue;
     }
     // Lo que sigue llega siempre; el resto lleva botones para aprender qué le sirve.
     const buttons = match.productIds.length
@@ -759,6 +780,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
             { text: "👍 Me sirve", callback_data: `si:${post.id}` },
             { text: "👎 No me interesa", callback_data: `no:${post.id}` },
           ],
+          ...(forward ? [MUTE_FORWARDS] : []),
         ];
     const { html, plain } = dealAlert({
       reasons: match.reasons,
@@ -809,7 +831,34 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       continue;
     }
   }
+  for (const [chatId, list] of digests)
+    for (let i = 0; i < list.length; i += FORWARDS_PER_DIGEST) {
+      const part = list.slice(i, i + FORWARDS_PER_DIGEST);
+      const from = [...new Set(part.map((x) => x.from).filter(Boolean))].slice(0, 3).map(esc).join(", ");
+      const mine = and(eq(schema.dealMatches.userId, part[0]!.userId), inArray(schema.dealMatches.postId, part.map((x) => x.postId)));
+      try {
+        await transport.telegramRich!(chatId, `↪️ <b>${part.length === 1 ? "Otro reenviado" : `${part.length} reenviados más`}</b>${from ? ` de ${from}` : ""}\n\n${part.map((x) => x.line).join("\n\n")}`, undefined, [MUTE_FORWARDS]);
+        sent += part.length;
+        await db.update(schema.dealMatches).set({ sentAt: new Date() }).where(mine).catch(() => {});
+      } catch {
+        await db.update(schema.dealMatches).set({ notifiedAt: null }).where(mine);
+      }
+    }
   return sent;
+}
+
+const MUTE_FORWARDS = [{ text: "🔕 No avisarme de reenviados", callback_data: "reenv:off" }];
+
+/** Una oferta en el resumen de reenviados: nombre, precio y links. */
+function forwardLine(post: typeof schema.dealPosts.$inferSelect, original?: string): string {
+  const stores = post.storeLinks as { url: string; storeName: string }[];
+  const card = dealCard({ text: post.text, previewTitle: post.previewTitle, links: [...stores.map((l) => l.url), ...post.links] });
+  const link = stores[0]?.url ?? buyLinks(post.links, [])[0];
+  const buy = link && storeHref(link);
+  const title = (card.title ?? post.text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim()).slice(0, 90) || "Oferta";
+  const price = card.now ? `<b>${formatCLP(card.now)}</b>${card.before ? ` (antes ${formatCLP(card.before)}, −${card.pct}%)` : ""}` : post.discountPct ? `−${post.discountPct}%` : "";
+  const links = [buy && `<a href="${esc(buy)}">Comprar</a>`, original && `<a href="${esc(original)}">Ver mensaje</a>`].filter(Boolean).join(" · ");
+  return [`• ${esc(title)}`, [price, links].filter(Boolean).join("  ")].filter(Boolean).join("\n");
 }
 
 // ─── Grupos (vía bot) ─────────────────────────────────────────────────────────

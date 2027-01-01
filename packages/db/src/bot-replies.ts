@@ -627,6 +627,14 @@ export async function unblockReply(db: Database, userId: string, words: string[]
   return blockListReply(db, userId, `${intro}\n\n`);
 }
 
+/** Enciende o apaga los avisos de lo que reenvían desde grupos privados. */
+export async function forwardAlertsReply(db: Database, userId: string, on: boolean): Promise<BotReply> {
+  await db.update(schema.profiles).set({ forwardAlerts: on }).where(eq(schema.profiles.id, userId));
+  return on
+    ? { html: "↪️ Listo: te aviso siempre que reenvíen una oferta desde un grupo privado." }
+    : { html: "🔕 Ya no te aviso de todo lo reenviado. Lo que calce con tus gustos llega igual.", buttons: [[{ text: "↪️ Volver a avisarme", data: "reenv:on" }]] };
+}
+
 /** Enciende o apaga los avisos de cupones para lo que sigue. */
 export async function couponAlertsReply(db: Database, userId: string, on: boolean): Promise<BotReply> {
   await db.update(schema.profiles).set({ couponAlerts: on }).where(eq(schema.profiles.id, userId));
@@ -644,6 +652,7 @@ export async function muteReply(db: Database, userId: string, what: string, arg:
       .where(eq(p.id, userId));
     return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
   }
+  if (what === "reenv") return forwardAlertsReply(db, userId, arg !== "off");
   if (what === "cupseg") return couponAlertsReply(db, userId, arg !== "off");
   if (what === "nopal") return blockReply(db, userId, arg.split(",").map((w) => cleanTerm(w, 30).toLowerCase()));
   if (what === "sipal") return unblockReply(db, userId, [arg]);

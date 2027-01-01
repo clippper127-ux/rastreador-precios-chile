@@ -25,6 +25,8 @@ export interface RawPost {
   forwards?: number;
   /** El autor lo editó después de publicarlo. */
   edited?: boolean;
+  /** Nombre del canal o grupo privado desde donde alguien lo reenvió. */
+  privateFrom?: string;
   /** Id del mensaje al que responde, si es una respuesta. */
   replyTo?: number;
   /** Foto del mensaje o de la vista previa del link: URL https, o "tg" si se descarga con la cuenta dedicada. */

@@ -40,6 +40,20 @@ export function readerClient(cfg: { apiId: number; apiHash: string; session?: st
 const BAD_REACTIONS = new Set(["👎", "💩", "🤮", "🤡", "🤬", "😡", "🥱", "🖕"]);
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 
+/**
+ * Canal o grupo privado (sin @nombre público) desde donde una persona reenvió el mensaje. Telegram dice el origen solo si
+ * es un canal o un administrador anónimo: lo reenviado de un miembro común trae a esa persona, no el grupo.
+ */
+export function privateOrigin(m: Api.Message): string | undefined {
+  const from = m.fwdFrom?.fromId;
+  if (!(from instanceof Api.PeerChannel)) return undefined;
+  // Copia automática de un canal en su propio grupo de comentarios: no lo reenvió nadie.
+  if (m.fromId instanceof Api.PeerChannel && m.fromId.channelId.equals(from.channelId)) return undefined;
+  const chat = m.forward?.chat as { title?: string; username?: string; usernames?: unknown[] } | undefined;
+  if (!chat?.title || chat.username || chat.usernames?.length) return undefined;
+  return chat.title.replace(/\s+/g, " ").trim().slice(0, 60) || "un grupo privado";
+}
+
 /** Mensaje de Telegram → mensaje del radar (texto + links del texto, de los enlaces con texto y de los botones). */
 export function toRawPost(m: Api.Message): RawPost | undefined {
   const text = m.message ?? "";
@@ -61,6 +75,7 @@ export function toRawPost(m: Api.Message): RawPost | undefined {
     else reactions += r.count ?? 0;
   }
   const replyTo = m.replyTo instanceof Api.MessageReplyHeader ? m.replyTo.replyToMsgId : undefined;
+  const from = privateOrigin(m);
   // Foto del mensaje o de la vista previa del link: no se descarga aquí, solo al mandar un aviso ("tg").
   const page = m.media instanceof Api.MessageMediaWebPage && m.media.webpage instanceof Api.WebPage ? m.media.webpage : undefined;
   const photo = m.media instanceof Api.MessageMediaPhoto || page?.photo instanceof Api.Photo ? "tg" : undefined;
@@ -78,6 +93,7 @@ export function toRawPost(m: Api.Message): RawPost | undefined {
     // `editHide`: Telegram lo marca editado por una reacción o la vista previa, no por el autor.
     ...(m.editDate && !m.editHide && { edited: true }),
     replyTo,
+    ...(from && { privateFrom: from }),
     ...(photo && { photo }),
     ...(previewTitle && { previewTitle }),
   };

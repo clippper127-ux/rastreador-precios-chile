@@ -63,6 +63,34 @@ async function run(db: Database) {
   await notifyDealMatches(db, "https://app.test", fake, unknownStock);
   check("El aviso lo explica", sent.some((t) => t.includes("Más barato que nunca en tus canales")), sent);
 
+  // Reenviados desde un grupo privado: siempre, aunque no sean de sus gustos
+  sent.length = 0;
+  await db.execute(sql`update profiles set radar_cats_exclude = '{perfumes}', radar_block_words = '{peluche}' where id = ${userId}`);
+  const forward = (t: string, n: number, o: Partial<RawPost> = {}) => say(t, { links: [`https://prueba.cl/producto/reenviado-${n}`], privateFrom: "Grupo <VIP>", ...o });
+  const push = () => notifyDealMatches(db, "https://app.test", fake, { ...unknownStock, cheaperElsewhere: async () => ({ storeId: "x", price: 1 }) });
+  await forward("Perfume Armani Code Edt 125 ml\n$80.000 -> $42.990", 1);
+  await forward("Peluche oso gigante 1 metro\n$20.000 -> $9.990", 2);
+  await forward("Feliz año a todos", 3, { links: [] });
+  await say("Perfume Dior Sauvage Edt 100 ml\n$80.000 -> $70.000", { links: ["https://prueba.cl/producto/normal"] });
+  await push();
+  check("Reenviado privado: llega aunque la categoría esté silenciada", sent.length === 1 && sent[0]!.includes("Reenviado de Grupo &lt;VIP&gt;") && sent[0]!.includes("Armani"), sent);
+  await forward("Perfume Armani Code Edt 125 ml\n$80.000 -> $42.990", 1);
+  await push();
+  check("El mismo reenviado dos veces avisa una", sent.length === 1, sent);
+  const names = ["Taladro Bosch", "Silla Gamer", "Notebook Acer", "Olla Tramontina", "Bicicleta Trek", "Parlante JBL", "Mochila Head", "Cafetera Oster", "Monitor LG", "Parka Lippi", "Zapatilla Puma", "Colchon Rosen"];
+  for (const [i, n] of names.entries()) await forward(`${n} modelo oferta\n$90.000 -> $${30 + i}.990`, 10 + i);
+  sent.length = 0;
+  await push();
+  const all = sent.join("\n");
+  check("Muchos juntos: 7 sueltos y el resto en un resumen, sin perder ninguno", sent.length === 8 && names.every((n) => all.includes(n)) && sent.at(-1)!.includes("5 reenviados más"), { n: sent.length, last: sent.at(-1) });
+  await push();
+  check("No se repiten", sent.length === 8, sent.length);
+  await db.execute(sql`update profiles set forward_alerts = false where id = ${userId}`);
+  await forward("Perfume Versace Eros Edt 100 ml\n$80.000 -> $39.990", 40);
+  await push();
+  check("Apagado: vuelve a mandar el filtro", sent.length === 8, sent.slice(8));
+  await db.execute(sql`update profiles set radar_cats_exclude = '{}', radar_block_words = '{}' where id = ${userId}`);
+
   // Otra tienda más barata: no se avisa
   sent.length = 0;
   const tv = await row((await say("Smart TV Samsung 50 pulgadas UN50U8000 modelo 2026\n$500.000 -> $300.000", { links: ["https://prueba.cl/producto/un50u8000"] })).id);

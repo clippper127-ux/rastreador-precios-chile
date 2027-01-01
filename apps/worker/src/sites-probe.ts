@@ -56,6 +56,9 @@ try {
     console.log(`#   motivos ${tally(xs.flatMap((x) => x.r.reasons).map(clean))}`);
     console.log(`#   ahorro comprobado ${tally(xs.map((x) => (!x.r.saved ? "no" : x.r.saved >= 30000 ? "30 mil+" : x.r.saved >= 15000 ? "15-30" : "<15")))} · hace ${tally(xs.map((x) => `${Math.floor((Date.now() - x.p.postedAt.getTime()) / 21_600_000) * 6}h`))}`);
   }
+  const [fw] = await q(sql`select count(*) filter (where p.private_from is not null)::int as reenviados, count(distinct p.private_from)::int as origenes, count(m.sent_at) filter (where p.private_from is not null)::int as avisados, count(*)::int as mensajes
+    from deal_posts p left join deal_matches m on m.post_id = p.id and m.user_id = ${u.id} where p.created_at > now() - interval '24 hours'`);
+  console.log(`# REENVIADOS PRIVADOS 24 h: ${JSON.stringify(fw)}`);
   const ids: ReturnType<typeof dealId>[] = [];
   const out: { at: number; ch: string; saved: number; now: number }[] = [];
   let able = 0;

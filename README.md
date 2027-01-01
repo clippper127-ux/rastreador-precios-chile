@@ -219,6 +219,8 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   ficha si el producto tiene convenio Fonasa o Mi Salcobrand (`programs`), pero no publica ese precio.
 - **Seguir un producto** (`packages/db/src/product-history.ts`): "Seguir producto" sigue todas las tiendas sin elegirlas. Al agregarlo se
   busca su historial en SoloTodo (la tienda seguida y otras) y en tus canales. Knasta bloquea programas: solo va el link.
+- **Reenviados privados** (`privateOrigin` en `apps/worker/src/telegram-reader.ts`): una oferta reenviada desde un canal privado se avisa
+  siempre, salvo palabras bloqueadas; más de 8 por hora van en un resumen.
 - **Cupones para lo que sigues** (`packages/db/src/product-coupons.ts`): si tus canales publican un cupón de una tienda donde sigues
   algo y puede servirle, te avisa el bot y se ve en Radar y en la página del producto.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si

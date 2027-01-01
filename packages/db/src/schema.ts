@@ -102,6 +102,8 @@ export const profiles = pgTable("profiles", {
   /** Aviso cuando un canal publica un cupón que sirve para algo que sigue, y hasta cuál ya se revisó. */
   couponAlerts: boolean("coupon_alerts").notNull().default(true),
   couponAlertLastId: bigint("coupon_alert_last_id", { mode: "number" }).notNull().default(0),
+  /** Avisar siempre las ofertas que alguien reenvía desde un canal o grupo privado. */
+  forwardAlerts: boolean("forward_alerts").notNull().default(true),
   /** Pregunta del bot en espera de respuesta: "target:<productId>:<ms>" (ver telegram.ts). */
   botPending: text("bot_pending"),
   /** Hash SHA-256 del token de la extensión; el token en claro solo se muestra una vez. */
@@ -444,6 +446,8 @@ export const dealPosts = pgTable(
     replies: integer("replies").notNull().default(0),
     /** Huella para no avisar la misma oferta publicada en varios grupos. */
     fingerprint: text("fingerprint"),
+    /** Nombre del canal o grupo PRIVADO desde donde alguien lo reenvió (null: no es reenviado o el origen es público). */
+    privateFrom: text("private_from"),
     /** Mensaje al que responde (id de Telegram), para saber a qué oferta le piden el link. */
     replyTo: bigint("reply_to", { mode: "number" }),
     /** Foto para el aviso: URL https (canales públicos) o "tg" (se descarga con la cuenta dedicada al avisar). */
