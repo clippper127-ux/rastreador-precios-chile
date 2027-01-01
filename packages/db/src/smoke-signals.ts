@@ -71,9 +71,10 @@ async function run(db: Database) {
   await forward("Perfume Armani Code Edt 125 ml\n$80.000 -> $42.990", 1);
   await forward("Peluche oso gigante 1 metro\n$20.000 -> $9.990", 2);
   await forward("Feliz año a todos", 3, { links: [] });
+  await forward("⭐⭐⭐⭐⭐⭐\n Inscripción a VIP Premium! 🐰\n + de 400 tiendas oficiales\n✅ Canal de 40%, 60%, 80%\n✅ Canal de perfumes", 4);
   await say("Perfume Dior Sauvage Edt 100 ml\n$80.000 -> $70.000", { links: ["https://prueba.cl/producto/normal"] });
   await push();
-  check("Reenviado privado: llega aunque la categoría esté silenciada", sent.length === 1 && sent[0]!.includes("Reenviado de Grupo &lt;VIP&gt;") && sent[0]!.includes("Armani"), sent);
+  check("Reenviado privado: llega aunque la categoría esté silenciada; la publicidad del VIP no", sent.length === 1 && sent[0]!.includes("Reenviado de Grupo &lt;VIP&gt;") && sent[0]!.includes("Armani"), sent);
   await forward("Perfume Armani Code Edt 125 ml\n$80.000 -> $42.990", 1);
   await push();
   check("El mismo reenviado dos veces avisa una", sent.length === 1, sent);

@@ -162,6 +162,9 @@ export const MIN_HISTORY_DAYS = 21;
 /** Publicidad del propio canal ("Inscripción a VIP Premium… Canal de 40%, 60%, 80%"): no es una oferta. */
 const CHANNEL_AD = /inscrib|suscr[ií]b|vip\s+premium|grupo\s+vip|canal(es)?\s+vip|planes?\s+vip/i;
 
+/** Publicidad del canal. Con link a una tienda conocida es una oferta que solo trae esa frase al pie. */
+export const isChannelAd = (text: string, storeLinks = 0) => !storeLinks && CHANNEL_AD.test(text);
+
 /**
  * "Genérico Mousepad Gamer…": producto sin marca de un vendedor externo. Su precio anterior y su historial los pone el
  * mismo vendedor ($256.990 → $127.990 → $60.990 por un mousepad), así que no prueban nada.

@@ -22,6 +22,7 @@ import {
   binVerdict,
   CROWD_FORWARDS,
   historyEntries,
+  isChannelAd,
   matchesRequest,
   ownHistoryLine,
   soldOutHeader,
@@ -551,6 +552,8 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
   const wanted = await db.select().from(schema.dealRequests).where(inArray(schema.dealRequests.userId, [...new Set(allSubs.map((s) => s.sub.userId))]));
 
   for (const post of posts) {
+    // "Inscripción a VIP Premium…": ni reenviado ni por palabra clave.
+    if (isChannelAd(post.text, (post.storeLinks as unknown[]).length)) continue;
     for (const { sub, profile } of allSubs) {
       if (sub.channelId !== post.channelId) continue;
       if (post.postedAt < sub.createdAt || profile?.pauseRadar) continue;
