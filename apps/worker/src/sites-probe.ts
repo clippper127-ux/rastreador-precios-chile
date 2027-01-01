@@ -1,4 +1,4 @@
-import { blockedByFilters, dealCategories, historyEntries, type OwnHistory, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
+import { blockedByFilters, dealCategories, dealId, hotGate, isRepeatDeal, historyEntries, type OwnHistory, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
 import { ownHistory } from "@rastreador/db/prices";
 import { tasteOf } from "@rastreador/db/radar";
@@ -56,6 +56,21 @@ try {
     console.log(`#   motivos ${tally(xs.flatMap((x) => x.r.reasons).map(clean))}`);
     console.log(`#   ahorro comprobado ${tally(xs.map((x) => (!x.r.saved ? "no" : x.r.saved >= 30000 ? "30 mil+" : x.r.saved >= 15000 ? "15-30" : "<15")))} · hace ${tally(xs.map((x) => `${Math.floor((Date.now() - x.p.postedAt.getTime()) / 21_600_000) * 6}h`))}`);
   }
+  const ids: ReturnType<typeof dealId>[] = [];
+  const out: { at: number; ch: string; saved: number; now: number }[] = [];
+  let able = 0;
+  for (const x of sc.filter((y) => !y.why && link(y)).sort((a, b) => a.p.postedAt.getTime() - b.p.postedAt.getTime())) {
+    const score = x.raw > 0 ? x.raw + tasteScore(x.p.text, taste, !u.inc.length, x.r.saved).score : x.raw;
+    const id = dealId({ text: x.p.text, previewTitle: x.p.preview, storeLinks: x.p.storeLinks, links: x.p.links, prices: x.p.prices });
+    if (score < level.minScore || isRepeatDeal(id, ids)) continue;
+    able++;
+    const at = x.p.postedAt.getTime();
+    const n = (h: number, ch?: string) => out.filter((o) => at - o.at < h * 3_600_000 && (!ch || o.ch === ch)).length;
+    if (!hotGate({ ageMin: 2, score, bornScore: score, level, used24h: n(24), used6h: n(6), channel1h: n(1, x.p.ch) })) continue;
+    ids.push(id);
+    out.push({ at, ch: x.p.ch, saved: x.r.saved ?? 0, now: x.p.priceNow ?? 0 });
+  }
+  console.log(`# CON EL CAMBIO: aptos ${able} (con copias), saldrían ${out.length}: ${out.map((o) => `$${o.now} ahorra $${o.saved}`).join(" · ")}`);
 } finally {
   await db.$client.end();
 }

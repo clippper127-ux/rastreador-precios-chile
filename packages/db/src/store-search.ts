@@ -4,6 +4,7 @@ import {
   type CatalogStore,
   dealCategories,
   falabellaSearch,
+  inCategory,
   isAllowed,
   medicineWords,
   OPEN_SHOPS,
@@ -89,7 +90,7 @@ export async function searchServerStores(d: Database, q: ParsedQuery): Promise<S
 
   // Las tiendas de un rubro solo se consultan si lo buscado podría ser de ese rubro.
   const cats = dealCategories(q.raw);
-  const topical = searchable.filter((s) => !s.topic || !cats.length || cats.includes(s.topic));
+  const topical = searchable.filter((s) => !s.topic || !cats.length || inCategory(cats, s.topic));
 
   // Shopify corta (429) a la cuarta búsqueda seguida entre todas sus tiendas: un solo turno por búsqueda, 3 por minuto.
   let shopify: Promise<boolean> | undefined;

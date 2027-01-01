@@ -412,6 +412,7 @@ const PRICE_CAP: Partial<Record<DealCategory, number>> = {
   ropa: 1_200_000,
   calzado: 500_000,
   belleza: 400_000,
+  perfumes: 400_000,
   salud: 300_000,
   supermercado: 300_000,
   mascotas: 300_000,

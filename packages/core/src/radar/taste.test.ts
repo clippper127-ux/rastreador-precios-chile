@@ -30,14 +30,14 @@ describe("gustos", () => {
   );
   it("baja lo que se rechaza y lo ajeno; sube lo que gusta", () => {
     expect(tasteScore("Labial Maybelline mate rojo", taste).score).toBeLessThanOrEqual(-7);
-    expect(tasteScore("Perfume Carolina Herrera", taste).score).toBeLessThanOrEqual(-3);
+    expect(tasteScore("Crema Nivea facial", taste).score).toBeLessThanOrEqual(-3);
     expect(tasteScore("Audífonos Sony inalámbricos WH", taste).score).toBeGreaterThan(0);
     expect(tasteScore("Monitor LG 27", taste).score).toBe(0);
     expect(tasteScore("Sábanas king", taste).score).toBe(-2);
     // Ahorro grande y comprobado: pasa aunque no sea de lo suyo; lo que rechazó sigue restando.
     expect(tasteScore("Sábanas king", taste, true, BIG_SAVING).score).toBe(0);
     expect(tasteScore("Sábanas king", taste, true, BIG_SAVING - 1).score).toBe(-2);
-    expect(tasteScore("Perfume Carolina Herrera", taste, true, 100_000).score).toBeLessThanOrEqual(-3);
+    expect(tasteScore("Crema Nivea facial", taste, true, 100_000).score).toBeLessThanOrEqual(-3);
   });
   it("sin votos ni seguidos no cambia nada", () => expect(tasteScore("Sábanas king", buildTaste([], [])).score).toBe(0));
 });

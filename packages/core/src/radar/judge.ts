@@ -62,7 +62,7 @@ const key = (s: string) => foldText(s).replace(/\.(cl|com)$/, "").replace(/[^a-z
 /** Lo que el propio código dice que cubre: "SUPLEMENTOS20" no es para una licuadora. */
 const CODE_SAYS: [RegExp, DealCategory[]][] = [
   [/suplement|creatin|protein|vitamin|farmacia|salud/, ["salud"]],
-  [/belleza|beauty|perfum|makeup|maquill|skincare/, ["belleza"]],
+  [/belleza|beauty|perfum|makeup|maquill|skincare/, ["belleza", "perfumes"]],
   [/zapat|calzado|sneaker/, ["calzado"]],
   [/(?<!co)moda|ropa|vestuario|jeans|polera/, ["ropa", "ropa_interior", "calzado", "accesorios"]],
   [/juguet|lego/, ["juguetes"]],

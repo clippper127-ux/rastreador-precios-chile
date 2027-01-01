@@ -52,7 +52,7 @@ const TOPICS: { label: string; re: RegExp; cats: DealCategory[] }[] = [
   { label: "Pañales", re: /\bpanales\b/, cats: ["bebe"] },
   { label: "Suplementos", re: /\b(?:suplementos?|creatina|whey|proteinas?)\b/, cats: ["salud"] },
   { label: "Supermercado", re: /\bsupermercados?\b/, cats: ["supermercado"] },
-  { label: "Belleza", re: /\b(?:belleza|perfumes?|maquillaje)\b/, cats: ["belleza"] },
+  { label: "Belleza", re: /\b(?:belleza|perfumes?|maquillaje)\b/, cats: ["belleza", "perfumes"] },
   { label: "Moda", re: /\b(?:moda|vestuario|ropa)\b/, cats: ["ropa", "calzado", "accesorios", "ropa_interior"] },
   { label: "Calzado", re: /\b(?:calzado|zapatillas)\b/, cats: ["calzado"] },
   { label: "Tecnología", re: /\btecnologia\b/, cats: ["tecnologia"] },

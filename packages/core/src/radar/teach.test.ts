@@ -19,7 +19,7 @@ describe("ofertas para enseñar", () => {
   it("lo que ya está claro queda al final y respeta el máximo", () => {
     const taste = buildTaste([{ text: "Zapatillas Nike", vote: -1 }, { text: "Botin cuero", vote: -1 }], []);
     const got = pickToTeach([...shoes, ...beauty], taste, { count: 4 });
-    expect(got.map((g) => dealCategories(g.text)[0])).toEqual(["belleza", "belleza", "belleza", "calzado"]);
+    expect(got.map((g) => dealCategories(g.text)[0])).toEqual(["belleza", "perfumes", "belleza", "calzado"]);
   });
 });
 
@@ -47,7 +47,7 @@ describe("categorías que faltaban (avisos reales de diciembre)", () => {
   it.each([
     ["Bastones De Caramelo Navideños ( Display Con 10 Un )", "navidad"],
     ["Acuenta Holiday Time Guirnalda 40 Luces Led Multicolor", "navidad"],
-    ["Maison Alhambra 05 Domino Essence Edp 100ml Spray", "belleza"],
+    ["Maison Alhambra 05 Domino Essence Edp 100ml Spray", "perfumes"],
     ["Maybelline Base Super Stay Flex Powder Tono 228", "belleza"],
     ["Enjuague Bucal Oralfresh Menta Fresca Zero Alcohol 250ml", "belleza"],
     ["Soundcore Audifono True Wireless Noise Cancelling", "tecnologia"],

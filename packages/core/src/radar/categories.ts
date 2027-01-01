@@ -37,7 +37,12 @@ export const DEAL_CATEGORIES = {
   },
   belleza: {
     label: "Belleza y cuidado personal",
-    words: ["bloqueador", "protector solar", "perfume", "colonia", "shampoo", "acondicionador", "crema", "maquillaje", "labial", "serum", "desodorante", "cepillo de dientes", "cepillo dental", "pasta dental", "afeitadora", "rasuradora", "secador de pelo", "plancha de pelo", "eucerin", "isdin", "la roche", "cerave", "nivea", "loreal", "l oreal", "edp", "edt", "maybelline", "revlon", "nars", "estee lauder", "lipstick", "masglo", "enjuague bucal", "oral fresh", "oralfresh", "secador multistyler"],
+    words: ["bloqueador", "protector solar", "shampoo", "acondicionador", "crema", "maquillaje", "labial", "serum", "desodorante", "cepillo de dientes", "cepillo dental", "pasta dental", "afeitadora", "rasuradora", "secador de pelo", "plancha de pelo", "eucerin", "isdin", "la roche", "cerave", "nivea", "loreal", "l oreal", "maybelline", "revlon", "nars", "estee lauder", "lipstick", "masglo", "enjuague bucal", "oral fresh", "oralfresh", "secador multistyler"],
+  },
+  // Aparte de las cremas y el maquillaje: a muchos les interesa lo uno y no lo otro.
+  perfumes: {
+    label: "Perfumes",
+    words: ["perfume", "perfumes", "parfum", "parfums", "eau de", "edp", "edt", "colonia", "colonias", "fragancia", "fragancias"],
   },
   salud: {
     label: "Farmacia y salud",
@@ -96,10 +101,23 @@ export const DEAL_CATEGORY_IDS = Object.keys(DEAL_CATEGORIES) as DealCategory[];
 
 const norm = (s: string) => ` ${foldText(s).replace(/[^a-z0-9ñ]+/g, " ").trim()} `;
 
+const PERFUME_NOISE: DealCategory[] = ["ropa", "ropa_interior", "accesorios", "belleza"];
+const SCENTED = / (crema|shampoo|acondicionador|desodorante|jabon|locion|detergente|suavizante|cloro|ambiental|ambientador|difusor|vela|velas|toallitas|lavaloza) /;
+
+/** Un perfume también es "belleza" para quien eligió esa categoría o para una tienda del rubro (no al revés). */
+export const inCategory = (cats: string[], c: string) => cats.includes(c) || (c === "belleza" && cats.includes("perfumes"));
+
 /** Categorías que menciona un texto (por palabra completa, sin tildes). */
 export function dealCategories(text: string): DealCategory[] {
   const t = norm(text);
-  return DEAL_CATEGORY_IDS.filter((c) => DEAL_CATEGORIES[c].words.some((w) => t.includes(norm(w))));
+  const found = DEAL_CATEGORY_IDS.filter((c) => DEAL_CATEGORIES[c].words.some((w) => t.includes(norm(w))));
+  if (!found.includes("perfumes")) return found;
+  const fine = / (edp|edt|eau de) /.test(t);
+  const word = / (perfumes?|parfums?|colonias?|fragancias?) /.test(t.replace(/ (sin|con|de) (perfume|fragancia)(?= )/g, " "));
+  // "Crema sin perfume", "detergente con fragancia": ahí el perfume es una cualidad, no el producto.
+  if (!fine && (!word || SCENTED.test(t))) return found.filter((c) => c !== "perfumes");
+  // Marcas y líneas que parecen otra cosa: "JEAN Paul Gaultier", "BODY mist".
+  return found.filter((c) => !PERFUME_NOISE.includes(c));
 }
 
 /** Sin plural: "peluches" = "peluche", "camiones" = "camión". */
@@ -148,6 +166,6 @@ export function blockedByFilters(
   if (ex) return { blocked: true, why: DEAL_CATEGORIES[ex].label };
   const w = containsAnyWord(text, f.blockWords);
   if (w) return { blocked: true, why: `"${w}"` };
-  if (f.include.length && !cats.some((c) => f.include.includes(c))) return { blocked: true, why: "fuera de tus categorías" };
+  if (f.include.length && !f.include.some((c) => inCategory(cats, c))) return { blocked: true, why: "fuera de tus categorías" };
   return { blocked: false };
 }
