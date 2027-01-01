@@ -177,6 +177,7 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
   let chats = 0;
   let newPosts = 0;
   let errors = 0;
+  const seen = { forwarded: 0, private: 0 };
   const token = process.env.TELEGRAM_BOT_TOKEN || undefined;
   const list = await listChats(client);
   // Avisos de verificación pendiente, privados de bots y grupos de los que sacaron a la cuenta.
@@ -194,6 +195,8 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
       const msgs = (await client.getMessages(entity, { limit: state ? 150 : 20 })).filter((m): m is Api.Message => m instanceof Api.Message);
       for (const m of msgs) if (m.mentioned) await alertVerification(db, token, info, m);
       const posts = toRawPosts(msgs);
+      seen.forwarded += msgs.filter((m) => m.fwdFrom).length;
+      seen.private += posts.filter((p) => p.privateFrom).length;
       newPosts += await ingestReaderChat(db, info, posts, state);
       if (state) await updateEngagement(db, `u:${info.chatId}`, posts.filter((p) => p.id <= state.lastPostId));
       if (state && pins) {
@@ -206,5 +209,7 @@ export async function readChats(db: Database, client: TelegramClient): Promise<{
       console.error(`Grupo ${chats}:`, (err as Error).message.slice(0, 200));
     }
   }
+  // Solo totales: el registro de GitHub es público.
+  console.log(`Reenviados en lo último leído: ${seen.forwarded}, desde canales privados: ${seen.private}`);
   return { chats, newPosts, errors };
 }
