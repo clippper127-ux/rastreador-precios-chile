@@ -1,4 +1,4 @@
-import { blockedByFilters, dealCategories, dealId, hotGate, isRepeatDeal, historyEntries, type OwnHistory, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
+import { blockedByFilters, containsAnyWord, dealCategories, dealId, findWaves, WAVE_MINUTES, historyEntries, type OwnHistory, hotScore, HOT_LEVELS, isGeneric, isPriceGlitch, tasteScore } from "@rastreador/core";
 import { createDb } from "@rastreador/db";
 import { ownHistory } from "@rastreador/db/prices";
 import { tasteOf } from "@rastreador/db/radar";
@@ -6,19 +6,14 @@ import { sql } from "drizzle-orm";
 import { env } from "./env";
 
 /*
- * Diagnóstico de por qué no se avisó un tema (TEMA) en 48 h (`pnpm --filter @rastreador/worker sites:probe`). Los registros son públicos:
+ * Diagnóstico de las tandas (muchas ofertas del mismo tipo en una hora) (`pnpm --filter @rastreador/worker sites:probe`). Los registros son públicos:
  * solo totales por tipo, nunca textos, títulos, links, canales, palabras ni categorías que eligió una persona.
  */
 const db = createDb(env.databaseUrl, { max: 2 });
 type Row = Record<string, unknown>;
 const q = async <T = Row>(s: ReturnType<typeof sql>) => (await db.execute(s)) as unknown as T[];
-const tally = (xs: string[]) =>
-  Object.entries(xs.reduce<Record<string, number>>((o, x) => ((o[x] = (o[x] ?? 0) + 1), o), {})).sort((a, b) => b[1] - a[1]).slice(0, 14).map(([k, n]) => `${k}: ${n}`).join(" · ");
-const clean = (r: string) => r.replace(/".*"/g, '"…"').replace(/\$?[\d.,/]+/g, "N").replace(/^Coincide.*|^Pediste.*|^Baj.*/i, (m) => m.split(" ")[0]!).slice(0, 55);
-const band = (n: number | null) => (n == null ? "sin precio" : n < 1000 ? "<1 mil" : n < 5000 ? "1-5 mil" : n < 20000 ? "5-20 mil" : n < 100000 ? "20-100 mil" : ">100 mil");
 interface P { id: number; priceKeys: number[]; ch: string; text: string; prices: number[]; discountPct: number | null; flags: string[]; preview: string | null; links: string[]; storeLinks: { url: string; storeName: string }[]; priceNow: number | null; reactions: number; replies: number; bad: number; views: number; forwards: number; postedAt: Date; live: string | null; hot: boolean | null; reasons: string[] | null; sent: boolean; vote: number | null; matched: boolean; notified: boolean; delay: number | null }
 
-const TEMA = "perfum|parfum|\\m(edp|edt|colonia|fragancia|eau de)\\M";
 try {
   const [u] = await q<{ id: string; lvl: number; inc: string[]; exc: string[]; bw: string[]; hw: string[]; kw: string[] }>(sql`
     select id, radar_hot_level as lvl, to_json(radar_cats_include) as inc, to_json(radar_cats_exclude) as exc, to_json(radar_block_words) as bw, to_json(radar_hot_words) as hw, to_json(radar_keywords) as kw
@@ -33,7 +28,7 @@ try {
       (extract(epoch from m.sent_at - p.posted_at)/60)::float8 as delay
     from deal_posts p join deal_subscriptions s on s.channel_id=p.channel_id and s.user_id=${u.id} and s.enabled
     left join deal_matches m on m.post_id=p.id and m.user_id=${u.id}
-    where p.posted_at > now()-interval '48 hours' and concat(p.text, ' ', p.preview_title) ~* ${TEMA} order by p.posted_at desc limit 1500`)).map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
+    where p.posted_at > now()-interval '4 days' and cardinality(p.links) > 0 and cardinality(p.prices) > 0 order by p.posted_at desc limit 7000`)).map((r) => ({ ...r, postedAt: new Date(r.postedAt) }));
   const hist = new Map<number, OwnHistory>();
   for (let i = 0; i < rows.length; i += 400) for (const [k, x] of await ownHistory(db, rows.slice(i, i + 400) as never)) hist.set(k, x);
   const taste = await tasteOf(db, u.id, u.kw);
@@ -44,52 +39,37 @@ try {
     const b = blockedByFilters(p.text, f);
     return { p, r, raw: r.score, t: t.score, score: r.score > 0 ? r.score + t.score : r.score, why: b.blocked ? (b.why!.startsWith('"') ? "palabra bloqueada" : b.why === "fuera de tus categorías" ? "fuera de categorías" : "categoría excluida") : "", glitch: isPriceGlitch(p), gen: isGeneric(p.text), cat: dealCategories(p.text) };
   });
-  console.log(`# mensajes del tema en 48 h: ${sc.length} · distintos canales ${new Set(sc.map((x) => x.p.ch)).size} · enviados ${sc.filter((x) => x.p.sent).length} · elegidos ${sc.filter((x) => x.p.matched).length}`);
   const link = (x: (typeof sc)[number]) => x.p.links.length > 0 || x.p.storeLinks.length > 0;
-  const code = (w: string) => (w === "categoría excluida" ? "F1" : w === "palabra bloqueada" ? "F2" : w ? "F3" : "sin filtro");
-  const pct = (x: (typeof sc)[number]) => (x.p.discountPct == null ? "sin %" : x.p.discountPct >= 80 ? "80+" : x.p.discountPct >= 60 ? "60-79" : x.p.discountPct >= 40 ? "40-59" : "<40");
-  for (const [name, xs] of [["todos", sc], ["con 60 % o más", sc.filter((x) => (x.p.discountPct ?? 0) >= 60)], ["con ahorro comprobado", sc.filter((x) => x.r.saved)], ["conversación (sin link)", sc.filter((x) => !link(x))]] as const) {
-    console.log(`# == ${name}: ${xs.length}`);
-    if (!xs.length) continue;
-    console.log(`#   filtro ${tally(xs.map((x) => code(x.why)))} · con link ${xs.filter(link).length} · precio ${tally(xs.map((x) => band(x.p.priceNow)))} · dcto ${tally(xs.map(pct))} · precios por mensaje ${tally(xs.map((x) => (x.p.prices.length > 3 ? "lista" : String(x.p.prices.length))))}`);
-    console.log(`#   puntaje propio ${tally(xs.map((x) => String(x.raw)))} · gusto ${tally(xs.map((x) => String(x.t)))} · con historial ${xs.filter((x) => hist.has(x.p.id)).length} · categorías por mensaje ${tally(xs.map((x) => String(x.cat.length)))}`);
-    console.log(`#   motivos ${tally(xs.flatMap((x) => x.r.reasons).map(clean))}`);
-    console.log(`#   ahorro comprobado ${tally(xs.map((x) => (!x.r.saved ? "no" : x.r.saved >= 30000 ? "30 mil+" : x.r.saved >= 15000 ? "15-30" : "<15")))} · hace ${tally(xs.map((x) => `${Math.floor((Date.now() - x.p.postedAt.getTime()) / 21_600_000) * 6}h`))}`);
+  // Qué palabra bloqueada frena perfumes: solo si es del tema o no, nunca cuál.
+  const people = await q<{ n: number }>(sql`select count(*)::int as n from profiles`);
+  const scent = /perfum|parfum|colonia|fragancia|\\bed[pt]\\b/i;
+  const stopped = sc.filter((x) => x.why && x.cat.includes("perfumes")).map((x) => containsAnyWord(x.p.text, u.bw));
+  console.log(`# perfiles ${people[0]!.n} · perfumes frenados ${stopped.length}: por palabra del tema ${stopped.filter((w) => w && scent.test(w)).length}, por otra palabra ${stopped.filter((w) => w && !scent.test(w)).length} (${new Set(stopped.filter((w) => w && !scent.test(w))).size} distintas), por categoría ${stopped.filter((w) => !w).length} · palabras del tema en la lista ${u.bw.filter((w) => scent.test(w)).length} · categoría perfumes silenciada ${u.exc.includes("perfumes")}`);
+  // Tandas: cuántos mensajes agrupados habrían salido, revisando cada 5 minutos como el Radar.
+  const good = sc
+    .filter((x) => !x.why && link(x) && x.raw >= level.minScore && x.t > -3 && (x.r.saved ?? 0) > 0)
+    .map((x) => ({ at: x.p.postedAt.getTime(), postId: x.p.id, cats: x.cat, saved: x.r.saved!, deal: dealId({ text: x.p.text, previewTitle: x.p.preview, storeLinks: x.p.storeLinks, links: x.p.links, prices: x.p.prices }) }));
+  const first = Math.min(...sc.map((x) => x.p.postedAt.getTime()));
+  const span = (Date.now() - first) / 86_400_000;
+  console.log(`# ${sc.length} mensajes en ${span.toFixed(1)} días · buenas con ahorro ${good.length}`);
+  for (const [min, saving] of [[6, 15000], [8, 15000], [8, 30000], [12, 15000]] as const) {
+    const ids: ReturnType<typeof dealId>[] = [];
+    const last = new Map<string, number>();
+    const waves: string[] = [];
+    const kinds = new Map<string, number>();
+    for (let now = first; now < Date.now(); now += 300_000) {
+      const fresh = good.filter((g) => g.saved >= saving && g.at <= now && now - g.at < WAVE_MINUTES * 60_000);
+      if (fresh.length < min) continue;
+      for (const w of findWaves(fresh, ids, min)) {
+        if (now - (last.get(w.cat) ?? 0) < 2 * 3_600_000) continue;
+        last.set(w.cat, now);
+        if (!kinds.has(w.cat)) kinds.set(w.cat, kinds.size + 1);
+        ids.push(...w.best.map((b) => b.deal));
+        waves.push(`${new Date(now - 3 * 3_600_000).toISOString().slice(5, 16)} ${w.cat === "perfumes" ? "perfumes" : `tipo ${kinds.get(w.cat)}`}: ${w.total} (ahorro ${w.best[0]!.saved} a ${w.best.at(-1)!.saved})`);
+      }
+    }
+    console.log(`# desde ${min} ofertas de $${saving}+: ${(waves.length / span).toFixed(1)} mensajes al día · ${waves.slice(0, 14).join(" | ")}`);
   }
-  const [fw] = await q(sql`select count(*) filter (where p.private_from is not null)::int as reenviados, count(distinct p.private_from)::int as origenes, count(m.sent_at) filter (where p.private_from is not null)::int as avisados, count(*)::int as mensajes
-    from deal_posts p left join deal_matches m on m.post_id = p.id and m.user_id = ${u.id} where p.created_at > now() - interval '24 hours'`);
-  console.log(`# REENVIADOS PRIVADOS 24 h: ${JSON.stringify(fw)}`);
-  const [live] = await q(sql`select (extract(epoch from now() - max(updated_at))/60)::int as minutos from bot_state where id = 'radar_live'`);
-  console.log(`# RADAR DEL PC: último latido hace ${JSON.stringify(live)}`);
-  const recent = await q<{ h: string; n: number; priv: number; perf: number; elegidos: number; avisados: number; sin_procesar: number }>(sql`
-    select to_char(date_trunc('hour', p.created_at at time zone 'America/Santiago'), 'DD HH24') as h, count(*)::int as n, count(p.private_from)::int as priv,
-      count(*) filter (where concat(p.text, ' ', p.preview_title) ~* ${TEMA})::int as perf, count(m.post_id)::int as elegidos, count(m.sent_at)::int as avisados,
-      count(m.post_id) filter (where m.notified_at is null)::int as sin_procesar
-    from deal_posts p join deal_subscriptions s on s.channel_id = p.channel_id and s.user_id = ${u.id} and s.enabled left join deal_matches m on m.post_id = p.id and m.user_id = ${u.id}
-    where p.created_at > now() - interval '14 hours' group by 1 order by 1`);
-  for (const x of recent) console.log(`# hora ${x.h}: ${x.n} mensajes · privados ${x.priv} · perfumes ${x.perf} · elegidos ${x.elegidos} · avisados ${x.avisados} · sin procesar ${x.sin_procesar}`);
-  const pv = sc.filter((x) => (x.p as unknown as { priv: string | null }).priv);
-  console.log(`# perfumes reenviados de privado: ${pv.length} · avisados ${pv.filter((x) => x.p.sent).length} · con palabra bloqueada ${pv.filter((x) => x.why).length}`);
-  // Perfumes llegados después del arreglo (1 ene, 12:00 UTC): uno por uno, solo números.
-  for (const x of sc.filter((y) => y.p.postedAt.getTime() > Date.parse("2027-01-01T12:00:00Z")))
-    console.log(`# DESPUÉS: $${x.p.priceNow ?? "?"} · dcto ${x.p.discountPct ?? "-"} · precios ${x.p.prices.length} · propio ${x.raw} · gusto ${x.t} · ahorro ${x.r.saved ?? "-"} · bloqueo ${x.why ? "sí" : "no"} · link ${link(x) ? "sí" : "no"} · ${x.r.reasons.map(clean).join(", ")}`);
-  const late = await q<{ min: number; n: number }>(sql`select (extract(epoch from p.created_at - p.posted_at)/60)::int / 15 * 15 as min, count(*)::int as n from deal_posts p where p.created_at > now() - interval '14 hours' and concat(p.text, ' ', p.preview_title) ~* ${TEMA} group by 1 order by 1 limit 12`);
-  console.log(`# demora en leer los perfumes (min): ${late.map((x) => `${x.min}+: ${x.n}`).join(" · ")}`);
-  const ids: ReturnType<typeof dealId>[] = [];
-  const out: { at: number; ch: string; saved: number; now: number }[] = [];
-  let able = 0;
-  for (const x of sc.filter((y) => !y.why && link(y)).sort((a, b) => a.p.postedAt.getTime() - b.p.postedAt.getTime())) {
-    const score = x.raw > 0 ? x.raw + tasteScore(x.p.text, taste, !u.inc.length, x.r.saved).score : x.raw;
-    const id = dealId({ text: x.p.text, previewTitle: x.p.preview, storeLinks: x.p.storeLinks, links: x.p.links, prices: x.p.prices });
-    if (score < level.minScore || isRepeatDeal(id, ids)) continue;
-    able++;
-    const at = x.p.postedAt.getTime();
-    const n = (h: number, ch?: string) => out.filter((o) => at - o.at < h * 3_600_000 && (!ch || o.ch === ch)).length;
-    if (!hotGate({ ageMin: 2, score, bornScore: score, level, used24h: n(24), used6h: n(6), channel1h: n(1, x.p.ch) })) continue;
-    ids.push(id);
-    out.push({ at, ch: x.p.ch, saved: x.r.saved ?? 0, now: x.p.priceNow ?? 0 });
-  }
-  console.log(`# CON EL CAMBIO: aptos ${able} (con copias), saldrían ${out.length}: ${out.map((o) => `$${o.now} ahorra $${o.saved}`).join(" · ")}`);
 } finally {
   await db.$client.end();
 }

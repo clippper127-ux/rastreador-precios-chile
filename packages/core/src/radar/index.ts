@@ -212,6 +212,7 @@ export * from "./live";
 export * from "./bins";
 export * from "./forum";
 export * from "./taste";
+export * from "./waves";
 export * from "./sold-out";
 export * from "./prices";
 export * from "./requests";
