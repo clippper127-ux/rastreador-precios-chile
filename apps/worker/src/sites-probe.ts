@@ -42,7 +42,7 @@ try {
   const link = (x: (typeof sc)[number]) => x.p.links.length > 0 || x.p.storeLinks.length > 0;
   // Qué palabra bloqueada frena perfumes: solo si es del tema o no, nunca cuál.
   const people = await q<{ n: number }>(sql`select count(*)::int as n from profiles`);
-  const scent = /perfum|parfum|colonia|fragancia|\\bed[pt]\\b/i;
+  const scent = /perfum|parfum|colonia|fragancia|^(edp|edt|eau)/i;
   const stopped = sc.filter((x) => x.why && x.cat.includes("perfumes")).map((x) => containsAnyWord(x.p.text, u.bw));
   console.log(`# perfiles ${people[0]!.n} · perfumes frenados ${stopped.length}: por palabra del tema ${stopped.filter((w) => w && scent.test(w)).length}, por otra palabra ${stopped.filter((w) => w && !scent.test(w)).length} (${new Set(stopped.filter((w) => w && !scent.test(w))).size} distintas), por categoría ${stopped.filter((w) => !w).length} · palabras del tema en la lista ${u.bw.filter((w) => scent.test(w)).length} · categoría perfumes silenciada ${u.exc.includes("perfumes")}`);
   // Tandas: cuántos mensajes agrupados habrían salido, revisando cada 5 minutos como el Radar.

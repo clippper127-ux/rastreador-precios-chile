@@ -8,8 +8,8 @@ import { isRepeatDeal, type DealId } from "./taste";
 
 /** Minutos que abarca una tanda, cuántas ofertas distintas la forman, cuántas se muestran y cuánto ahorra cada una (pesos). */
 export const WAVE_MINUTES = 60;
-export const WAVE_MIN = 8;
-export const WAVE_SHOWN = 10;
+export const WAVE_MIN = 6;
+export const WAVE_SHOWN = 12;
 export const WAVE_SAVING = 15_000;
 
 export interface WaveDeal {
