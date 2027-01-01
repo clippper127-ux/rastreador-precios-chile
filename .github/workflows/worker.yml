@@ -1,10 +1,11 @@
 name: Worker
 
-# Una pasada cada 4 horas (UTC). GitHub puede atrasar los cron unos minutos: es normal.
+# Cada 4 horas. GitHub atrasa o se salta los cron, así que la lanza un despertador en Supabase (pg_cron, migración 0039);
+# el horario de aquí queda solo de respaldo.
 # También se puede lanzar a mano desde la pestaña Actions → Worker → Run workflow.
 on:
   schedule:
-    - cron: "17 */4 * * *"
+    - cron: "17 5,17 * * *"
   workflow_dispatch:
 
 # Nunca dos pasadas a la vez (además de los locks en Postgres).

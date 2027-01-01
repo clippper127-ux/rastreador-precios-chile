@@ -2,6 +2,7 @@ import { createDb, schema } from "@rastreador/db";
 import { deliverPendingAlerts, httpTransport } from "@rastreador/db/alerts";
 import { checkUsage, saveTraffic } from "@rastreador/db/usage";
 import { falabellaPass } from "@rastreador/db/falabella";
+import { googlePricesPass } from "@rastreador/db/google-prices";
 import { refreshSentDeals } from "@rastreador/db/live-deals";
 import { checkCollectionBudgets } from "@rastreador/db/collections";
 import { notifyDealMatches, pollPublicChannels } from "@rastreador/db/radar";
@@ -49,6 +50,14 @@ async function main() {
       console.warn("Falabella (buscador) no disponible:", (err as Error).message);
     }
 
+    // Lo que sigue sin precio fresco (Paris, Lider…): una vez al día desde Google Shopping, con la clave de cada persona.
+    let google = { products: 0, refreshed: 0, changed: 0, missing: 0, errors: 0 };
+    try {
+      google = await googlePricesPass(db);
+    } catch (err) {
+      console.warn("Google Shopping no disponible:", (err as Error).message.slice(0, 160));
+    }
+
     // Mensajes nuevos al bot (vinculaciones, links reenviados) y alertas pendientes.
     let bot = { processed: 0, linked: 0, tracked: 0 };
     if (env.telegramToken) {
@@ -93,7 +102,7 @@ async function main() {
         listingsChecked: summary.checked,
         snapshotsInserted: summary.snapshots,
         errors: summary.errors,
-        summary: { ...summary, solotodo, falabella, bot, delivery, radar, live, listsNotified },
+        summary: { ...summary, solotodo, falabella, google, bot, delivery, radar, live, listsNotified },
       })
       .where(eq(schema.fetchRuns.id, run!.id));
 
@@ -106,6 +115,7 @@ async function main() {
     console.log(`  solotodo: ${solotodo.refreshed} actualizados, ${solotodo.resolved} enlazados, ${solotodo.history} puntos de historial, ${solotodo.changed} cambios, ${solotodo.errors} errores`);
     console.log(`  historial previo: ${previo.products} productos, ${previo.points} puntos, ${previo.errors} errores`);
     console.log(`  falabella (buscador): ${falabella.refreshed} actualizados, ${falabella.changed} cambios, ${falabella.missing} no encontrados, ${falabella.errors} errores`);
+    console.log(`  google shopping: ${google.products} productos, ${google.refreshed} precios actualizados, ${google.changed} cambios, ${google.missing} sin esa tienda, ${google.errors} errores`);
     console.log(`  alertas: ${delivery.sent} enviadas, ${delivery.failed} fallidas · bot: ${bot.processed} mensajes · radar: ${radar.channels} canales, ${radar.newPosts} mensajes nuevos, ${radar.notified} avisos`);
     console.log(`  ofertas enviadas: ${live.checked} revisadas, ${live.alive} siguen, ${live.up} subieron, ${live.out} agotadas, ${live.unknown} sin confirmar`);
     for (const [store, s] of Object.entries(summary.byStore)) console.log(`  ${store}: ${s.ok} ok, ${s.errors} errores`);

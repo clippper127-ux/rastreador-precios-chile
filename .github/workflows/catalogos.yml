@@ -1,9 +1,10 @@
 name: Catálogos de tiendas
 
 # Belsport: lee su listado público completo para que el buscador lo consulte (ver apps/worker/src/store-catalog-once.ts).
+# La lanza cada 6 horas un despertador en Supabase (pg_cron, migración 0039); el horario de aquí queda solo de respaldo.
 on:
   schedule:
-    - cron: "41 */6 * * *"
+    - cron: "41 9 * * *"
   workflow_dispatch:
 
 concurrency:

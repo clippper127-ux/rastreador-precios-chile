@@ -274,6 +274,13 @@
       "when": 1798828568252,
       "tag": "0038_categorias_siempre",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1798833632975,
+      "tag": "0039_despertador_precios",
+      "breakpoints": true
     }
   ]
 }
