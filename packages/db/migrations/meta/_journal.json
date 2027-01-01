@@ -260,6 +260,13 @@
       "when": 1798728163422,
       "tag": "0036_cupones_seguidos",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798793677546,
+      "tag": "0037_reenviados",
+      "breakpoints": true
     }
   ]
 }
