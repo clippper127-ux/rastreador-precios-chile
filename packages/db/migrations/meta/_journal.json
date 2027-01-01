@@ -267,6 +267,13 @@
       "when": 1798793677546,
       "tag": "0037_reenviados",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1798828568252,
+      "tag": "0038_categorias_siempre",
+      "breakpoints": true
     }
   ]
 }
