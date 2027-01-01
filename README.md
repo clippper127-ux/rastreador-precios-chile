@@ -223,6 +223,8 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   siempre, salvo palabras bloqueadas; más de 8 por hora van en un resumen.
 - **Tandas** (`packages/core/src/radar/waves.ts`): 6 o más ofertas distintas del mismo tipo en 45 min, con $15.000+ de ahorro comprobado,
   llegan en un solo mensaje ordenado por ahorro. `/desbloquear perfumes` muestra siempre una categoría, aunque traiga una palabra bloqueada.
+- **Botón para el celular** (`/leer`, `packages/core/src/capture/phone.ts`): un marcador que lee el precio de la página abierta y lo pasa a la
+  app después de "#". Sin claves; lo de farmacias queda 2 horas en el celular y no va al servidor.
 - **Cupones para lo que sigues** (`packages/db/src/product-coupons.ts`): si tus canales publican un cupón de una tienda donde sigues
   algo y puede servirle, te avisa el bot y se ve en Radar y en la página del producto.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si

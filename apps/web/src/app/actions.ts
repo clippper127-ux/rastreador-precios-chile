@@ -15,7 +15,7 @@ import { issueExtensionToken, revokeExtensionToken } from "@/lib/extension-token
 import { deliverSoon } from "@/lib/notify";
 import { googleStoresFor } from "@/lib/search";
 import { getUser } from "@/lib/supabase/server";
-import { ensureTracked, recordCapture, userFollowsListing } from "@/lib/track";
+import { ensureTracked, recordCapture, takeRateLimit, userFollowsListing } from "@/lib/track";
 
 /** `addSite`: el link es de una tienda que no conocemos; la web ofrece "Agregar este sitio". */
 export type TrackResult = { error: string; addSite?: string } | undefined;
@@ -73,6 +73,24 @@ export async function addSite(rawUrl: string): Promise<TrackResult> {
   historyLater(r.productId);
   revalidatePath("/seguimientos");
   redirect(`/producto/${r.productId}?nuevo=1`);
+}
+
+/** Seguir desde el botón del celular, con el precio que se ve en la página. Si ya lo sigues, guarda el precio nuevo. */
+export async function followFromPhone(input: unknown): Promise<TrackResult> {
+  const user = await getUser();
+  if (!user) redirect("/login?next=/leer");
+  const d = db();
+  if (!(await takeRateLimit(d, `ingest:${user.id}`, 60, 60))) return { error: "Hiciste muchas seguidas. Espera un minuto." };
+  const capture = sanitizeCapture(input);
+  const parsed = capture && parseListingUrl(capture.url);
+  if (!capture || !parsed?.ok) return { error: "No pude leer esa página. Ábrela de nuevo y toca el botón otra vez." };
+  capture.url = parsed.url;
+  const ids = await ensureTracked(d, user.id, parsed, capture);
+  const { changed } = await recordCapture(d, ids.listingId, capture, "extension", user.id);
+  if (changed) deliverSoon();
+  historyLater(ids.productId);
+  revalidatePath("/seguimientos");
+  redirect(`/producto/${ids.productId}?nuevo=1`);
 }
 
 /** Dejar de seguir. Archiva el listing si ya nadie lo sigue (el worker deja de revisarlo). */

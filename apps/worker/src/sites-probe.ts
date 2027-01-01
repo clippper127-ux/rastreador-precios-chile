@@ -41,6 +41,9 @@ try {
   });
   const link = (x: (typeof sc)[number]) => x.p.links.length > 0 || x.p.storeLinks.length > 0;
   // Qué palabra bloqueada frena perfumes: solo si es del tema o no, nunca cuál.
+  const [al] = await q<{ a: string[] }>(sql`select to_json(radar_cats_always) as a from profiles where id = ${u.id}`);
+  const scents = sc.filter((x) => x.cat.includes("perfumes"));
+  console.log(`# CON EL PERMISO: ${al!.a.length} categorías siempre visibles · perfumes frenados antes ${scents.filter((x) => x.why).length}, ahora ${scents.filter((x) => blockedByFilters(x.p.text, { include: u.inc, exclude: u.exc, blockWords: u.bw, always: al!.a }).blocked).length} de ${scents.length}`);
   const people = await q<{ n: number }>(sql`select count(*)::int as n from profiles`);
   const scent = /perfum|parfum|colonia|fragancia|^(edp|edt|eau)/i;
   const stopped = sc.filter((x) => x.why && x.cat.includes("perfumes")).map((x) => containsAnyWord(x.p.text, u.bw));

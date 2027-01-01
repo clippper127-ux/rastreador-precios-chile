@@ -2,6 +2,7 @@
 
 import { bestBenefitPrice, compareMedicines, foldText, formatCLP, nextDays, offersFromPage, perUnitLabel, QUICK_MEDICINES, sizeLabel, splitBySize, VISIT_PHARMACIES, type MedicineGroup, type MedicineOffer, type MedicineRow } from "@rastreador/core";
 import { Check, ExternalLink, Loader2, Search } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import type { PharmacyAnswer } from "@/app/api/remedios/route";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { MedicineFinds } from "@/components/medicine-finds";
 import { DidYouMean, MedicineInput } from "@/components/medicine-input";
 import { PharmacyBenefits, useMyBenefits } from "@/components/pharmacy-benefits";
 import { PharmacyLogo } from "@/components/pharmacy-logo";
+import { usePhoneFinds } from "@/lib/phone-finds";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
@@ -34,8 +36,14 @@ export function MedicineCompare() {
   const [pending, start] = useTransition();
   const [version, setVersion] = useState(0);
   /** Lo que la extensión leyó en las páginas que abriste. Vive solo en esta pestaña. */
-  const [visited, setVisited] = useState<Record<string, MedicineOffer[]>>({});
+  const [fromExtension, setVisited] = useState<Record<string, MedicineOffer[]>>({});
+  const phone = usePhoneFinds();
   const query = answer?.query;
+  const visited = useMemo(() => {
+    if (!query) return fromExtension;
+    const read = Object.entries(phone).map(([id, v]) => [id, offersFromPage(id, query, v.results)] as const);
+    return { ...Object.fromEntries(read.filter(([, offers]) => offers.length)), ...fromExtension };
+  }, [phone, fromExtension, query]);
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -231,8 +239,13 @@ export function MedicineCompare() {
             <p className="text-sm text-muted-foreground">
               {ext
                 ? "Ábrelas aquí y la extensión suma sus precios a la comparación. En Novasalud, busca el remedio en su página."
-                : "De estas no tengo precios para tu búsqueda: ábrelas y compara a mano. En el computador, con la extensión actualizada, sus precios se suman solos."}
+                : "Ábrelas para ver sus precios. En el computador, la extensión los suma sola."}
             </p>
+            {!ext && (
+              <Link href="/leer" className="w-fit text-sm text-brand underline-offset-4 hover:underline">
+                En el celular: súmalos con un botón
+              </Link>
+            )}
             {oldForSimi && <p className="text-sm text-caution">Para sumar Dr. Simi, actualiza la extensión: en chrome://extensions toca el ícono de recargar.</p>}
             <div className="flex flex-wrap gap-2">
               {toVisit.map((p) => (

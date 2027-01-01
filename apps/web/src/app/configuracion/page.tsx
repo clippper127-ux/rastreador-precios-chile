@@ -1,7 +1,7 @@
 import { schema } from "@rastreador/db";
 import { listAiKeys } from "@rastreador/db/ai-keys";
 import { eq } from "drizzle-orm";
-import { Activity, ChevronRight, LogOut, Mail, MapPin } from "lucide-react";
+import { Activity, ChevronRight, LogOut, Mail, MapPin, Smartphone } from "lucide-react";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
@@ -57,6 +57,19 @@ export default async function ConfiguracionPage() {
           }))}
         />
         <ExtensionTokenCard hasToken={!!profile?.extensionTokenHash} apiUrl={apiUrl} />
+        <Link
+          href="/leer"
+          className="flex items-center gap-4 rounded-xl border bg-card p-5 shadow-soft transition-shadow hover:shadow-lift sm:p-6 lg:col-span-2"
+        >
+          <div className="grid size-10 place-items-center rounded-xl bg-accent text-accent-foreground">
+            <Smartphone aria-hidden className="size-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold tracking-tight">Botón para el celular</p>
+            <p className="text-sm text-muted-foreground">Suma el precio de la página que estás viendo, sin extensión.</p>
+          </div>
+          <ChevronRight aria-hidden className="size-5 text-muted-foreground" />
+        </Link>
         <Card>
           <CardHeader>
             <CardTitle>Cuenta</CardTitle>
