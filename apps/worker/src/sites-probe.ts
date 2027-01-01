@@ -27,7 +27,7 @@ try {
   const level = HOT_LEVELS[(u.lvl || 2) as 1 | 2 | 3];
   console.log(`# nivel ${u.lvl} (mín ${level.minScore}, tope ${level.dailyCap}) · incluye ${u.inc.length} · excluye ${u.exc.length} · bloqueadas ${u.bw.length} · destacadas ${u.hw.length} · buscadas ${u.kw.length}`);
   const rows = (await q<P>(sql`
-    select p.id::int as id, p.channel_id as ch, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
+    select p.id::int as id, p.channel_id as ch, p.private_from as priv, p.text, to_json(p.prices) as prices, p.discount_pct as "discountPct", to_json(p.flags) as flags, p.preview_title as preview, to_json(p.links) as links,
       p.store_links as "storeLinks", p.price_now as "priceNow", to_json(p.price_keys) as "priceKeys", p.reactions, p.replies, p.bad_reactions as bad, p.views, p.forwards, p.posted_at as "postedAt", p.live_state as live,
       m.hot, to_json(m.reasons) as reasons, m.sent_at is not null as sent, m.vote, m.user_id is not null as matched, m.notified_at is not null as notified,
       (extract(epoch from m.sent_at - p.posted_at)/60)::float8 as delay
@@ -59,6 +59,19 @@ try {
   const [fw] = await q(sql`select count(*) filter (where p.private_from is not null)::int as reenviados, count(distinct p.private_from)::int as origenes, count(m.sent_at) filter (where p.private_from is not null)::int as avisados, count(*)::int as mensajes
     from deal_posts p left join deal_matches m on m.post_id = p.id and m.user_id = ${u.id} where p.created_at > now() - interval '24 hours'`);
   console.log(`# REENVIADOS PRIVADOS 24 h: ${JSON.stringify(fw)}`);
+  const [live] = await q(sql`select (extract(epoch from now() - max(updated_at))/60)::int as minutos from bot_state where id = 'radar_live'`);
+  console.log(`# RADAR DEL PC: último latido hace ${JSON.stringify(live)}`);
+  const recent = await q<{ h: string; n: number; priv: number; perf: number; elegidos: number; avisados: number; sin_procesar: number }>(sql`
+    select to_char(date_trunc('hour', p.created_at at time zone 'America/Santiago'), 'DD HH24') as h, count(*)::int as n, count(p.private_from)::int as priv,
+      count(*) filter (where concat(p.text, ' ', p.preview_title) ~* ${TEMA})::int as perf, count(m.post_id)::int as elegidos, count(m.sent_at)::int as avisados,
+      count(m.post_id) filter (where m.notified_at is null)::int as sin_procesar
+    from deal_posts p join deal_subscriptions s on s.channel_id = p.channel_id and s.user_id = ${u.id} and s.enabled left join deal_matches m on m.post_id = p.id and m.user_id = ${u.id}
+    where p.created_at > now() - interval '14 hours' group by 1 order by 1`);
+  for (const x of recent) console.log(`# hora ${x.h}: ${x.n} mensajes · privados ${x.priv} · perfumes ${x.perf} · elegidos ${x.elegidos} · avisados ${x.avisados} · sin procesar ${x.sin_procesar}`);
+  const pv = sc.filter((x) => (x.p as unknown as { priv: string | null }).priv);
+  console.log(`# perfumes reenviados de privado: ${pv.length} · avisados ${pv.filter((x) => x.p.sent).length} · con palabra bloqueada ${pv.filter((x) => x.why).length}`);
+  const late = await q<{ min: number; n: number }>(sql`select (extract(epoch from p.created_at - p.posted_at)/60)::int / 15 * 15 as min, count(*)::int as n from deal_posts p where p.created_at > now() - interval '14 hours' and concat(p.text, ' ', p.preview_title) ~* ${TEMA} group by 1 order by 1 limit 12`);
+  console.log(`# demora en leer los perfumes (min): ${late.map((x) => `${x.min}+: ${x.n}`).join(" · ")}`);
   const ids: ReturnType<typeof dealId>[] = [];
   const out: { at: number; ch: string; saved: number; now: number }[] = [];
   let able = 0;
