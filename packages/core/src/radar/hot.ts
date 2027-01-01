@@ -332,7 +332,7 @@ export function dealFingerprint(text: string, storeUrls: string[]): string {
 
 /** Palabras de chat que no dicen de qué producto se habla. */
 export const CHAT_STOP = new Set(
-  "tarjeta tarjetas credito debito banco bancos cuenta cuentas cuota cuotas mach tenpo mercadopago pago pagar pagando beneficio beneficios mantencion comision hola gracias alguien sabe tienen tiene donde cuando ahora todavia aun igual pero porque para como esta estan esto esta este eso cual cuales mismo misma hace hacer sale salio llego llegan compre compra comprar pedido pedi precio precios oferta ofertas descuento link tienda tiendas envio despacho stock queda quedan otra otro todos todas nada algo mucho muy bien buen buena malo mala jaja jajaja jajajaja cupon cupones cuponcito codigo codigos code creo parece puede pueden sirve dale bueno chile pesos lucas luca black friday cyber grupo grupos vip canal comunidad admin admins telegram whatsapp mensaje mensajes gente dscto dcto descto historial anterior anteriore precio off falabella paris ripley lider tottus jumbo santa isabel sodimac easy hites abcdin lapolar polar pcfactory mercadolibre mercado libre aliexpress amazon temu shein preunic salcobrand cruzverde ahumada knasta solotodo unimarc walmart".split(" "),
+  "tarjeta tarjetas credito debito banco bancos cuenta cuentas cuota cuotas mach tenpo mercadopago pago pagar pagando beneficio beneficios mantencion comision hola gracias alguien sabe tienen tiene donde cuando ahora todavia aun igual pero porque para como esta estan esto esta este eso cual cuales mismo misma hace hacer sale salio llego llegan compre compra comprar pedido pedi precio precios oferta ofertas descuento link tienda tiendas envio despacho stock queda quedan otra otro todos todas nada algo mucho muy bien buen buena malo mala jaja jajaja jajajaja cupon cupones cuponcito codigo codigos code creo parece puede pueden sirve dale bueno chile pesos lucas luca black friday cyber grupo grupos vip canal comunidad admin admins telegram whatsapp mensaje mensajes gente dscto dcto descto historial anterior anteriore precio off falabella paris ripley lider tottus jumbo santa isabel sodimac easy hites abcdin lapolar polar pcfactory mercadolibre mercado libre aliexpress amazon temu shein preunic salcobrand cruzverde ahumada knasta solotodo unimarc walmart producto productos vendedor vendedores navidad feliz buenas algun alguna algunos vecina vecinas vecino vecinos".split(" "),
 );
 
 function topicWords(text: string): Set<string> {
@@ -345,13 +345,17 @@ function topicWords(text: string): Set<string> {
   );
 }
 
+/** Ficha de oferta (bot o persona que la pega): link, rebaja "$X -> $Y" o varios precios. No es gente conversando. */
+const isDealCard = (text: string) => /https?:\/\/|->|→|➡/.test(text) || (text.match(/\$\s?\d/g)?.length ?? 0) >= 2;
+
 /**
- * "Se está hablando de esto": para cada mensaje de un chat, cuántos OTROS mensajes en ±3 h
+ * "Se está hablando de esto": para cada mensaje de un chat, cuántos OTROS mensajes escritos por gente en ±3 h
  * comparten una palabra de producto con él. Se ignoran palabras que aparecen en más del 35 % de los
  * mensajes del período (temas de todo el día, como el nombre de la tienda del evento).
  */
 export function chatBuzz(posts: { id: number; text: string; postedAt: Date }[], windowMs = 3 * 3_600_000): Map<number, { count: number; word: string }> {
   const words = posts.map((p) => topicWords(p.text));
+  const talk = posts.map((p) => !isDealCard(p.text));
   const freq = new Map<string, number>();
   for (const ws of words) for (const w of ws) freq.set(w, (freq.get(w) ?? 0) + 1);
   const maxFreq = Math.max(4, Math.ceil(posts.length * 0.35));
@@ -362,7 +366,7 @@ export function chatBuzz(posts: { id: number; text: string; postedAt: Date }[], 
       if ((freq.get(w) ?? 0) > maxFreq) continue;
       let n = 0;
       posts.forEach((q, j) => {
-        if (j !== i && Math.abs(q.postedAt.getTime() - p.postedAt.getTime()) <= windowMs && words[j]!.has(w)) n++;
+        if (j !== i && talk[j] && Math.abs(q.postedAt.getTime() - p.postedAt.getTime()) <= windowMs && words[j]!.has(w)) n++;
       });
       if (n > best.count) best = { count: n, word: w };
     }

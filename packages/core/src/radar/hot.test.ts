@@ -140,6 +140,11 @@ describe("chatBuzz", () => {
     expect(b?.count).toBe(4);
     expect(hotScore({ text: posts[0]!.text, prices: [], flags: [], buzz: b }).score).toBeGreaterThanOrEqual(HOT_LEVELS[2].minScore);
   });
+  it("las fichas de los bots no son gente conversando", () => {
+    const card = (id: number, name: string) => ({ id, text: `✅ CRank Ripley ${name} 🔎\nVendedor Juguetería\n$17.990 -> $8.990 (50%)\nPRODUCTO`, postedAt: at(id) });
+    const posts = [...["Peluche Oso", "Peluche Perro", "Peluche Gato", "Peluche Pez", "Peluche Pato", "Peluche León"].map((n, i) => card(i, n)), ...Array.from({ length: 12 }, (_, i) => ({ id: 50 + i, text: `mensaje random ${i}`, postedAt: at(20 + i) }))];
+    expect(chatBuzz(posts).get(0)).toBeUndefined();
+  });
 });
 
 it("99% es probable error de precio y destaca solo", () => {
