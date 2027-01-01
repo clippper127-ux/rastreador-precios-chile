@@ -4,7 +4,7 @@ import { listAiKeys } from "@rastreador/db/ai-keys";
 import { productCoupons } from "@rastreador/db/product-coupons";
 import { listRequests, requestText } from "@rastreador/db/requests";
 import { recentSummaries } from "@rastreador/db/summaries";
-import { containsAnyWord } from "@rastreador/core";
+import { blockedWord } from "@rastreador/core";
 import { schema } from "@rastreador/db";
 import { and, desc, eq, gte, inArray, like, or } from "drizzle-orm";
 import { db } from "./db";
@@ -123,7 +123,7 @@ export async function getRadar(userId: string, source?: string) {
   const [profile, aiKeys, summaries, requests, productCouponList, aiState] = await rest;
   // Palabras que no quiere ver (/bloquear en el bot, o Preferencias).
   const blocked = profile?.radarBlockWords ?? [];
-  const posts = allPosts.filter((p) => !containsAnyWord(p.text, blocked));
+  const posts = allPosts.filter((p) => !blockedWord(p.text, blocked, profile?.radarCatsAlways));
   // IAs pegadas en Ajustes (sin descifrar: solo nombres).
   const savedAi = aiKeys.map((k) => k.name);
   return {

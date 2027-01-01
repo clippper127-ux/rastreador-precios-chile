@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { RawPost } from "@rastreador/core";
 import type { Transport } from "./alerts";
 import { createDb, type Database } from "./client";
-import { requestReply, requestsReply } from "./bot-replies";
+import { requestReply, requestsReply, unblockReply } from "./bot-replies";
 import { backfillPrices, ownHistory } from "./prices";
 import { ingestReaderChat, notifyDealMatches, savePinned, scoreHotPosts, updateEngagement } from "./radar";
 import * as schema from "./schema";
@@ -91,6 +91,23 @@ async function run(db: Database) {
   await push();
   check("Apagado: vuelve a mandar el filtro", sent.length === 8, sent.slice(8));
   await db.execute(sql`update profiles set radar_cats_exclude = '{}', radar_block_words = '{}' where id = ${userId}`);
+
+  // Tanda: muchos perfumes juntos en un solo mensaje, también con una palabra bloqueada
+  const day = (n: number) => new Date(Date.now() - n * DAY).toLocaleDateString("es-CL", { day: "2-digit", month: "2-digit", year: "numeric" }).replace(/-/g, "/");
+  const scents = ["Armani Stronger", "Dior Homme", "Versace Dylan", "Carolina Herrera 212", "Lattafa Asad", "Rabanne Invictus", "Azzaro Wanted"];
+  await db.execute(sql`update profiles set radar_block_words = '{mujer}' where id = ${userId}`);
+  await unblockReply(db, userId, ["perfumes"]);
+  for (const [i, n] of scents.entries())
+    await say(`Perfume Mujer ${n} Edt 100 ml\n\n$140.990 -> $${40 + i}.990 (70%)\n\nHistorial 📊\n$91.990 - ${day(8)}\n$140.990 - ${day(40)}\n$95.990 - ${day(60)}`, { links: [`https://prueba.cl/producto/tanda-${i}`] });
+  sent.length = 0;
+  await scoreHotPosts(db);
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  const wave = sent.find((t) => t.includes("Muchas ofertas de Perfumes")) ?? "";
+  check("Tanda: un solo mensaje con todos, el que más ahorra primero", sent.length === 1 && scents.every((n) => wave.includes(n)) && wave.indexOf("Armani") < wave.indexOf("Azzaro") && wave.includes("ahorras $51.000"), sent);
+  await scoreHotPosts(db);
+  await notifyDealMatches(db, "https://app.test", fake, unknownStock);
+  check("Tanda: no se repite", sent.length === 1, sent.length);
+  await db.execute(sql`update profiles set radar_block_words = '{}', radar_cats_always = '{}' where id = ${userId}`);
 
   // Otra tienda más barata: no se avisa
   sent.length = 0;

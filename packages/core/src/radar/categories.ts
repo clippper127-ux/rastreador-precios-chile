@@ -153,15 +153,28 @@ export function parseBlockRequest(text: string): string[] | undefined {
   return words.length && words.every((w) => w.split(" ").length <= 4) ? words : undefined;
 }
 
+/** La palabra bloqueada que trae, salvo que sea de una categoría que la persona pidió ver siempre. */
+export function blockedWord(text: string, words: string[], always: string[] = []): string | undefined {
+  const w = containsAnyWord(text, words);
+  return w && always.length && dealCategories(text).some((c) => always.includes(c)) ? undefined : w;
+}
+
+/** "perfumes", "los libros" → su categoría (por nombre o por la palabra que la nombra). */
+export function categoryNamed(word: string): DealCategory | undefined {
+  const w = singular(word);
+  return DEAL_CATEGORY_IDS.find((c) => singular(c.replace(/_/g, " ")) === w || singular(DEAL_CATEGORIES[c].label) === w);
+}
+
 /**
  * ¿Se filtra este mensaje? Primero "nunca" (categorías o palabras bloqueadas), después "solo estas"
  * (si la lista no está vacía, el mensaje debe caer en alguna).
  */
 export function blockedByFilters(
   text: string,
-  f: { include: string[]; exclude: string[]; blockWords: string[] },
+  f: { include: string[]; exclude: string[]; blockWords: string[]; always?: string[] },
 ): { blocked: boolean; why?: string } {
   const cats = dealCategories(text);
+  if (cats.some((c) => f.always?.includes(c) && !f.exclude.includes(c))) return { blocked: false };
   const ex = cats.find((c) => f.exclude.includes(c));
   if (ex) return { blocked: true, why: DEAL_CATEGORIES[ex].label };
   const w = containsAnyWord(text, f.blockWords);

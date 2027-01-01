@@ -221,6 +221,8 @@ Cada mensaje muestra las tiendas detectadas con un botón **Seguir precio** (nad
   busca su historial en SoloTodo (la tienda seguida y otras) y en tus canales. Knasta bloquea programas: solo va el link.
 - **Reenviados privados** (`privateOrigin` en `apps/worker/src/telegram-reader.ts`): una oferta reenviada desde un canal privado se avisa
   siempre, salvo palabras bloqueadas; más de 8 por hora van en un resumen.
+- **Tandas** (`packages/core/src/radar/waves.ts`): 6 o más ofertas distintas del mismo tipo en 45 min, con $15.000+ de ahorro comprobado,
+  llegan en un solo mensaje ordenado por ahorro. `/desbloquear perfumes` muestra siempre una categoría, aunque traiga una palabra bloqueada.
 - **Cupones para lo que sigues** (`packages/db/src/product-coupons.ts`): si tus canales publican un cupón de una tienda donde sigues
   algo y puede servirle, te avisa el bot y se ve en Radar y en la página del producto.
 - **Consumo** (`packages/db/src/usage.ts`): cada programa anota los bytes que baja de la base. Una vez al día avisa por Telegram si

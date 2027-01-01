@@ -1,7 +1,6 @@
 import {
   analyzeDealText,
   blockedByFilters,
-  containsAnyWord,
   buildTaste,
   couponLooksDead,
   detectStore,
@@ -22,6 +21,14 @@ import {
   binVerdict,
   CROWD_FORWARDS,
   historyEntries,
+  WAVE_SAVING,
+  WAVE_MINUTES,
+  WAVE_MIN,
+  findWaves,
+  DEAL_CATEGORY_IDS,
+  DEAL_CATEGORIES,
+  dealCategories,
+  blockedWord,
   isChannelAd,
   matchesRequest,
   ownHistoryLine,
@@ -460,10 +467,10 @@ export async function pollPublicChannels(db: Database): Promise<{ channels: numb
   return { channels: channels.length, newPosts, errors };
 }
 
-export type Filters = { include: string[]; exclude: string[]; blockWords: string[] };
+export type Filters = { include: string[]; exclude: string[]; blockWords: string[]; always: string[] };
 
-export function filtersOf(p: Pick<typeof schema.profiles.$inferSelect, "radarCatsInclude" | "radarCatsExclude" | "radarBlockWords"> | null | undefined): Filters {
-  return { include: p?.radarCatsInclude ?? [], exclude: p?.radarCatsExclude ?? [], blockWords: p?.radarBlockWords ?? [] };
+export function filtersOf(p: Pick<typeof schema.profiles.$inferSelect, "radarCatsInclude" | "radarCatsExclude" | "radarBlockWords" | "radarCatsAlways"> | null | undefined): Filters {
+  return { include: p?.radarCatsInclude ?? [], exclude: p?.radarCatsExclude ?? [], blockWords: p?.radarBlockWords ?? [], always: p?.radarCatsAlways ?? [] };
 }
 
 async function interestsOf(db: Database, userId: string): Promise<Interest[]> {
@@ -484,6 +491,7 @@ const REPEAT_DAYS = 7;
 const PRICE_ERRORS_PER_DAY = 5;
 const PRICE_ERROR = "Posible error de precio";
 const FORWARDED = "Reenviado de";
+const WAVE = "Tanda de";
 /** Reenviados que llegan de a uno por hora; los demás van juntos en un resumen, para no perder ninguno ni llenar el chat. */
 const FORWARDS_PER_HOUR = 8;
 const FORWARDS_PER_DIGEST = 12;
@@ -543,6 +551,7 @@ export async function matchPosts(db: Database, postIds: number[]): Promise<numbe
         radarCatsInclude: pf.radarCatsInclude,
         radarCatsExclude: pf.radarCatsExclude,
         radarBlockWords: pf.radarBlockWords,
+        radarCatsAlways: pf.radarCatsAlways,
       },
     })
     .from(schema.dealSubscriptions)
@@ -721,7 +730,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
   const stockSeen = new Map<number, DealStock>();
   const marketSeen = new Map<number, boolean>();
   const ctx = new Map<string, { recent: DealId[]; taste: Taste }>();
-  const digests = new Map<number, { userId: string; postId: number; from: string; line: string }[]>();
+  const digests = new Map<string, { chatId: number; wave?: string; list: { userId: string; postId: number; from: string; line: string; saved: number }[] }>();
   for (const { match, post, channel, profile } of rows) {
     let c = ctx.get(match.userId);
     if (!c) {
@@ -740,7 +749,7 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
     // Alertas o radar en pausa: queda marcado como avisado, sin enviar.
     if (profile?.pauseAlerts || profile?.pauseRadar) continue;
     // Palabras que no quiere ver (/bloquear): valen también para lo ya detectado y para sus pedidos. Lo que sigue llega igual.
-    if (!match.productIds.length && containsAnyWord(`${post.text} ${post.previewTitle ?? ""}`, profile?.radarBlockWords ?? [])) continue;
+    if (!match.productIds.length && blockedWord(`${post.text} ${post.previewTitle ?? ""}`, profile?.radarBlockWords ?? [], profile?.radarCatsAlways)) continue;
     // Repetida (otro canal u otro texto), o "error de precio" dudoso o que no le interesa: queda sin enviar.
     const id = idOf(post);
     if (isRepeatDeal(id, c.recent)) continue;
@@ -768,10 +777,21 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
         marketSeen.set(post.id, !!(await (opts.cheaperElsewhere ?? cheaperElsewhere)(db, { title, price: id.price, url: (post.storeLinks as { url: string }[])[0]?.url }).catch(() => undefined)));
       if (marketSeen.get(post.id)) continue;
     }
+    const addToDigest = (chatId: number, wave: string | undefined) => {
+      const key = `${chatId}|${wave ?? ""}`;
+      const d = digests.get(key) ?? { chatId, wave, list: [] };
+      const saved = Number(match.reasons.find((r) => r.startsWith("Ahorra "))?.replace(/\D/g, "") ?? 0);
+      d.list.push({ userId: match.userId, postId: post.id, from: post.privateFrom ?? "", line: forwardLine(post, originalMessageUrl(channel, post.externalId), saved), saved });
+      digests.set(key, d);
+    };
+    const wave = match.reasons.find((r) => r.startsWith(WAVE))?.slice(WAVE.length + 1);
+    if (wave && profile?.telegramChatId && transport.telegramRich) {
+      addToDigest(profile.telegramChatId, wave);
+      c.recent.push(id);
+      continue;
+    }
     if (forward && profile?.telegramChatId && transport.telegramRich && !(await takeRateLimit(db, `reenviado:${match.userId}`, FORWARDS_PER_HOUR, 3_600))) {
-      const list = digests.get(profile.telegramChatId) ?? [];
-      list.push({ userId: match.userId, postId: post.id, from: post.privateFrom ?? "", line: forwardLine(post, originalMessageUrl(channel, post.externalId)) });
-      digests.set(profile.telegramChatId, list);
+      addToDigest(profile.telegramChatId, undefined);
       c.recent.push(id);
       continue;
     }
@@ -834,26 +854,33 @@ export async function notifyDealMatches(db: Database, appUrl: string, transport:
       continue;
     }
   }
-  for (const [chatId, list] of digests)
+  for (const { chatId, wave, list } of digests.values()) {
+    if (wave) list.sort((a, b) => b.saved - a.saved);
     for (let i = 0; i < list.length; i += FORWARDS_PER_DIGEST) {
       const part = list.slice(i, i + FORWARDS_PER_DIGEST);
       const from = [...new Set(part.map((x) => x.from).filter(Boolean))].slice(0, 3).map(esc).join(", ");
       const mine = and(eq(schema.dealMatches.userId, part[0]!.userId), inArray(schema.dealMatches.postId, part.map((x) => x.postId)));
+      const title = wave
+        ? `🌊 <b>Muchas ofertas de ${esc(wave)}</b>\nLas mejores de la última hora, por ahorro contra su precio más bajo anterior:`
+        : `↪️ <b>${part.length === 1 ? "Otro reenviado" : `${part.length} reenviados más`}</b>${from ? ` de ${from}` : ""}`;
+      const cat = wave && DEAL_CATEGORY_IDS.find((c) => DEAL_CATEGORIES[c].label === wave);
+      const mute = wave ? (cat ? [[{ text: `🚫 No más ${wave}`, callback_data: `nocat:${cat}` }]] : undefined) : [MUTE_FORWARDS];
       try {
-        await transport.telegramRich!(chatId, `↪️ <b>${part.length === 1 ? "Otro reenviado" : `${part.length} reenviados más`}</b>${from ? ` de ${from}` : ""}\n\n${part.map((x) => x.line).join("\n\n")}`, undefined, [MUTE_FORWARDS]);
+        await transport.telegramRich!(chatId, `${title}\n\n${part.map((x) => x.line).join("\n\n")}`, undefined, mute);
         sent += part.length;
         await db.update(schema.dealMatches).set({ sentAt: new Date() }).where(mine).catch(() => {});
       } catch {
         await db.update(schema.dealMatches).set({ notifiedAt: null }).where(mine);
       }
     }
+  }
   return sent;
 }
 
 const MUTE_FORWARDS = [{ text: "🔕 No avisarme de reenviados", callback_data: "reenv:off" }];
 
-/** Una oferta en el resumen de reenviados: nombre, precio y links. */
-function forwardLine(post: typeof schema.dealPosts.$inferSelect, original?: string): string {
+/** Una oferta dentro de un mensaje agrupado: nombre, precio, ahorro y links. */
+function forwardLine(post: typeof schema.dealPosts.$inferSelect, original?: string, saved = 0): string {
   const stores = post.storeLinks as { url: string; storeName: string }[];
   const card = dealCard({ text: post.text, previewTitle: post.previewTitle, links: [...stores.map((l) => l.url), ...post.links] });
   const link = stores[0]?.url ?? buyLinks(post.links, [])[0];
@@ -861,7 +888,7 @@ function forwardLine(post: typeof schema.dealPosts.$inferSelect, original?: stri
   const title = (card.title ?? post.text.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim()).slice(0, 90) || "Oferta";
   const price = card.now ? `<b>${formatCLP(card.now)}</b>${card.before ? ` (antes ${formatCLP(card.before)}, −${card.pct}%)` : ""}` : post.discountPct ? `−${post.discountPct}%` : "";
   const links = [buy && `<a href="${esc(buy)}">Comprar</a>`, original && `<a href="${esc(original)}">Ver mensaje</a>`].filter(Boolean).join(" · ");
-  return [`• ${esc(title)}`, [price, links].filter(Boolean).join("  ")].filter(Boolean).join("\n");
+  return [`• ${esc(title)}`, [price, saved ? `💚 ahorras ${formatCLP(saved)}` : "", links].filter(Boolean).join("  ")].filter(Boolean).join("\n");
 }
 
 // ─── Grupos (vía bot) ─────────────────────────────────────────────────────────
@@ -1114,7 +1141,7 @@ export async function scoreHotPosts(db: Database): Promise<number> {
   // Los gustos de cada persona van aparte: unidos a sus canales, se bajaban repetidos por cada canal.
   const pf = schema.profiles;
   const people = await db
-    .select({ id: pf.id, radarHotLevel: pf.radarHotLevel, radarHotWords: pf.radarHotWords, radarKeywords: pf.radarKeywords, radarCatsInclude: pf.radarCatsInclude, radarCatsExclude: pf.radarCatsExclude, radarBlockWords: pf.radarBlockWords })
+    .select({ id: pf.id, radarHotLevel: pf.radarHotLevel, radarHotWords: pf.radarHotWords, radarKeywords: pf.radarKeywords, radarCatsInclude: pf.radarCatsInclude, radarCatsExclude: pf.radarCatsExclude, radarBlockWords: pf.radarBlockWords, radarCatsAlways: pf.radarCatsAlways, telegramChatId: pf.telegramChatId })
     .from(pf)
     .where(and(gt(pf.radarHotLevel, 0), eq(pf.pauseRadar, false)));
   if (!people.length) return 0;
@@ -1206,6 +1233,13 @@ export async function scoreHotPosts(db: Database): Promise<number> {
   };
   const withPosts = new Set(posts.map((p) => p.channelId));
   const users = new Map<string, Awaited<ReturnType<typeof loadUser>>>();
+  const plans: {
+    sub: (typeof subs)[number]["sub"];
+    profile: (typeof subs)[number]["profile"];
+    level: (typeof HOT_LEVELS)[1 | 2 | 3];
+    own: Awaited<ReturnType<typeof loadUser>>;
+    scored: { p: (typeof posts)[number]; raw: number; saved: number; taste: number; born: number; score: number; reasons: string[] }[];
+  }[] = [];
   for (const { sub, profile } of subs) {
     const level = HOT_LEVELS[profile.radarHotLevel as 1 | 2 | 3];
     if (!level || !withPosts.has(sub.channelId)) continue;
@@ -1214,9 +1248,9 @@ export async function scoreHotPosts(db: Database): Promise<number> {
       own = await loadUser(sub.userId, profile.radarKeywords);
       users.set(sub.userId, own);
     }
-    const { seen, channel1h, already, taste } = own;
+    const { already, taste } = own;
 
-    const candidates = posts
+    const scored = posts
       .filter((p) => p.channelId === sub.channelId && p.postedAt >= sub.createdAt && !already.has(p.id))
       .map((p) => {
         const links = (p.storeLinks as { url: string }[]).map((l) => l.url);
@@ -1232,15 +1266,44 @@ export async function scoreHotPosts(db: Database): Promise<number> {
         };
         const r = hotScore({ ...base, reactions: p.reactions, replies: p.replies, badReactions: p.badReactions, forwards: p.forwards, views: p.views, forwardRate: rates.get(p.channelId), viewsRatio: viewsRatio(p, posts), buzz: buzz.get(p.id), linkAsks: asks.get(p.id) }, profile.radarHotWords);
         const born = hotScore(base, profile.radarHotWords).score;
-        const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length, r.saved);
-        return { p, born: born > 0 ? born + t.score : born, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
+        const t = tasteScore(p.text, taste, !profile.radarCatsInclude.length && !dealCategories(p.text).some((c) => profile.radarCatsAlways.includes(c)), r.saved);
+        return { p, raw: r.score, saved: r.saved ?? 0, taste: t.score, born: born > 0 ? born + t.score : born, score: r.score > 0 ? r.score + t.score : r.score, reasons: t.score > 0 ? [...r.reasons, ...t.reasons] : r.reasons };
       })
       // Solo mensajes con link para comprar: sin link es una conversación (o el aviso no te sirve para comprar).
-      .filter((c) => (c.p.links.length > 0 || (c.p.storeLinks as unknown[]).length > 0) && c.score >= level.minScore)
+      .filter((c) => (c.p.links.length > 0 || (c.p.storeLinks as unknown[]).length > 0) && c.raw >= level.minScore)
       // Un error de precio evidente pasa aunque no sea de sus categorías; lo que bloqueó, no.
-      .filter((c) => !blockedByFilters(c.p.text, { ...filtersOf(profile), ...(isPriceGlitch(c.p) && { include: [] }) }).blocked)
-      .sort((a, b) => b.score - a.score);
+      .filter((c) => !blockedByFilters(c.p.text, { ...filtersOf(profile), ...(isPriceGlitch(c.p) && { include: [] }) }).blocked);
+    plans.push({ sub, profile, level, own, scored });
+  }
 
+  // Muchas buenas del mismo tipo en menos de una hora: van juntas en un mensaje (notifyDealMatches) y no gastan el tope.
+  for (const [userId, own] of users) {
+    const mine = plans.filter((x) => x.sub.userId === userId);
+    if (!mine[0]?.profile.telegramChatId) continue;
+    const good = mine
+      .flatMap((x) => x.scored)
+      .filter((c) => c.saved >= WAVE_SAVING && c.taste > -3 && Date.now() - c.p.postedAt.getTime() < WAVE_MINUTES * 60_000 && !c.p.flags.includes(SOLD_OUT))
+      .map((c) => ({ postId: c.p.id, deal: idOf(c.p), cats: dealCategories(c.p.text), saved: c.saved }));
+    if (good.length < WAVE_MIN) continue;
+    own.notified ??= await recentlyNotified(db, userId);
+    for (const w of findWaves(good, own.notified)) {
+      if (!(await takeRateLimit(db, `tanda:${userId}:${w.cat}`, 1, 2 * 3_600)) || !(await takeRateLimit(db, `tandas:${userId}`, 6, 86_400))) continue;
+      const rows = await db
+        .insert(schema.dealMatches)
+        .values(w.best.map((b) => ({ userId, postId: b.postId, reasons: [`${WAVE} ${DEAL_CATEGORIES[w.cat].label}`, `Ahorra ${formatCLP(b.saved)}`] })))
+        .onConflictDoNothing()
+        .returning({ postId: schema.dealMatches.postId });
+      marked += rows.length;
+      for (const b of w.best) {
+        own.already.add(b.postId);
+        own.notified.push(b.deal);
+      }
+    }
+  }
+
+  for (const { sub, level, own, scored } of plans) {
+    const { seen, channel1h, already } = own;
+    const candidates = scored.filter((c) => c.score >= level.minScore && !already.has(c.p.id)).sort((a, b) => b.score - a.score);
     for (const c of candidates) {
       const glitch = isPriceGlitch(c.p);
       // El mismo link ya avisado a precio normal no frena el error de precio (lo repetido se mira más abajo, con el precio).

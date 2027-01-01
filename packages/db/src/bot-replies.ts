@@ -1,5 +1,6 @@
 import {
   blockedByFilters,
+  categoryNamed,
   containsAnyWord,
   chileToday,
   dealCard,
@@ -601,6 +602,7 @@ async function blockListReply(db: Database, userId: string, intro = ""): Promise
 export async function blockReply(db: Database, userId: string, asked: string[]): Promise<BotReply> {
   const words = asked.filter((w) => w.length >= 2);
   if (!words.length) return blockListReply(db, userId);
+  for (const c of words.map(categoryNamed)) if (c) await db.update(schema.profiles).set({ radarCatsAlways: sql`array_remove(${schema.profiles.radarCatsAlways}, ${c})` }).where(eq(schema.profiles.id, userId));
   const have = await blockedWords(db, userId);
   // "mousepads" no se agrega si ya está "mousepad".
   const fresh = words.filter((w) => !containsAnyWord(w, have));
@@ -623,7 +625,14 @@ export async function unblockReply(db: Database, userId: string, words: string[]
   const p = schema.profiles;
   const gone = (await blockedWords(db, userId)).filter((have) => words.some((w) => w === have || (containsAnyWord(w, [have]) && containsAnyWord(have, [w]))));
   for (const w of gone) await db.update(p).set({ radarBlockWords: sql`array_remove(${p.radarBlockWords}, ${w})` }).where(eq(p.id, userId));
-  const intro = gone.length ? `👍 Vuelvo a mostrarte ofertas con ${gone.map((w) => `<b>${escHtml(w)}</b>`).join(", ")}.` : "Esa palabra no estaba bloqueada.";
+  // "/desbloquear perfumes": si no estaba bloqueada tal cual, toda la categoría pasa, aunque esté silenciada o el mensaje traiga otra palabra bloqueada.
+  const cats = [...new Set((gone.length ? [] : words).map(categoryNamed).filter((c) => c !== undefined))];
+  for (const c of cats)
+    await db
+      .update(p)
+      .set({ radarCatsAlways: sql`array_append(array_remove(${p.radarCatsAlways}, ${c}), ${c})`, radarCatsExclude: sql`array_remove(${p.radarCatsExclude}, ${c})` })
+      .where(eq(p.id, userId));
+  const intro = cats.length ? `👍 Listo: te muestro siempre ${cats.map((c) => `<b>${DEAL_CATEGORIES[c].label}</b>`).join(", ")}, aunque digan una palabra bloqueada. Para quitarlo: /bloquear ${words[0]}.` : gone.length ? `👍 Vuelvo a mostrarte ofertas con ${gone.map((w) => `<b>${escHtml(w)}</b>`).join(", ")}.` : "Esa palabra no estaba bloqueada.";
   return blockListReply(db, userId, `${intro}\n\n`);
 }
 
@@ -648,7 +657,7 @@ export async function muteReply(db: Database, userId: string, what: string, arg:
   if (what === "nocat" && isCategory(arg)) {
     await db
       .update(p)
-      .set({ radarCatsExclude: sql`array_append(array_remove(${p.radarCatsExclude}, ${arg}), ${arg})`, radarCatsInclude: sql`array_remove(${p.radarCatsInclude}, ${arg})` })
+      .set({ radarCatsExclude: sql`array_append(array_remove(${p.radarCatsExclude}, ${arg}), ${arg})`, radarCatsInclude: sql`array_remove(${p.radarCatsInclude}, ${arg})`, radarCatsAlways: sql`array_remove(${p.radarCatsAlways}, ${arg})` })
       .where(eq(p.id, userId));
     return { html: `🚫 Listo: nada más de ${DEAL_CATEGORIES[arg].label}. Se cambia en /gustos.` };
   }

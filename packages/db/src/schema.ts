@@ -88,6 +88,8 @@ export const profiles = pgTable("profiles", {
   radarCatsInclude: text("radar_cats_include").array().notNull().default(sql`'{}'::text[]`),
   radarCatsExclude: text("radar_cats_exclude").array().notNull().default(sql`'{}'::text[]`),
   radarBlockWords: text("radar_block_words").array().notNull().default(sql`'{}'::text[]`),
+  /** Categorías que pasan aunque traigan una palabra bloqueada ("/desbloquear perfumes"). */
+  radarCatsAlways: text("radar_cats_always").array().notNull().default(sql`'{}'::text[]`),
   emailAlerts: boolean("email_alerts").notNull().default(true),
   weeklyDigest: boolean("weekly_digest").notNull().default(false),
   /** Pausas (Ajustes): no enviar avisos, no leer el radar para este usuario, no usar la IA (Gemini). */
